@@ -37,11 +37,12 @@ END {
 	bad = 0
 	for (i in rows) {
 		split(rows[i], f, ",")
+		if (!((f[3] "," f[4]) in ref)) { printf "NO REFERENCE for %s\n", rows[i]; bad = 1; continue }
 		r = ref[f[3] "," f[4]]
 		tol = (f[3] == "intersection") ? 1e-6 : (f[3] == "buffer") ? ((f[2] == "rust-geo") ? 1e-3 : 1e-9) : 1e-9
 		d = (r == 0) ? f[7] - r : (f[7] - r) / r
 		if (d < 0) d = -d
-		if (d > tol) { printf "CHECKSUM MISMATCH %s vs ref %s (rel %.2e)\n", rows[i], r, d; bad = 1 }
+		if (d > tol || d != d) { printf "CHECKSUM MISMATCH %s vs ref %s (rel %.2e)\n", rows[i], r, d; bad = 1 }
 	}
 	exit bad
 }' results.csv && echo "all checksums agree" >&2

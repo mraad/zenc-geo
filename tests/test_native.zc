@@ -89,6 +89,12 @@ test "wkb_roundtrip" {
     expect(area(p) == 4.0, "the parsed square should have area 4");
     p.free();
     expect(parse_polygon(&b[0], 20).is_err(), "a truncated polygon record should be rejected");
+    put_f64(&b[0], 13 + 8 * 8, 1.0);
+    expect(parse_polygon(&b[0], 93).is_err(), "an unclosed ring should be rejected");
+    put_u32(&b[0], 9, 0);
+    expect(parse_polygon(&b[0], 13).is_err(), "a ring with 0 vertices should be rejected");
+    put_u32(&b[0], 9, 1);
+    expect(parse_polygon(&b[0], 29).is_err(), "a ring with 1 vertex should be rejected");
     expect(parse_point(&b[0], 93).is_err(), "a polygon record should not parse as a point");
 
     let q: u8[21];

@@ -252,7 +252,7 @@ Load parses all polygons and then frees them. Each pass allocates 10,000 or 100,
 
 ### 8.5 A prepared geometry has a fixed cost
 
-The result from hare-geo section 8.5 is also true here. At N = 100,000, each polygon has only 10 points, and GEOS spends most of the point-in-polygon time to prepare each polygon. `zenc-native` takes 0.52× to 0.65× the GEOS time at N = 10,000, and 0.22× to 0.29× at N = 100,000.
+The result from hare-geo section 8.5 is also true here. At N = 100,000, each polygon has only 10 test points, and GEOS spends most of the point-in-polygon time to prepare each polygon. `zenc-native` takes 0.52× to 0.65× the GEOS time at N = 10,000, and 0.22× to 0.29× at N = 100,000.
 
 ### 8.6 The machines
 
