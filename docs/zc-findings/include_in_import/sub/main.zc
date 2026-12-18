@@ -1,0 +1,7 @@
+// Run from docs/zc-findings/include_in_import:
+//   zc run sub/main.zc -o m       works (m.c is next to helper.h)
+//   zc run sub/main.zc -o sub/m   fails: helper.h not found
+// An include in an imported file is emitted as-is, relative to the C file,
+// not to lib.zc. Regression of, or a case missed by, upstream issue #231.
+import "../lib.zc"
+fn main() { println "{two_plus()}"; }
