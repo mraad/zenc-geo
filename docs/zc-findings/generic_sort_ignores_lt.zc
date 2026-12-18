@@ -1,8 +1,12 @@
+// Upstream issue Zuhaitz-dev/zenc-lang#554: sort__P is never emitted, so the C compiler stops.
 import "std/sort.zc"
 struct P { x: f64; }
+impl P {
+    fn lt(self, o: P) -> bool { return self.x < o.x; }
+}
 fn main() {
     let a: P[3] = [P{x: 3.0}, P{x: 1.0}, P{x: 2.0}];
-    println "direct: {a[1] < a[0]}";
+    println "a[1] < a[0]: {a[1] < a[0]}";
     sort(&a[0], 3);
-    println "{a[0].x}";
+    println "{a[0].x} {a[1].x} {a[2].x}";
 }
