@@ -1,6 +1,6 @@
 # zenc-geo
 
-> **This is an experiment.** It is not a library for production use. It adds the Zen C language to the [hare-geo](https://github.com/mraad/hare-geo) experiment: how fast is 2D geometry code in Zen C, compared with Rust and with GEOS? The results apply to three machines and one synthetic data set.
+> **This is an experiment.** It is not a library for production use. It adds the Zen C language to the [hare-geo](https://github.com/mraad/hare-geo) experiment: how fast is 2D geometry code in Zen C, compared with Rust and with GEOS? The results apply to four machines and one synthetic data set.
 
 ## 1. Summary
 
@@ -11,17 +11,19 @@ This project compares four implementations of the same geometry operations:
 | `rust-geo` | Rust | `geo` 0.33 crate. Pure Rust. hare-geo's program, unchanged. |
 | `rust-geos` | Rust | `geos` 11.3 crate → GEOS C library 3.15.1. hare-geo's program, unchanged. |
 | `zenc-geos` | Zen C | `geos.zc` → GEOS C library 3.15.1. |
-| `zenc-native` | Zen C | Small native port in `native.zc`. Pure Zen C. |
+| `zenc-native` | Zen C | Small native port in `native.zc` and `overlay.zc`. Pure Zen C. |
 
 The main results:
 
-1. **The binding adds almost no cost.** `zenc-geos` takes 0.92× to 1.01× the `rust-geos` time on all three machines, with two exceptions: area on e5 (1.09× to 1.11×) and load at N = 10,000 on Linux (1.4×, see 4). One Mac value (0.77×) is not reliable (section 6.1).
+1. **The binding adds almost no cost.** `zenc-geos` takes 0.92× to 1.01× the `rust-geos` time on all four machines, with two exceptions: area on e5 (1.09× to 1.11×) and xeon48 (1.02× to 1.04×), and load at N = 10,000 on Linux (1.4×, see 4). One Mac value (0.77×) is not reliable (section 6.1).
 2. **Native Zen C is near Rust `geo`, and faster for simple loops.** For area, centroid and point in polygon, `zenc-native` takes 0.43× to 1.05× the Rust time. As in hare-geo, the cause is less work for each vertex, not faster code (section 8.2).
 3. **Convex hull is near Rust.** `zenc-native` takes 0.81× to 1.15× the Rust time. The comparison is inlined, as in Rust and Mojo. Hare needed 6.7× because its sort calls a function pointer.
-4. **On Linux, load measures the glibc allocator.** At N = 10,000, `zenc-native` load takes 3.4× to 3.6× the Rust time on both Linux machines. The cause is page faults: glibc gives the freed memory back to the operating system after each pass. With a higher glibc trim threshold, the Zen C time decreases from 3.54 ms to 0.95 ms. On the Mac, load is the same speed as Rust (1.00×).
-5. **Native Zen C is faster than GEOS** for all five native operations on all three machines: 0.07× to 0.79× the GEOS time.
-6. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
-7. **The compiler has problems.** The port found three `zc` bugs (section 11). Each has a workaround, and none changes a result.
+4. **On Linux, load measures the glibc allocator.** At N = 10,000, `zenc-native` load takes 3.4× to 3.6× the Rust time on the three Linux machines. The cause is page faults: glibc gives the freed memory back to the operating system after each pass. With a higher glibc trim threshold, the Zen C time decreases from 3.54 ms to 0.95 ms. On the Mac, load is the same speed as Rust (1.00×).
+5. **Native Zen C is faster than GEOS** for all six native operations on all four machines: 0.05× to 0.79× the GEOS time.
+6. **Native intersection is 5× to 7× faster than Rust `geo`** (0.14× to 0.21× the time) and 14× to 20× faster than GEOS, with the same checksum. It does less work: no robust predicates, no snapping and no output geometry (section 8.7).
+7. **An indexed native join is 27× to 36× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.94 s to 2.3 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.78 s, 26× faster than one thread. A raster filter (APRIL) makes the one-thread join 19 % to 22 % slower on this data (section 8.8).
+8. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
+9. **The compiler has problems.** The port found four `zc` bugs and one documentation error (section 11), filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround, and none changes a result.
 
 ## 2. Terms
 
@@ -34,6 +36,9 @@ The main results:
 | WKB | Well-Known Binary. A standard binary format for geometry. |
 | Pass | One run of one operation over all polygons in the data set. |
 | Checksum | One number from each pass, for example the sum of all areas. It shows that two implementations calculate the same result. |
+| Join | Here: each polygon against each square tile whose envelope meets it. For each pair, the join finds the relation and adds the area of the intersection. |
+| Relation | disjoint (no common point), touches (only boundary points in common), within (one inside the other), or overlaps (the interiors cross). |
+| Shard | A range of polygons that one process joins. `dist.sh` gives one shard to each machine. |
 
 ## 3. Scope
 
@@ -49,10 +54,10 @@ zenc-geo uses the method, the data and the operations of hare-geo without change
 | centroid (area-weighted) | sum of x + y | ✔ | ✔ | ✔ | ✔ |
 | convex hull (monotone chain) | sum of hull areas | ✔ | ✔ | ✔ | ✔ |
 | point in polygon (crossing number) | count of points inside | ✔ | ✔ | ✔ | ✔ |
-| intersection of polygon *i* and *i*+1 | sum of areas | ✔ | ✔ | ✔ | — |
+| intersection of polygon *i* and *i*+1 | sum of areas | ✔ | ✔ | ✔ | ✔ |
 | buffer 0.1 | sum of areas | ✔ | ✔ | ✔ | — |
 
-The native port does not have intersection or buffer, for the same reason as in hare-geo: these operations need robust overlay algorithms.
+The native port does not have buffer. The native intersection (`overlay.zc`, section 10.1) works for simple polygons, and it rejects input where it cannot decide. The polygon and tile join (`join.zc`, section 8.8) is new in zenc-geo: hare-geo does not have it.
 
 ## 4. Method
 
@@ -77,17 +82,18 @@ Conditions:
 | Mac | Apple M4 Max (arm64) | macOS, bare metal | Apple clang | GEOS 3.15.1 from Homebrew. |
 | xeon96 | Intel Xeon Platinum 8559C (x86_64), 96 vCPUs | Ubuntu 24.04, KVM virtual machine (cloud) | gcc 13.3 | GEOS 3.15.1 built from source with gcc. |
 | e5 | Intel Xeon E5-1620 v3, 3.5 GHz (x86_64, 2014), 8 threads | Ubuntu 22.04, bare metal | gcc 11.4 | GEOS 3.15.1 built from source with gcc. |
+| xeon48 | Intel Xeon Platinum 8559C (x86_64), 48 vCPUs | Ubuntu 24.04, KVM virtual machine (cloud) | gcc 13.3 | GEOS 3.15.1 built from source with gcc. Same CPU type as xeon96. |
 
-- All three machines used GEOS 3.15.1 and `zc` at commit `c754b389`.
-- Rust: 1.100 on all machines (1.100.1 on xeon96, 1.100.0 on e5).
+- All four machines used GEOS 3.15.1 and `zc` at commit `c754b389`.
+- Rust: 1.100.1 on xeon96, 1.100.0 on e5, 1.98.1 on xeon48, and 1.100 on the Mac.
 - The data files are the same on all machines. The generator uses a fixed seed.
-- All checksums agree on all three machines (`run.sh` prints `all checksums agree`).
+- All checksums agree on all four machines (`run.sh` prints `all checksums agree`).
 
 The results are not comparable with the tables in hare-geo. hare-geo used a different machine (an Arch Linux virtual machine on Apple silicon).
 
 ## 6. Results
 
-Time in ms for one pass. Lower is better. Each value is the median of three round medians. The raw data is in `results-mac.csv`, `results-xeon96.csv` and `results-e5.csv`.
+Time in ms for one pass. Lower is better. Each value is the median of three round medians. The raw data is in `results-mac.csv`, `results-xeon96.csv`, `results-e5.csv` and `results-xeon48.csv`. The `zenc-native` intersection rows were measured later than the other rows, with 3 rounds of the same method.
 
 ### 6.1 Mac
 
@@ -100,7 +106,7 @@ Time in ms for one pass. Lower is better. Each value is the median of three roun
 | centroid | 0.774 | 5.72 | 5.8 | 0.519 |
 | convex hull | 15.5 | 43.9 | 43.8 | 17.9 |
 | point in polygon | 75.1 | 117 | 117 | 65.6 |
-| intersection | 271 | 688 | 664 | — |
+| intersection | 271 | 688 | 664 | 37 |
 | buffer 0.1 | 1261 | 969 | 947 | — |
 
 **N = 100,000: time in ms for one pass**
@@ -112,7 +118,7 @@ Time in ms for one pass. Lower is better. Each value is the median of three roun
 | centroid | 7.63 | 54.9 | 54.5 | 5.83 |
 | convex hull | 150 | 539 | 413 | 171 |
 | point in polygon | 74.9 | 257 | 250 | 66.7 |
-| intersection | 2509 | 6535 | 6401 | — |
+| intersection | 2509 | 6535 | 6401 | 368 |
 | buffer 0.1 | 11442 | 8942 | 8933 | — |
 
 Note: convex hull through GEOS at N = 100,000 on the Mac is not reliable. In rounds 2 and 3, the `rust-geos` median was 578 ms and 539 ms, but the minimum was 424 ms and 429 ms. The Mac was in use for other work during these rounds. In round 1, `rust-geos` took 411 ms and `zenc-geos` took 413 ms.
@@ -128,7 +134,7 @@ Note: convex hull through GEOS at N = 100,000 on the Mac is not reliable. In rou
 | centroid | 1.91 | 10.2 | 10.3 | 0.975 |
 | convex hull | 28.2 | 85 | 84.9 | 27.1 |
 | point in polygon | 127 | 200 | 202 | 131 |
-| intersection | 466 | 1355 | 1356 | — |
+| intersection | 466 | 1355 | 1356 | 95.7 |
 | buffer 0.1 | 2154 | 2293 | 2294 | — |
 
 **N = 100,000: time in ms for one pass**
@@ -140,7 +146,7 @@ Note: convex hull through GEOS at N = 100,000 on the Mac is not reliable. In rou
 | centroid | 19.1 | 102 | 103 | 9.74 |
 | convex hull | 283 | 850 | 851 | 272 |
 | point in polygon | 132 | 469 | 471 | 138 |
-| intersection | 4676 | 13611 | 13594 | — |
+| intersection | 4676 | 13611 | 13594 | 955 |
 | buffer 0.1 | 21601 | 23004 | 22970 | — |
 
 ### 6.3 e5
@@ -154,7 +160,7 @@ Note: convex hull through GEOS at N = 100,000 on the Mac is not reliable. In rou
 | centroid | 2.56 | 15.1 | 15.2 | 1.44 |
 | convex hull | 32.2 | 95.9 | 95.8 | 26.9 |
 | point in polygon | 125 | 213 | 212 | 110 |
-| intersection | 476 | 1433 | 1423 | — |
+| intersection | 476 | 1433 | 1423 | 74.7 |
 | buffer 0.1 | 2258 | 2530 | 2527 | — |
 
 **N = 100,000: time in ms for one pass**
@@ -166,24 +172,50 @@ Note: convex hull through GEOS at N = 100,000 on the Mac is not reliable. In rou
 | centroid | 29.5 | 152 | 152 | 12.7 |
 | convex hull | 324 | 956 | 958 | 262 |
 | point in polygon | 129 | 514 | 520 | 114 |
-| intersection | 4772 | 14140 | 14315 | — |
+| intersection | 4772 | 14140 | 14315 | 748 |
 | buffer 0.1 | 22426 | 25296 | 25405 | — |
+
+### 6.4 xeon48
+
+**N = 10,000: time in ms for one pass**
+
+| Operation | rust-geo | rust-geos | zenc-geos | zenc-native |
+|---|---:|---:|---:|---:|
+| load (WKB) | 0.89 | 10.4 | 14.7 | 3.13 |
+| area | 0.607 | 0.786 | 0.815 | 0.475 |
+| centroid | 1.57 | 8.33 | 8.38 | 0.809 |
+| convex hull | 22.8 | 69.2 | 69.1 | 21.6 |
+| point in polygon | 105 | 162 | 163 | 108 |
+| intersection | 379 | 1103 | 1102 | 78.3 |
+| buffer 0.1 | 1726 | 1865 | 1867 | — |
+
+**N = 100,000: time in ms for one pass**
+
+| Operation | rust-geo | rust-geos | zenc-geos | zenc-native |
+|---|---:|---:|---:|---:|
+| load (WKB) | 31 | 149 | 150 | 31.1 |
+| area | 6.11 | 7.97 | 8.11 | 4.5 |
+| centroid | 15.6 | 83.2 | 83.3 | 8.07 |
+| convex hull | 228 | 692 | 693 | 216 |
+| point in polygon | 109 | 381 | 382 | 115 |
+| intersection | 3797 | 11056 | 11029 | 782 |
+| buffer 0.1 | 17321 | 18717 | 18703 | — |
 
 ## 7. Ratios
 
-A value of 1× means the same speed. A value below 1× means that Zen C is faster. Each cell shows Mac / xeon96 / e5.
+A value of 1× means the same speed. A value below 1× means that Zen C is faster. Each cell shows Mac / xeon96 / e5 / xeon48.
 
 ### 7.1 Binding: zenc-geos ÷ rust-geos
 
 | Operation | N = 10,000 | N = 100,000 |
 |---|---|---|
-| load (WKB) | 0.92 / 1.39 / 1.44 | 1.01 / 1.00 / 1.00 |
-| area | 0.93 / 1.00 / 1.09 | 0.99 / 1.00 / 1.11 |
-| centroid | 1.01 / 1.01 / 1.00 | 0.99 / 1.01 / 1.00 |
-| convex hull | 1.00 / 1.00 / 1.00 | 0.77* / 1.00 / 1.00 |
-| point in polygon | 0.99 / 1.01 / 1.00 | 0.97 / 1.00 / 1.01 |
-| intersection | 0.97 / 1.00 / 0.99 | 0.98 / 1.00 / 1.01 |
-| buffer 0.1 | 0.98 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+| load (WKB) | 0.92 / 1.39 / 1.44 / 1.41 | 1.01 / 1.00 / 1.00 / 1.00 |
+| area | 0.93 / 1.00 / 1.09 / 1.04 | 0.99 / 1.00 / 1.11 / 1.02 |
+| centroid | 1.01 / 1.01 / 1.00 / 1.01 | 0.99 / 1.01 / 1.00 / 1.00 |
+| convex hull | 1.00 / 1.00 / 1.00 / 1.00 | 0.77* / 1.00 / 1.00 / 1.00 |
+| point in polygon | 0.99 / 1.01 / 1.00 / 1.00 | 0.97 / 1.00 / 1.01 / 1.00 |
+| intersection | 0.97 / 1.00 / 0.99 / 1.00 | 0.98 / 1.00 / 1.01 / 1.00 |
+| buffer 0.1 | 0.98 / 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 / 1.00 |
 
 \* Not reliable. See the note in section 6.1.
 
@@ -191,28 +223,30 @@ A value of 1× means the same speed. A value below 1× means that Zen C is faste
 
 | Operation | N = 10,000 | N = 100,000 |
 |---|---|---|
-| load (WKB) | 1.00 / 3.57 / 3.35 | 0.99 / 0.99 / 1.02 |
-| area | 0.92 / 0.78 / 0.78 | 1.01 / 0.76 / 0.55 |
-| centroid | 0.67 / 0.51 / 0.56 | 0.76 / 0.51 / 0.43 |
-| convex hull | 1.15 / 0.96 / 0.84 | 1.14 / 0.96 / 0.81 |
-| point in polygon | 0.87 / 1.03 / 0.88 | 0.89 / 1.05 / 0.89 |
+| load (WKB) | 1.00 / 3.57 / 3.35 / 3.52 | 0.99 / 0.99 / 1.02 / 1.00 |
+| area | 0.92 / 0.78 / 0.78 / 0.78 | 1.01 / 0.76 / 0.55 / 0.74 |
+| centroid | 0.67 / 0.51 / 0.56 / 0.52 | 0.76 / 0.51 / 0.43 / 0.52 |
+| convex hull | 1.15 / 0.96 / 0.84 / 0.95 | 1.14 / 0.96 / 0.81 / 0.95 |
+| point in polygon | 0.87 / 1.03 / 0.88 / 1.03 | 0.89 / 1.05 / 0.89 / 1.05 |
+| intersection | 0.14 / 0.21 / 0.16 / 0.21 | 0.15 / 0.20 / 0.16 / 0.21 |
 
 ### 7.3 Native: zenc-native ÷ rust-geos (GEOS)
 
 | Operation | N = 10,000 | N = 100,000 |
 |---|---|---|
-| load (WKB) | 0.07 / 0.28 / 0.40 | 0.09 / 0.20 / 0.24 |
-| area | 0.76 / 0.60 / 0.41 | 0.79 / 0.59 / 0.40 |
-| centroid | 0.09 / 0.10 / 0.10 | 0.11 / 0.10 / 0.08 |
-| convex hull | 0.41 / 0.32 / 0.28 | 0.32 / 0.32 / 0.27 |
-| point in polygon | 0.56 / 0.65 / 0.52 | 0.26 / 0.29 / 0.22 |
+| load (WKB) | 0.07 / 0.28 / 0.40 / 0.30 | 0.09 / 0.20 / 0.24 / 0.21 |
+| area | 0.76 / 0.60 / 0.41 / 0.60 | 0.79 / 0.59 / 0.40 / 0.57 |
+| centroid | 0.09 / 0.10 / 0.10 / 0.10 | 0.11 / 0.10 / 0.08 / 0.10 |
+| convex hull | 0.41 / 0.32 / 0.28 / 0.31 | 0.32 / 0.32 / 0.27 / 0.31 |
+| point in polygon | 0.56 / 0.65 / 0.52 / 0.67 | 0.26 / 0.29 / 0.22 / 0.30 |
+| intersection | 0.05 / 0.07 / 0.05 / 0.07 | 0.06 / 0.07 / 0.05 / 0.07 |
 
 ## 8. Findings
 
 ### 8.1 The Zen C binding adds almost no cost
 
-- `zenc-geos` takes 0.92× to 1.01× the `rust-geos` time on all three machines. Most values are 0.97× to 1.01×.
-- Area on e5 is the exception: 1.09× to 1.11×. Area is the fastest GEOS call (approximately 230 ns on this machine). The extra cost is approximately 25 ns for each call. hare-geo found a similar extra cost for area (10%). The experiment did not examine the cause.
+- `zenc-geos` takes 0.92× to 1.01× the `rust-geos` time on all four machines. Most values are 0.97× to 1.01×.
+- Area on e5 is the exception: 1.09× to 1.11×. On xeon48 it is 1.02× to 1.04×. Area is the fastest GEOS call (approximately 230 ns on this machine). The extra cost is approximately 25 ns for each call. hare-geo found a similar extra cost for area (10%). The experiment did not examine the cause.
 - Load at N = 10,000 on Linux is the other exception (1.39× and 1.44×). See section 8.4.
 - For heavy operations, the time is in GEOS. The calling language has no measurable effect.
 
@@ -234,7 +268,7 @@ A value of 1× means the same speed. A value below 1× means that Zen C is faste
 
 Load parses all polygons and then frees them. Each pass allocates 10,000 or 100,000 blocks of approximately 1 KB.
 
-- On both Linux machines at N = 10,000, `zenc-native` load takes 3.4× to 3.6× the Rust time. `zenc-geos` load takes 1.4× the `rust-geos` time.
+- On the three Linux machines at N = 10,000, `zenc-native` load takes 3.4× to 3.6× the Rust time. `zenc-geos` load takes 1.4× the `rust-geos` time.
 - The cause is the glibc allocator. When the freed memory is at the top of the heap, glibc gives it back to the operating system. The next pass then gets page faults when it uses the memory again.
 - A test on xeon96 at N = 10,000 confirms this. With the glibc tunable `glibc.malloc.trim_threshold=268435456`:
 
@@ -259,13 +293,51 @@ The result from hare-geo section 8.5 is also true here. At N = 100,000, each pol
 - The Mac is the fastest for each operation. One thread is in use, and the M4 Max has very fast single cores.
 - xeon96 takes 1.7× to 2.6× the Mac time for most operations. xeon96 is a virtual machine. Its CPU is a server CPU, made for many threads, not for one fast thread.
 - e5, a 2014 desktop CPU without a virtual machine, is near xeon96: its GEOS times are 1.0× to 1.6× the xeon96 times at N = 100,000, and 2.7× for area.
+- xeon48 has the same CPU type as xeon96, but takes 0.80× to 0.94× the xeon96 time for each operation. Both are cloud virtual machines. The experiment did not examine the cause, for example the host load.
 
-### 8.7 Conclusion
+### 8.7 Native intersection is faster, and does less work
+
+- `zenc-native` intersection takes 0.14× to 0.21× the Rust `geo` time and 0.05× to 0.07× the GEOS time, on all four machines, at both sizes.
+- The checksum (the sum of the intersection areas) is the same as the GEOS checksum to 12 digits: `3.759047973887e+04` at N = 100,000.
+- A test compares the native result with GEOS for 3,000 pairs (`tests/test_geos.zc`): the relation agrees for each pair, and the largest relative area error is 7.2e-12 (Mac) and 2.5e-10 (Linux).
+- The native code does less work than GEOS and `geo`: it has no robust predicates, no snapping, and no output geometry object. It keeps the result rings in a buffer. Thus a part of the difference comes from less work, not from Zen C.
+- If a vertex is on the boundary of the other polygon and other edges cross, the native code returns an error, not a result. This did not occur in the data. GEOS and `geo` give a result for such input.
+
+### 8.8 The join: an index and threads help, a raster filter does not
+
+The join tests each polygon against a lattice of 0.5 × 0.5 tiles that covers each row of polygons ("zonal overlay"). For each polygon and each tile whose envelope meets it, the join finds the relation and adds the intersection area. The tiles partition the plane, so the total area equals the sum of the polygon areas: this is the checksum. The time includes the index build. The WKB parse and the tile generation are not timed. Each value is the median of 3 repetitions. The raw data is in `results-join.csv`.
+
+| Method | Mac (ms) | e5 (ms) | xeon48 (ms) |
+|---|---:|---:|---:|
+| `geos`: GEOS STRtree, prepared polygon, `GEOSIntersection` | 30,235 | 83,606 | 55,524 |
+| `native`: uniform grid index, `overlay.zc` intersection | 936 | 2,324 | 2,046 |
+| `raster`: as `native`, plus the raster filter | 1,123 | 2,758 | 2,498 |
+| `geos` ÷ `native` | 32× | 36× | 27× |
+
+N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
+
+- All methods give the same counts and the same area on all machines. At N = 1,000,000: disjoint 535,695, within 498,184, overlaps 14,966,121 and touches 0. Random coordinates did not make touches. `tests/test_overlay.zc` tests touches.
+- **Threads.** Each thread takes blocks of 64 polygons in turn.
+
+  | Machine | Threads | N = 100,000 (ms) | N = 1,000,000 (ms) | Speedup at N = 1,000,000 |
+  |---|---:|---:|---:|---:|
+  | Mac | 1 / 16 | 936 / 97 | 9,465 / 1,947 * | 4.9× * |
+  | e5 | 1 / 8 | 2,324 / 498 | 23,369 / 4,832 | 4.8× |
+  | xeon48 | 1 / 48 | 2,046 / 77 | 20,531 / 778 | 26× |
+
+  \* Not reliable: other programs used the Mac. In a quieter period, 1 thread took 8,991 ms and 16 threads took 760 ms (11.8×). Thread scaling on the Mac then, in ms: 1 thread 8,991, 2 threads 4,547, 4 threads 2,338, 8 threads 1,263, 16 threads 760. e5 has 4 cores with 2 threads each.
+- **The raster filter is slower:** 1.19× to 1.22× the `native` time on one thread, and 1.15× to 1.37× with all threads, except one unreliable Mac row. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower (`docs/index.html`, section 7.3).
+- **Distributed.** `dist.sh` gives one shard of the polygons to each machine, in proportion to a calibration run. On the Mac (16 threads), xeon48 (48 threads) and e5 (8 threads), N = 1,000,000 took 1,082 ms and 1,219 ms wall time, with the same counts and area. The Mac alone took 1.39 s from start to exit. The gain is small, because each machine reads the 1 GB file and builds its tiles and index.
+- **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64 (a comparison was slower there). The one-thread join at N = 1,000,000 became 30 % to 35 % faster: from 29,565 ms to 20,722 ms on xeon48, and from 35,602 ms to 23,182 ms on e5. The inputs never contain NaN: `parse_polygon` rejects it.
+- **Compilers.** On e5 at N = 100,000, clang 14 was 6 % to 8 % slower than gcc 11.4 for the join, and `-march=native` was 3 % to 4 % faster. Newer compilers were not tested.
+- A rerun on the Mac, with load averages of 12 to 32, is in `results-join.csv` as `mac-rerun`. Its one-thread rows were 36 % to 38 % slower. Its 16-thread rows were 0.97× to 2.5× the first values. The timed join code was the same.
+
+### 8.9 Conclusion
 
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
-- Native Zen C geometry code is as fast as C, because it is C. It is near Rust `geo` and faster than GEOS for simple operations, on all three machines.
+- Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
 - Zen C has no bounds checks and no compile-time memory safety. Thus the speed comes with the risks of C. Rust `geo` has the same speed with full safety.
-- The Zen C compiler is new. The port found three bugs in a small program. Each bug gave an error or a warning at compile time, not a wrong result.
+- The Zen C compiler is new. The port found four bugs in a small program. Each bug gave an error or a warning at compile time, not a wrong result.
 
 ## 9. How the binding works
 
@@ -306,19 +378,32 @@ Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It 
 - The WKB reader reads each `f64` with `memcpy`. At `-O3`, clang makes one load instruction for each read (`ldr d0, [x0, x1]` on arm64).
 - The convex hull sorts the points with `sort_points`. This is a copy of the quicksort in Zen C's `std/sort.zc`, with a `point_lt` function for the comparison. The compiler inlines the comparison. Section 11 tells why the code does not use `std/sort.zc` directly.
 
+### 10.1 Intersection and relation
+
+`overlay.zc` intersects two simple polygons (no holes, no self-intersection). It is based on the Greiner-Hormann clipping algorithm, with the entry and exit labels of Foster, Hormann and Popa (2019), and with the envelope short cut of the GEOS OverlayNG code.
+
+1. If the envelopes do not meet, the polygons are disjoint.
+2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings.
+3. Each crossing is inserted into both rings and labeled entry or exit.
+4. The result rings are traced from the entry nodes. The intersection of two simple polygons has no holes.
+5. Without crossings, a point-in-polygon test gives within, contains or disjoint. Only contacts give touches.
+6. A vertex on the other boundary, together with proper crossings, gives `Err`. The caller decides.
+
+The function returns the area and the relation. It uses one scratch buffer that grows and is used again, so a join makes no allocation for each pair.
+
 ## 11. Zen C findings
 
-The port found three problems in `zc` (commit `c754b389`). Each has a workaround. The folder `docs/zc-findings/` has a small program for each problem.
+The port found four problems in `zc` and one error in its documentation. Each has a workaround. Each is filed in the upstream repository, and still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
 
-### 11.1 The generic sort cannot sort a struct
+### 11.1 The generic sort cannot sort a struct ([#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554))
 
-- `std/sort.zc` compares elements with the C operators `<` and `>`. C does not define these operators for a struct.
-- Zen C lets a struct define `lt`. In normal code, `a < b` then calls `lt`. In the body of a generic function, it does not: the generated C compares two structs, and the C compiler stops with "invalid operands to binary expression".
-- If the struct also defines `gt`, `zc` does not make the `sort` instance at all ("call to undeclared function 'sort__P'").
+- `std/sort.zc` compares elements with `<`. Zen C lets a struct define `lt`, and in normal code `a < b` then calls `lt`.
+- If the struct defines `lt`, `zc` does not make the `sort` instance: the C compiler stops with "call to undeclared function 'sort__P'".
+- If the struct does not define `lt`, the generated C compares two structs, and the C compiler stops with "invalid operands to binary expression". `zc` gives no error of its own.
 - Workaround: `native.zc` has `sort_points`, a copy of the std quicksort that calls `point_lt`.
 - Program: `docs/zc-findings/generic_sort_ignores_lt.zc`.
 
-### 11.2 A local can get the wrong type from a C function
+### 11.2 A local can get the wrong type from a C function ([#555](https://github.com/Zuhaitz-dev/zenc-lang/issues/555))
 
 - A local without a type, set from a C function that a header declares, can get the type of a `Result<T>` instance. This occurs when the program uses `Result<T>` anywhere.
 - Example: in the repro program, `let r = thing_flag(...)` gets the type `Result<int>`, not `int`. The comparison `r == 0` then calls `Result__int32_t__Eq__eq`, which does not exist, and the C compiler stops.
@@ -326,13 +411,24 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 - Workaround: give the type: `let r: char = GEOSPreparedContains_r(...)`.
 - Program: `docs/zc-findings/inferred_c_return_becomes_result.zc`.
 
-### 11.3 A local drops `const`
+### 11.3 A local drops `const` ([#556](https://github.com/Zuhaitz-dev/zenc-lang/issues/556))
 
 - `let p = f()`, where `f` returns `const T*`, gives `T* p` in the generated C. The C compiler warns that the assignment discards the qualifier.
 - Workaround: give the type: `let p: const T* = f()`.
 - Program: `docs/zc-findings/inferred_type_drops_const.zc`.
 
-### 11.4 Other points
+### 11.4 An include in an imported file is not found ([#557](https://github.com/Zuhaitz-dev/zenc-lang/issues/557))
+
+- `include "x.h"` in an imported `.zc` file goes into the generated C without a change. The C compiler then looks for `x.h` next to the generated `.c` file, not next to the `.zc` file.
+- `zc run tests/test_native.zc -o target/...` then fails, because `native.zc` includes `minmax.h`.
+- Workaround: `tests.sh` gives `-I.` to `zc`.
+- Program: `docs/zc-findings/include_in_import/`.
+
+### 11.5 `ZC_ROOT` does not set the standard library ([#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558))
+
+The Zen C README says that `ZC_ROOT` sets the location of the standard library. In the code, `ZC_ROOT` only locates `zenc.json`. `zc` finds `std/` from the location of its own executable. zenc-geo does not use `ZC_ROOT`.
+
+### 11.6 Other points
 
 - `zc` does not know C typedefs from a header, for example `GEOSGeometry`. It warns for each use. A `zenc.json` file with a `c_types` list stops the warnings (section 9).
 - Zen C's `Time::now` gives milliseconds only. `bench.zc` uses `clock_gettime` from C directly.
@@ -410,20 +506,55 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 
 4. Read the results in `results.csv`. To print the tables of section 6, run `python3 docs/summarize.py results.csv`.
 
+### 12.6 Run the join benchmark
+
+1. Run `run.sh` once. It builds the data generator and makes `data/100000`.
+2. Make the data for 1,000,000 polygons (1 GB):
+
+   ```sh
+   target/release/gen 1000000 1000000 data/1000000
+   ```
+
+3. Build the join program:
+
+   ```sh
+   ../zenc-lang/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc
+   ```
+
+4. Run the join benchmark. Give a name for the machine and the number of threads:
+
+   ```sh
+   ./join.sh mac 16 > join.csv
+   ```
+
+5. Make sure that the exit status is 0. If two methods give a different total area, `join.sh` prints `CHECKSUM MISMATCH` and the exit status is 1.
+
+The generator uses `sin` and `cos` from the C library. macOS and glibc give different last bits, so the data files are not the same on macOS and Linux. To get the same 1,000,000 checksum on all machines, the runs used the Mac file on each machine (SHA-256 `97d8e8b3fc533472d9453a613eee154af4c9bcc546a5e577af959f5c13460a1f`). The N = 10,000 and N = 100,000 checksums are the same on all four machines without this.
+
+To run one join on more than one machine, see `dist.sh` and `docs/index.html`, section 6.
+
 ## 13. Project layout
 
 | Path | Contents |
 |---|---|
 | `geos.zc` | GEOS binding: `include <geos_c.h>` and checked wrappers. |
 | `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
+| `overlay.zc` | Native intersection and relation of two simple polygons (section 10.1). |
+| `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section 8.8). |
+| `records.zc` | Reads the data file with `mmap`. Used by `bench.zc` and `join.zc`. |
+| `minmax.h` | Minimum and maximum: a comparison on x86, `fmin` and `fmax` on arm64. |
 | `bench.zc` | Benchmark program for `zenc-geos` and `zenc-native`. |
 | `tests/test_native.zc` | Tests for the native port. |
-| `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port. |
+| `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 intersection pairs). |
+| `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
 | `tests.sh` | Runs the tests. |
 | `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |
+| `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
+| `dist.sh` | Runs one join on more than one machine over `ssh`. |
 | `zenc.json` | Tells `zc` that the GEOS C types are C types. |
-| `results-*.csv` | Raw results of the runs in section 6. |
+| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. |
 | `docs/summarize.py` | Prints the tables of section 7 from a results file. |
+| `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
 | `docs/zc-findings/` | Small programs that show the Zen C compiler problems of section 11. |
 
 ## 14. Limits
@@ -431,10 +562,12 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 - **Not the same machine as hare-geo.** Do not compare the times in this README with the hare-geo tables.
 - **Different C compilers.** Apple clang compiles the Zen C output on the Mac, and gcc on Linux. Rust uses LLVM on all machines. On Linux, the native comparison measures gcc against LLVM as much as Zen C against Rust.
 - **The Mac was in use.** Other work ran on the Mac during parts of its run. One value is not reliable (section 6.1).
-- **Virtual machine.** xeon96 is a virtual machine. Its vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine.
+- **Virtual machines.** xeon96 and xeon48 are virtual machines. Its vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine.
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
-- **Not measured:** SIMD, spatial index joins, multithreading and memory use.
+- **Not measured:** SIMD, and memory use of the benchmark. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
+- **Native intersection.** It handles only simple polygons without holes. It has no robust predicates. It returns an error for some contacts at a vertex (section 8.7).
+- **Load numbers.** The load rows in `results-mac.csv`, `results-xeon96.csv` and `results-e5.csv` were measured with `fread`. `results-xeon48.csv` used the `mmap` reader. The test for NaN and infinity in `parse_polygon`, added later, makes load at N = 100,000 on the Mac 8 % to 15 % slower. No load row includes it.
 - **Versions.** Zen C is before version 1.0. The language, the standard library and the compiler can change.
 
 ## 15. License

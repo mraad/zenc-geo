@@ -254,9 +254,9 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <tr><td>Mac</td><td class="n">6,535</td><td class="n">6,401</td><td class="n">2,509</td><td class="n">368</td><td class="n">0.15</td></tr>
   <tr><td>xeon96</td><td class="n">13,611</td><td class="n">13,594</td><td class="n">4,676</td><td class="n">955</td><td class="n">0.20</td></tr>
   <tr><td>e5</td><td class="n">14,140</td><td class="n">14,315</td><td class="n">4,772</td><td class="n">748</td><td class="n">0.16</td></tr>
-  <tr><td>xeon48</td><td class="n" colspan="5">Run not complete when this page was written.</td></tr>
+  <tr><td>xeon48</td><td class="n">11,056</td><td class="n">11,029</td><td class="n">3,797</td><td class="n">782</td><td class="n">0.21</td></tr>
 </table>
-<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96) and 75 ms (e5). That is 0.14 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
+<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96), 75 ms (e5) and 78 ms (xeon48). That is 0.14 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
 <figure>
 <svg width="600" viewBox="0 0 600 190" role="img" aria-labelledby="bar-title" style="max-width:100%;height:auto">
   <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,535 ms, zenc-geos 6,401 ms, rust-geo 2,509 ms, zenc-native 368 ms</title>
@@ -277,12 +277,13 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <p>The native code does less work than GEOS and <code>geo</code>. It has no robust predicates, no snapping and no output geometry object. It keeps the result rings in a buffer. Thus this is not a like-for-like comparison of the algorithms.</p>
 
 <h3>7.2 Join on one thread</h3>
-<p>Mac, N = 100,000 polygons, 800,800 tiles, 1,600,000 candidates. Median of 3 repetitions.</p>
+<p>N = 100,000 polygons, 800,800 tiles, 1,600,000 candidates. Median of 3 repetitions, in ms. The raw data is in <code>results-join.csv</code>.</p>
 <table>
-  <tr><th>Method</th><th class="n">Time (ms)</th><th class="n">Relative to GEOS</th></tr>
-  <tr><td><code>geos</code></td><td class="n">30,235</td><td class="n">1.00</td></tr>
-  <tr><td><code>native</code></td><td class="n">936</td><td class="n">0.031</td></tr>
-  <tr><td><code>raster</code></td><td class="n">1,123</td><td class="n">0.037</td></tr>
+  <tr><th>Method</th><th class="n">Mac</th><th class="n">e5</th><th class="n">xeon48</th></tr>
+  <tr><td><code>geos</code></td><td class="n">30,235</td><td class="n">83,606</td><td class="n">55,524</td></tr>
+  <tr><td><code>native</code></td><td class="n">936</td><td class="n">2,324</td><td class="n">2,046</td></tr>
+  <tr><td><code>raster</code></td><td class="n">1,123</td><td class="n">2,758</td><td class="n">2,498</td></tr>
+  <tr><td><code>native</code> relative to <code>geos</code></td><td class="n">0.031</td><td class="n">0.028</td><td class="n">0.037</td></tr>
 </table>
 <p>All three methods give the same counts and the same total area (<code>1.750643121921e+05</code>). At N = 1,000,000 the counts are: disjoint 535,695, within 498,184, overlaps 14,966,121 and touches 0. Random coordinates did not make touches. The tests in <code>tests/test_overlay.zc</code> examine touches.</p>
 
@@ -301,10 +302,10 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <table>
   <tr><th>Machine</th><th class="n">1 thread</th><th class="n">All threads</th><th class="n">Speedup</th></tr>
   <tr><td>Mac (16 threads)</td><td class="n">8,953</td><td class="n">760 to 1,947</td><td class="n">4.6 to 11.8</td></tr>
-  <tr><td>xeon48 (48 threads)</td><td class="n">20,722</td><td class="n">1,099 *</td><td class="n">—</td></tr>
-  <tr><td>e5 (8 threads)</td><td class="n">23,182</td><td class="n">7,379 *</td><td class="n">—</td></tr>
+  <tr><td>xeon48 (48 threads)</td><td class="n">20,531</td><td class="n">778</td><td class="n">26.4</td></tr>
+  <tr><td>e5 (8 threads)</td><td class="n">23,369</td><td class="n">4,832</td><td class="n">4.8</td></tr>
 </table>
-<p>* Measured before the change of <a href="#perf-x86">7.6</a>. The one-thread values are after the change. Speedup is not given for these rows.</p>
+<p>The xeon48 and e5 values come from <code>join.sh</code> after the change of <a href="#perf-x86">7.6</a>. e5 has 4 cores with 2 threads each.</p>
 <p>Mac thread scaling in a quieter period, in ms: 1 thread 8,991, 2 threads 4,547, 4 threads 2,338, 8 threads 1,263, 12 threads 901, 16 threads 760. The time is close to linear up to 8 threads. The four efficiency cores add less.</p>
 
 <h3>7.5 Distributed join</h3>
@@ -350,12 +351,10 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <li>The edge sort uses insertion sort. It is slow for polygons with thousands of vertices.</li>
   <li>The data is synthetic: star polygons with 64 vertices and a square tile lattice.</li>
   <li>The Mac was in use during the runs (<a href="#performance">section 7</a>).</li>
-  <li>xeon48 results for the pairwise intersection and the xeon48 and e5 join results with <code>minmax.h</code> were not complete when this page was written.</li>
 </ul>
 
 <h2 id="next-steps">10. Next steps</h2>
 <ol>
-  <li>Complete the xeon48 and e5 runs. Add their values to section 7.</li>
   <li>Measure the GEOS join with one GEOS context for each thread.</li>
   <li>Measure the raster filter with stored rasters and with polygons that have more vertices.</li>
   <li>Measure a distributed join larger than 1,000,000 polygons.</li>
