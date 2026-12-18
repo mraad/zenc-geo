@@ -1,0 +1,452 @@
+// Native polygon intersection: area of a ∩ b plus the spatial relation.
+//
+// Algorithm: Greiner-Hormann clipping (Greiner and Hormann 1998) with the
+// entry/exit labelling of Foster, Hormann and Popa (2019). Speed-ups taken
+// from JTS/GEOS OverlayNG: a disjoint-envelope short cut, and edges outside
+// the envelope overlap are never tested. Candidate edge pairs come from a
+// sweep and prune over edges sorted by min x, not from all n * m pairs.
+//
+// Degenerate input (a vertex on the other boundary, or collinear edges) is
+// classified when no edges cross properly (touches, within, contains). When
+// edges also cross properly, the function returns an error, never a wrong area.
+
+import "native.zc"
+
+def REL_DISJOINT: int = 0;
+def REL_TOUCHES: int = 1;
+def REL_WITHIN: int = 2;   // a is inside b
+def REL_CONTAINS: int = 3; // b is inside a
+def REL_OVERLAPS: int = 4; // interiors intersect, neither inside the other
+
+struct Isect {
+    rel: int;
+    area: f64;
+}
+
+/// One proper crossing of edge ea of a and edge eb of b.
+struct Cross {
+    ea: usize;
+    ta: f64;      // position along edge ea, 0..1
+    eb: usize;
+    tb: f64;
+    x: f64;
+    y: f64;
+    pos_a: usize; // node index in a's node list
+    pos_b: usize;
+    ent_a: bool;  // a enters b here
+    ent_b: bool;
+    seen: bool;
+}
+
+/// Reusable buffers: one per thread, so the hot path does not allocate.
+/// Every pointer is listed in scratch_free and in one of the two grow functions.
+struct Scratch {
+    cap_v: usize;   // vertices of both polygons plus their crossings
+    cap_x: usize;   // crossings
+    ax: f64*; ay: f64*; aj: isize*;   // a's node list (vertices and crossings); aj = crossing or -1
+    bx: f64*; by: f64*; bj: isize*;   // b's vertices, later b's node list
+    sx: f64*; sy: f64*;               // a's vertices, later b's vertices
+    qx: f64*; qy: f64*;               // copy of a's node list, for locating b's start
+    ea: usize*; eb: usize*;           // candidate edges, sorted by min x
+    ka: f64*; kb: f64*;               // their sort keys
+    act_a: usize*; act_b: usize*;     // active edges of the sweep
+    rx: f64*; ry: f64*;               // result rings, one after another
+    rn: usize;                        // result vertices in rx/ry
+    cr: Cross*;                       // crossings
+    ord: usize*; okey: f64*;          // crossing order along one ring
+}
+
+fn scratch_new() -> Scratch {
+    return Scratch {
+        cap_v: 0, cap_x: 0,
+        ax: NULL, ay: NULL, aj: NULL, bx: NULL, by: NULL, bj: NULL, sx: NULL, sy: NULL,
+        qx: NULL, qy: NULL, ea: NULL, eb: NULL, ka: NULL, kb: NULL, act_a: NULL, act_b: NULL,
+        rx: NULL, ry: NULL, rn: 0, cr: NULL, ord: NULL, okey: NULL
+    };
+}
+
+fn scratch_free(s: Scratch*) {
+    dealloc<f64>(s.ax); dealloc<f64>(s.ay); dealloc<isize>(s.aj);
+    dealloc<f64>(s.bx); dealloc<f64>(s.by); dealloc<isize>(s.bj);
+    dealloc<f64>(s.sx); dealloc<f64>(s.sy); dealloc<f64>(s.qx); dealloc<f64>(s.qy);
+    dealloc<usize>(s.ea); dealloc<usize>(s.eb); dealloc<f64>(s.ka); dealloc<f64>(s.kb);
+    dealloc<usize>(s.act_a); dealloc<usize>(s.act_b);
+    dealloc<f64>(s.rx); dealloc<f64>(s.ry);
+    dealloc<Cross>(s.cr); dealloc<usize>(s.ord); dealloc<f64>(s.okey);
+    s.cap_v = 0;
+    s.cap_x = 0;
+}
+
+// Vertex buffers hold up to cap_v nodes. Growing keeps the contents:
+// intersect() grows them after the vertices are copied in.
+fn scratch_need_v(s: Scratch*, n: usize) {
+    if (n <= s.cap_v) { return; }
+    let o = s.cap_v;
+    let c = n * 2;
+    s.ax = realloc_n<f64>(s.ax, o, c); s.ay = realloc_n<f64>(s.ay, o, c); s.aj = realloc_n<isize>(s.aj, o, c);
+    s.bx = realloc_n<f64>(s.bx, o, c); s.by = realloc_n<f64>(s.by, o, c); s.bj = realloc_n<isize>(s.bj, o, c);
+    s.sx = realloc_n<f64>(s.sx, o, c); s.sy = realloc_n<f64>(s.sy, o, c);
+    s.qx = realloc_n<f64>(s.qx, o, c); s.qy = realloc_n<f64>(s.qy, o, c);
+    s.ea = realloc_n<usize>(s.ea, o, c); s.eb = realloc_n<usize>(s.eb, o, c);
+    s.ka = realloc_n<f64>(s.ka, o, c); s.kb = realloc_n<f64>(s.kb, o, c);
+    s.act_a = realloc_n<usize>(s.act_a, o, c); s.act_b = realloc_n<usize>(s.act_b, o, c);
+    s.rx = realloc_n<f64>(s.rx, o, c); s.ry = realloc_n<f64>(s.ry, o, c);
+    s.cap_v = c;
+}
+
+fn scratch_need_x(s: Scratch*, n: usize) {
+    if (n <= s.cap_x) { return; }
+    let c = n * 2;
+    s.cr = realloc_n<Cross>(s.cr, s.cap_x, c);
+    s.ord = realloc_n<usize>(s.ord, s.cap_x, c);
+    s.okey = realloc_n<f64>(s.okey, s.cap_x, c);
+    s.cap_x = c;
+}
+
+/// Signed doubled area of a ring given as n vertices (not closed).
+fn ring_area2(x: f64*, y: f64*, n: usize) -> f64 {
+    let s = 0.0;
+    let j = n - 1;
+    for i in 0..n {
+        s += x[j] * y[i] - x[i] * y[j];
+        j = i;
+    }
+    return s;
+}
+
+// Copies the n open-ring vertices of g into (x, y) in counterclockwise order.
+fn load_ccw(g: Polygon, x: f64*, y: f64*) -> usize {
+    let n = g.len / 2 - 1;
+    let p = g.p;
+    let s = 0.0;
+    for i in 0..n {
+        s += p[2 * i] * p[2 * i + 3] - p[2 * i + 2] * p[2 * i + 1];
+    }
+    for i in 0..n {
+        let k = (s >= 0.0) ? i : n - 1 - i;
+        x[i] = p[2 * k];
+        y[i] = p[2 * k + 1];
+    }
+    return n;
+}
+
+fn orient(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+/// Point location in an open ring: 1 inside, 0 on the boundary, -1 outside.
+fn locate(x: f64*, y: f64*, n: usize, px: f64, py: f64) -> int {
+    let inside = false;
+    let j = n - 1;
+    for i in 0..n {
+        let xa = x[j];
+        let ya = y[j];
+        let xb = x[i];
+        let yb = y[i];
+        if (orient(xa, ya, xb, yb, px, py) == 0.0
+            && px >= dmin(xa, xb) && px <= dmax(xa, xb) && py >= dmin(ya, yb) && py <= dmax(ya, yb)) {
+            return 0;
+        }
+        if ((ya > py) != (yb > py) && px < xa + (py - ya) * (xb - xa) / (yb - ya)) {
+            inside = !inside;
+        }
+        j = i;
+    }
+    return inside ? 1 : -1;
+}
+
+// Insertion sort of idx[0..n] by key; n is at most the vertex count of one polygon.
+// shortcut: O(n^2) worst case; fine for the 64-vertex rings here, use a
+// quicksort for polygons with thousands of vertices.
+fn sort_by_key(idx: usize*, key: f64*, n: usize) {
+    for i in 1..n {
+        let ki = key[i];
+        let vi = idx[i];
+        let j = i;
+        while (j > 0 && key[j - 1] > ki) {
+            key[j] = key[j - 1];
+            idx[j] = idx[j - 1];
+            j -= 1;
+        }
+        key[j] = ki;
+        idx[j] = vi;
+    }
+}
+
+// Edges of an open ring (vertex i to i + 1) whose box meets the clip box, sorted by min x.
+fn candidate_edges(x: f64*, y: f64*, n: usize, x0: f64, y0: f64, x1: f64, y1: f64,
+                   out: usize*, key: f64*) -> usize {
+    let k: usize = 0;
+    for i in 0..n {
+        let j = (i + 1 == n) ? 0 : i + 1;
+        let lx = dmin(x[i], x[j]);
+        let hx = dmax(x[i], x[j]);
+        let ly = dmin(y[i], y[j]);
+        let hy = dmax(y[i], y[j]);
+        if (hx >= x0 && lx <= x1 && hy >= y0 && ly <= y1) {
+            out[k] = i;
+            key[k] = lx;
+            k += 1;
+        }
+    }
+    sort_by_key(out, key, k);
+    return k;
+}
+
+struct Counts {
+    proper: usize;
+    contact: usize;
+}
+
+// Tests edge ea of a against edge eb of b. A proper crossing is recorded in s.
+fn test_pair(s: Scratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*) {
+    let ia = (ea + 1 == na) ? 0 : ea + 1;
+    let ib = (eb + 1 == nb) ? 0 : eb + 1;
+    let a0x = s.sx[ea]; let a0y = s.sy[ea]; let a1x = s.sx[ia]; let a1y = s.sy[ia];
+    let b0x = s.bx[eb]; let b0y = s.by[eb]; let b1x = s.bx[ib]; let b1y = s.by[ib];
+    if (dmax(a0y, a1y) < dmin(b0y, b1y) || dmin(a0y, a1y) > dmax(b0y, b1y)) { return; }
+    let d1 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
+    let d2 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
+    if ((d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0)) { return; }
+    let d3 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
+    let d4 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
+    if ((d3 > 0.0 && d4 > 0.0) || (d3 < 0.0 && d4 < 0.0)) { return; }
+    if (d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0) {
+        let k = c.proper;
+        scratch_need_x(s, k + 1);
+        let t = d1 / (d1 - d2);
+        s.cr[k] = Cross {
+            ea: ea, ta: t, eb: eb, tb: d3 / (d3 - d4),
+            x: a0x + t * (a1x - a0x), y: a0y + t * (a1y - a0y),
+            pos_a: 0, pos_b: 0, ent_a: false, ent_b: false, seen: false
+        };
+        c.proper = k + 1;
+        return;
+    }
+    if (d1 == 0.0 && d2 == 0.0 && d3 == 0.0 && d4 == 0.0) {
+        // Collinear: a contact only if the boxes overlap on the x and y axes.
+        if (dmax(a0x, a1x) < dmin(b0x, b1x) || dmin(a0x, a1x) > dmax(b0x, b1x)) { return; }
+    }
+    c.contact += 1;
+}
+
+// Sweep and prune over the two sorted candidate lists.
+fn find_crossings(s: Scratch*, na: usize, nb: usize, ca: usize, cb: usize, c: Counts*) {
+    let i: usize = 0;
+    let j: usize = 0;
+    let n_act_a: usize = 0;
+    let n_act_b: usize = 0;
+    while (i < ca || j < cb) {
+        let from_a = j >= cb || (i < ca && s.ka[i] <= s.kb[j]);
+        if (from_a) {
+            let e = s.ea[i];
+            let lx = s.ka[i];
+            let k: usize = 0;
+            while (k < n_act_b) {
+                let f = s.act_b[k];
+                let f1 = (f + 1 == nb) ? 0 : f + 1;
+                if (dmax(s.bx[f], s.bx[f1]) < lx) {
+                    n_act_b -= 1;
+                    s.act_b[k] = s.act_b[n_act_b];
+                } else {
+                    test_pair(s, na, nb, e, f, c);
+                    k += 1;
+                }
+            }
+            s.act_a[n_act_a] = e;
+            n_act_a += 1;
+            i += 1;
+        } else {
+            let f = s.eb[j];
+            let lx = s.kb[j];
+            let k: usize = 0;
+            while (k < n_act_a) {
+                let e = s.act_a[k];
+                let e1 = (e + 1 == na) ? 0 : e + 1;
+                if (dmax(s.sx[e], s.sx[e1]) < lx) {
+                    n_act_a -= 1;
+                    s.act_a[k] = s.act_a[n_act_a];
+                } else {
+                    test_pair(s, na, nb, e, f, c);
+                    k += 1;
+                }
+            }
+            s.act_b[n_act_b] = f;
+            n_act_b += 1;
+            j += 1;
+        }
+    }
+}
+
+// Builds the node list of ring a (on_a) or b, with the crossings inserted in
+// order along each edge, and records each crossing's node index.
+fn insert_nodes(s: Scratch*, on_a: bool, vx: f64*, vy: f64*, n: usize, k: usize,
+                ox: f64*, oy: f64*, oj: isize*) -> usize {
+    for q in 0..k {
+        s.ord[q] = q;
+        s.okey[q] = on_a ? (f64)s.cr[q].ea + s.cr[q].ta : (f64)s.cr[q].eb + s.cr[q].tb;
+    }
+    sort_by_key(s.ord, s.okey, k);
+    let m: usize = 0;
+    let q: usize = 0;
+    for v in 0..n {
+        ox[m] = vx[v];
+        oy[m] = vy[v];
+        oj[m] = -1;
+        m += 1;
+        while (q < k && (on_a ? s.cr[s.ord[q]].ea : s.cr[s.ord[q]].eb) == v) {
+            let id = s.ord[q];
+            ox[m] = s.cr[id].x;
+            oy[m] = s.cr[id].y;
+            oj[m] = (isize)id;
+            if (on_a) { s.cr[id].pos_a = m; } else { s.cr[id].pos_b = m; }
+            m += 1;
+            q += 1;
+        }
+    }
+    return m;
+}
+
+// Entry flags: walking the ring from node 0, each crossing toggles inside.
+fn label(s: Scratch*, on_a: bool, oj: isize*, m: usize, start_inside: bool) {
+    let inside = start_inside;
+    for i in 0..m {
+        if (oj[i] >= 0) {
+            if (on_a) { s.cr[oj[i]].ent_a = !inside; } else { s.cr[oj[i]].ent_b = !inside; }
+            inside = !inside;
+        }
+    }
+}
+
+/// Area of a ∩ b and the relation of a to b. `s` holds reusable buffers. For an
+/// overlap, the result rings are left in s.rx/s.ry (s.rn vertices, rings one after another).
+fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
+    let pa = a.p;
+    let pb = b.p;
+    let na0 = a.len / 2 - 1;
+    let nb0 = b.len / 2 - 1;
+    // Envelopes; disjoint envelopes need no more work.
+    let ax0 = pa[0]; let ax1 = pa[0]; let ay0 = pa[1]; let ay1 = pa[1];
+    for i in 1..na0 {
+        ax0 = dmin(ax0, pa[2 * i]); ax1 = dmax(ax1, pa[2 * i]);
+        ay0 = dmin(ay0, pa[2 * i + 1]); ay1 = dmax(ay1, pa[2 * i + 1]);
+    }
+    let bx0 = pb[0]; let bx1 = pb[0]; let by0 = pb[1]; let by1 = pb[1];
+    for i in 1..nb0 {
+        bx0 = dmin(bx0, pb[2 * i]); bx1 = dmax(bx1, pb[2 * i]);
+        by0 = dmin(by0, pb[2 * i + 1]); by1 = dmax(by1, pb[2 * i + 1]);
+    }
+    if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) {
+        return Result<Isect>::Ok(Isect { rel: REL_DISJOINT, area: 0.0 });
+    }
+    scratch_need_v(s, na0 + nb0 + 2);
+    // sx/sy hold a; bx/by hold b while edges are searched.
+    let na = load_ccw(a, s.sx, s.sy);
+    let nb = load_ccw(b, s.bx, s.by);
+    let cx0 = dmax(ax0, bx0); let cx1 = dmin(ax1, bx1);
+    let cy0 = dmax(ay0, by0); let cy1 = dmin(ay1, by1);
+    let ca = candidate_edges(s.sx, s.sy, na, cx0, cy0, cx1, cy1, s.ea, s.ka);
+    let cb = candidate_edges(s.bx, s.by, nb, cx0, cy0, cx1, cy1, s.eb, s.kb);
+    let c = Counts { proper: 0, contact: 0 };
+    find_crossings(s, na, nb, ca, cb, &c);
+
+    if (c.proper == 0) {
+        let area_a = ring_area2(s.sx, s.sy, na) / 2.0;
+        let area_b = ring_area2(s.bx, s.by, nb) / 2.0;
+        if (c.contact == 0) {
+            if (locate(s.bx, s.by, nb, s.sx[0], s.sy[0]) > 0) {
+                return Result<Isect>::Ok(Isect { rel: REL_WITHIN, area: area_a });
+            }
+            if (locate(s.sx, s.sy, na, s.bx[0], s.by[0]) > 0) {
+                return Result<Isect>::Ok(Isect { rel: REL_CONTAINS, area: area_b });
+            }
+            return Result<Isect>::Ok(Isect { rel: REL_DISJOINT, area: 0.0 });
+        }
+        // Boundaries meet but do not cross: classify by the vertices off the other boundary.
+        let a_in = false; let a_out = false; let b_in = false; let b_out = false;
+        for i in 0..na {
+            let r = locate(s.bx, s.by, nb, s.sx[i], s.sy[i]);
+            if (r > 0) { a_in = true; }
+            if (r < 0) { a_out = true; }
+        }
+        for i in 0..nb {
+            let r = locate(s.sx, s.sy, na, s.bx[i], s.by[i]);
+            if (r > 0) { b_in = true; }
+            if (r < 0) { b_out = true; }
+        }
+        if (!a_in && !b_in && a_out && b_out) {
+            return Result<Isect>::Ok(Isect { rel: REL_TOUCHES, area: 0.0 });
+        }
+        if (a_in && !a_out) {
+            return Result<Isect>::Ok(Isect { rel: REL_WITHIN, area: area_a });
+        }
+        if (b_in && !b_out) {
+            return Result<Isect>::Ok(Isect { rel: REL_CONTAINS, area: area_b });
+        }
+        return Result<Isect>::Err("degenerate overlay: boundaries meet at a vertex or edge");
+    }
+    if (c.contact > 0) {
+        return Result<Isect>::Err("degenerate overlay: boundaries meet at a vertex or edge");
+    }
+
+    // Greiner-Hormann: node lists with intersections, entry labels, then trace.
+    let k = c.proper;
+    scratch_need_v(s, na + nb + 2 * k + 2);
+    let ma = insert_nodes(s, true, s.sx, s.sy, na, k, s.ax, s.ay, s.aj);
+    // b's vertices move from bx/by to sx/sy so that bx/by can hold b's node list.
+    for i in 0..ma {
+        s.qx[i] = s.ax[i];
+        s.qy[i] = s.ay[i];
+    }
+    for i in 0..nb {
+        s.sx[i] = s.bx[i];
+        s.sy[i] = s.by[i];
+    }
+    let mb = insert_nodes(s, false, s.sx, s.sy, nb, k, s.bx, s.by, s.bj);
+    // Vertex 0 of each ring is off the other boundary (no contacts), so locate is exact.
+    label(s, true, s.aj, ma, locate(s.sx, s.sy, nb, s.ax[0], s.ay[0]) > 0);
+    label(s, false, s.bj, mb, locate(s.qx, s.qy, ma, s.bx[0], s.by[0]) > 0);
+
+    s.rn = 0;
+    let total = 0.0;
+    for start in 0..k {
+        // A ring starts where a enters b. With both rings counterclockwise, every
+        // step then runs forward and each result ring comes out counterclockwise.
+        // (Two simple polygons intersect without holes.)
+        if (s.cr[start].seen || !s.cr[start].ent_a) { continue; }
+        let ring = 0.0;
+        let in_a = true;
+        let id = start;
+        let px = s.cr[start].x;
+        let py = s.cr[start].y;
+        let steps: usize = 0;
+        while (true) {
+            s.cr[id].seen = true;
+            let ox = in_a ? s.ax : s.bx;
+            let oy = in_a ? s.ay : s.by;
+            let oj = in_a ? s.aj : s.bj;
+            let m = in_a ? ma : mb;
+            let pos = in_a ? s.cr[id].pos_a : s.cr[id].pos_b;
+            let fwd = in_a ? s.cr[id].ent_a : s.cr[id].ent_b;
+            while (true) {
+                pos = fwd ? ((pos + 1 == m) ? 0 : pos + 1) : ((pos == 0) ? m - 1 : pos - 1);
+                ring += px * oy[pos] - ox[pos] * py;
+                px = ox[pos];
+                py = oy[pos];
+                s.rx[s.rn] = px;
+                s.ry[s.rn] = py;
+                s.rn += 1;
+                steps += 1;
+                if (oj[pos] >= 0) { break; }
+            }
+            id = (usize)oj[pos];
+            in_a = !in_a;
+            if (id == start || steps > ma + mb) { break; }
+        }
+        if (id != start) {
+            return Result<Isect>::Err("overlay trace did not close");
+        }
+        total += ring;
+    }
+    return Result<Isect>::Ok(Isect { rel: REL_OVERLAPS, area: total / 2.0 });
+}

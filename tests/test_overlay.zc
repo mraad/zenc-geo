@@ -1,0 +1,99 @@
+// zenc-geo/overlay: native intersection area and relation on shapes with known answers
+
+import "../overlay.zc"
+
+// Closed polygon from n vertices given as x0, y0, x1, y1, ...
+fn ring(xy: f64*, n: usize) -> Polygon {
+    let p = alloc_n<f64>(2 * n + 2);
+    for i in 0..2 * n { p[i] = xy[i]; }
+    p[2 * n] = xy[0];
+    p[2 * n + 1] = xy[1];
+    return Polygon { p: p, len: 2 * n + 2 };
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polygon {
+    let xy: f64[8] = [x0, y0, x1, y0, x1, y1, x0, y1];
+    return ring(&xy[0], 4);
+}
+
+fn check(a: Polygon, b: Polygon, rel: int, area: f64, what: const char*) {
+    let s = scratch_new();
+    let r = intersect(a, b, &s);
+    expect(r.is_ok(), what);
+    let v = r.unwrap();
+    if (v.rel != rel || fabs(v.area - area) > 1e-12) {
+        printf("  %s: got rel %d area %.17g, want rel %d area %.17g\n", what, v.rel, v.area, rel, area);
+    }
+    expect(v.rel == rel, what);
+    expect(fabs(v.area - area) <= 1e-12, what);
+    scratch_free(&s);
+}
+
+test "overlapping_squares" {
+    check(rect(0.0, 0.0, 2.0, 2.0), rect(1.0, 1.0, 3.0, 3.0), REL_OVERLAPS, 1.0,
+          "two 2x2 squares offset by (1, 1) should overlap with area 1");
+}
+
+test "orientation_does_not_matter" {
+    let cw: f64[8] = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
+    check(ring(&cw[0], 4), rect(1.0, 1.0, 3.0, 3.0), REL_OVERLAPS, 1.0,
+          "a clockwise square should give the same intersection as a counterclockwise one");
+}
+
+test "inside_and_contains" {
+    check(rect(1.0, 1.0, 2.0, 2.0), rect(0.0, 0.0, 4.0, 4.0), REL_WITHIN, 1.0,
+          "a small square inside a large one should be within, with its own area");
+    check(rect(0.0, 0.0, 4.0, 4.0), rect(1.0, 1.0, 2.0, 2.0), REL_CONTAINS, 1.0,
+          "a large square around a small one should contain it");
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(0.0, 0.0, 4.0, 4.0), REL_WITHIN, 1.0,
+          "a square inside another, sharing a corner and two edges, should be within");
+}
+
+test "disjoint" {
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(5.0, 5.0, 6.0, 6.0), REL_DISJOINT, 0.0,
+          "squares with disjoint envelopes should be disjoint");
+    // An L shape and a square in its notch: envelopes overlap, the shapes do not.
+    let l: f64[12] = [0.0, 0.0, 3.0, 0.0, 3.0, 1.0, 1.0, 1.0, 1.0, 3.0, 0.0, 3.0];
+    check(ring(&l[0], 6), rect(2.0, 2.0, 2.5, 2.5), REL_DISJOINT, 0.0,
+          "a square in the notch of an L should be disjoint although the envelopes overlap");
+}
+
+test "touches" {
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 0.0, 2.0, 1.0), REL_TOUCHES, 0.0,
+          "squares that share an edge should touch");
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 1.0, 2.0, 2.0), REL_TOUCHES, 0.0,
+          "squares that share only a corner should touch");
+}
+
+test "two_piece_result" {
+    // A U shape cut by a bar across both prongs: two 1x1 pieces.
+    let u: f64[16] = [0.0, 0.0, 3.0, 0.0, 3.0, 3.0, 2.0, 3.0, 2.0, 1.0, 1.0, 1.0, 1.0, 3.0, 0.0, 3.0];
+    check(ring(&u[0], 8), rect(-1.0, 1.5, 4.0, 2.5), REL_OVERLAPS, 2.0,
+          "a bar across both prongs of a U should give two unit pieces");
+}
+
+test "interlocking_shapes" {
+    // A U open at the top and a U open at the bottom. The intersection of two simple
+    // polygons has no holes: each contains the region inside any ring they share.
+    let u: f64[16] = [0.0, 0.0, 4.0, 0.0, 4.0, 4.0, 3.0, 4.0, 3.0, 1.0, 1.0, 1.0, 1.0, 4.0, 0.0, 4.0];
+    let n: f64[16] = [0.0, 4.0, 0.0, 0.0, 1.0, 0.0, 1.0, 3.0, 3.0, 3.0, 3.0, 0.0, 4.0, 0.0, 4.0, 4.0];
+    let s = scratch_new();
+    let r = intersect(ring(&u[0], 8), ring(&n[0], 8), &s);
+    expect(r.is_err(), "shapes with shared edges and proper crossings should be reported as degenerate");
+    // Shifted off the shared lines: columns x 0..0.5 and x 3.5..4 (2 each) plus
+    // two 0.5 x 0.5 pieces where the top bar y 3.5..4 meets the prongs = 4.5.
+    let m: f64[16] = [-0.5, 4.5, -0.5, -0.5, 0.5, -0.5, 0.5, 3.5, 3.5, 3.5, 3.5, -0.5, 4.5, -0.5, 4.5, 4.5];
+    let v = intersect(ring(&u[0], 8), ring(&m[0], 8), &s).unwrap();
+    expect(v.rel == REL_OVERLAPS, "the shifted interlocking shapes should overlap");
+    expect(fabs(v.area - 4.5) < 1e-12, "the shifted interlocking shapes should intersect in area 4.5");
+    scratch_free(&s);
+}
+
+test "crossing_at_a_vertex_is_an_error" {
+    // b's vertex (1, 1) lies on a's edge while other edges cross properly.
+    let s = scratch_new();
+    let tri: f64[6] = [1.0, 1.0, 3.0, -1.0, 3.0, 3.0];
+    let r = intersect(rect(0.0, 0.0, 2.0, 2.0), ring(&tri[0], 3), &s);
+    expect(r.is_err(), "a vertex on the other boundary plus proper crossings should be an error");
+    scratch_free(&s);
+}

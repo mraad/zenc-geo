@@ -1,0 +1,60 @@
+// Shared by bench.zc and join.zc: the record file reader, a millisecond clock and die().
+
+import "native.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <time.h>
+include <fcntl.h>
+include <unistd.h>
+include <sys/mman.h>
+include <sys/stat.h>
+
+/// One [u32 LE length][WKB] record; `b` points into the file buffer.
+struct Rec {
+    b: u8*;
+    n: usize;
+}
+
+fn die(msg: const char*) {
+    fprintf(stderr, "zenc-geo: %s\n", msg);
+    exit(1);
+}
+
+/// Maps a whole file of records read-only; the mapping stays for the run. This
+/// avoids copying the file. The header scan below still touches every page.
+fn read_records(path: const char*, count: usize*) -> Rec* {
+    let fd: int = open(path, O_RDONLY);
+    if (fd < 0) { die("cannot open a data file"); }
+    let st: struct stat;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { die("cannot size a data file"); }
+    let size = (usize)st.st_size;
+    let m: void* = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (m == MAP_FAILED) { die("cannot map a data file"); }
+    close(fd);
+    let buf = (u8*)m;
+
+    let n: usize = 0;
+    let i: usize = 0;
+    while (i + 4 <= (usize)size) {
+        i += 4 + (usize)getu32(buf, i);
+        n += 1;
+    }
+    if (i != (usize)size) { die("truncated record file"); }
+    let out = (Rec*)malloc(n * sizeof(Rec));
+    i = 0;
+    for k in 0..n {
+        let len = (usize)getu32(buf, i);
+        out[k] = Rec { b: buf + i + 4, n: len };
+        i += 4 + len;
+    }
+    *count = n;
+    return out;
+}
+
+fn now_ms() -> f64 {
+    let ts: struct timespec;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1000000.0;
+}
+

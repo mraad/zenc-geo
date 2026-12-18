@@ -1,0 +1,570 @@
+// join <geos|native|raster> <data_dir> <threads> <reps> [lo hi]
+//
+// Zonal overlay: the star polygons of <data_dir>/polys.bin against a lattice of
+// TILE x TILE square tiles that covers each row of polygons. For each polygon and
+// each tile whose envelope meets it, the join finds the relation (disjoint,
+// touches, within, overlaps) and adds the area of the intersection. The tiles
+// partition the plane, so the total area equals the sum of the polygon areas.
+//
+//   geos    GEOS STRtree, prepared polygon, GEOSIntersection (one thread).
+//   native  uniform grid index, then overlay.zc's exact intersection.
+//   raster  as native, plus a two-class raster filter (APRIL, Georgiadis and
+//           Mamoulis 2023) that decides "disjoint" and "tile inside polygon"
+//           without geometry. Only the remaining pairs are intersected.
+//
+// native and raster split the polygons over <threads> threads. [lo, hi) limits
+// the run to a shard of the polygons, for distributed runs (dist.sh).
+// Prints one CSV row (impl,op,n,median_ms,min_ms,checksum) and a counts line on stderr.
+
+import "std/sort.zc"
+import "geos.zc"
+import "overlay.zc"
+import "records.zc"
+
+include <pthread.h>
+include <math.h>
+
+def TILE: f64 = 0.5;
+def CELL: f64 = 0.25;  // raster filter cell; finer cells cost more than they save here (README 8)
+def GRID: f64 = 1.0;     // index cell; no tile may be larger
+def BLOCK: usize = 64;   // polygons per work block
+def COLS: usize = 1000;  // polygons per row in the generator
+def ROW_DY: f64 = 3.0;   // row spacing in the generator
+
+struct Env {
+    x0: f64;
+    y0: f64;
+    x1: f64;
+    y1: f64;
+}
+
+fn poly_box(g: Polygon) -> Env {
+    let p = g.p;
+    let b = Env { x0: p[0], y0: p[1], x1: p[0], y1: p[1] };
+    let i: usize = 2;
+    while (i < g.len) {
+        b.x0 = dmin(b.x0, p[i]); b.x1 = dmax(b.x1, p[i]);
+        b.y0 = dmin(b.y0, p[i + 1]); b.y1 = dmax(b.y1, p[i + 1]);
+        i += 2;
+    }
+    return b;
+}
+
+// ---- tiles ----
+
+// Tiles for generator rows row_lo..=row_hi: polygons of row r lie in y 3r +- 1, x -1..1000.
+fn make_tiles(row_lo: usize, row_hi: usize, count: usize*) -> Env* {
+    let per_row: usize = 4 * 2002;
+    let n = (row_hi - row_lo + 1) * per_row;
+    let t = alloc_n<Env>(n);
+    let k: usize = 0;
+    for r in row_lo..row_hi + 1 {
+        for a in 0..4 {
+            let y0 = (f64)r * ROW_DY - 1.0 + TILE * (f64)a;
+            for c in 0..2002 {
+                let x0 = -1.0 + TILE * (f64)c;
+                t[k] = Env { x0: x0, y0: y0, x1: x0 + TILE, y1: y0 + TILE };
+                k += 1;
+            }
+        }
+    }
+    *count = n;
+    return t;
+}
+
+// ---- uniform grid index (each box is stored once, in the cell of its min corner) ----
+
+struct Grid {
+    x0: f64;
+    y0: f64;
+    nx: usize;
+    ny: usize;
+    start: usize*;  // CSR offsets, nx * ny + 1
+    items: usize*;
+}
+
+fn grid_cell(v: f64, o: f64, n: usize) -> usize {
+    let c = floor((v - o) / GRID);
+    if (c < 0.0) { return 0; }
+    if (c >= (f64)n) { return n - 1; }
+    return (usize)c;
+}
+
+fn grid_build(b: Env*, n: usize) -> Grid {
+    let x0 = b[0].x0; let y0 = b[0].y0; let x1 = b[0].x1; let y1 = b[0].y1;
+    for i in 1..n {
+        x0 = dmin(x0, b[i].x0); y0 = dmin(y0, b[i].y0);
+        x1 = dmax(x1, b[i].x1); y1 = dmax(y1, b[i].y1);
+    }
+    let nx = (usize)floor((x1 - x0) / GRID) + 1;
+    let ny = (usize)floor((y1 - y0) / GRID) + 1;
+    let start = alloc_n<usize>(nx * ny + 1);
+    for i in 0..nx * ny + 1 { start[i] = 0; }
+    for i in 0..n {
+        let c = grid_cell(b[i].y0, y0, ny) * nx + grid_cell(b[i].x0, x0, nx);
+        start[c + 1] += 1;
+    }
+    for c in 0..nx * ny { start[c + 1] += start[c]; }
+    let fill = alloc_n<usize>(nx * ny);
+    for c in 0..nx * ny { fill[c] = start[c]; }
+    let items = alloc_n<usize>(n);
+    for i in 0..n {
+        let c = grid_cell(b[i].y0, y0, ny) * nx + grid_cell(b[i].x0, x0, nx);
+        items[fill[c]] = i;
+        fill[c] += 1;
+    }
+    dealloc<usize>(fill);
+    return Grid { x0: x0, y0: y0, nx: nx, ny: ny, start: start, items: items };
+}
+
+fn grid_free(g: Grid*) {
+    dealloc<usize>(g.start);
+    dealloc<usize>(g.items);
+}
+
+/// Boxes that meet q (closed). A box starts in its own cell or in the cell before,
+/// because no box is larger than GRID.
+fn grid_query(g: Grid*, b: Env*, q: Env, out: usize**, cap: usize*) -> usize {
+    let cx0 = grid_cell(q.x0 - GRID, g.x0, g.nx);
+    let cx1 = grid_cell(q.x1, g.x0, g.nx);
+    let cy0 = grid_cell(q.y0 - GRID, g.y0, g.ny);
+    let cy1 = grid_cell(q.y1, g.y0, g.ny);
+    let k: usize = 0;
+    for cy in cy0..cy1 + 1 {
+        for cx in cx0..cx1 + 1 {
+            let c = cy * g.nx + cx;
+            for s in g.start[c]..g.start[c + 1] {
+                let i = g.items[s];
+                if (b[i].x1 >= q.x0 && b[i].x0 <= q.x1 && b[i].y1 >= q.y0 && b[i].y0 <= q.y1) {
+                    if (k == *cap) {
+                        *out = realloc_n<usize>(*out, *cap, *cap * 2 + 64);
+                        *cap = *cap * 2 + 64;
+                    }
+                    (*out)[k] = i;
+                    k += 1;
+                }
+            }
+        }
+    }
+    return k;
+}
+
+// ---- two-class raster approximation of one polygon (APRIL-style) ----
+//
+// Cells are CELL x CELL squares of a global grid. A cell is "any" if its closed
+// square meets the polygon and "full" if it lies inside the polygon. Per row,
+// prefix counts of both classes answer a tile's row range in O(1).
+
+struct Raster {
+    r0: isize;
+    c0: isize;
+    nr: usize;
+    nc: usize;
+    st: u8*;      // 0 outside, 1 boundary, 2 inside
+    any: u32*;    // per row, nc + 1 prefix counts of st != 0
+    full: u32*;   // per row, nc + 1 prefix counts of st == 2
+    xs: f64*;     // crossings of one row's center line
+    cap: usize;
+    xcap: usize;
+}
+
+// Closed-cover cell range of [lo, hi]: cells whose closed square meets it.
+fn cell_lo(v: f64) -> isize { return (isize)ceil(v / CELL) - 1; }
+fn cell_hi(v: f64) -> isize { return (isize)floor(v / CELL); }
+
+fn raster_build(rs: Raster*, g: Polygon, bx: Env) {
+    rs.r0 = cell_lo(bx.y0);
+    rs.c0 = cell_lo(bx.x0);
+    let r1 = cell_hi(bx.y1);
+    let c1 = cell_hi(bx.x1);
+    rs.nr = (usize)(r1 - rs.r0 + 1);
+    rs.nc = (usize)(c1 - rs.c0 + 1);
+    let need = rs.nr * (rs.nc + 1);
+    if (need > rs.cap) {
+        rs.st = realloc_n<u8>(rs.st, rs.cap, need * 2);
+        rs.any = realloc_n<u32>(rs.any, rs.cap, need * 2);
+        rs.full = realloc_n<u32>(rs.full, rs.cap, need * 2);
+        rs.cap = need * 2;
+    }
+    let nv = g.len / 2 - 1;
+    if (nv > rs.xcap) {
+        rs.xs = realloc_n<f64>(rs.xs, rs.xcap, nv * 2);
+        rs.xcap = nv * 2;
+    }
+    let nc = rs.nc;
+    for i in 0..rs.nr * nc { rs.st[i] = (u8)0; }
+    let p = g.p;
+    // Boundary cells: each edge, clipped to each cell row it spans.
+    for e in 0..nv {
+        let xa = p[2 * e]; let ya = p[2 * e + 1];
+        let xb = p[2 * e + 2]; let yb = p[2 * e + 3];
+        let ylo = dmin(ya, yb);
+        let yhi = dmax(ya, yb);
+        let ra = cell_lo(ylo);
+        let rb = cell_hi(yhi);
+        if (ra < rs.r0) { ra = rs.r0; }
+        if (rb > r1) { rb = r1; }
+        let r = ra;
+        while (r <= rb) {
+            let yf = dmax(ylo, (f64)r * CELL);
+            let yt = dmin(yhi, (f64)(r + 1) * CELL);
+            let xl = dmin(xa, xb);
+            let xh = dmax(xa, xb);
+            if (ya != yb) {
+                let u = xa + (yf - ya) * (xb - xa) / (yb - ya);
+                let v = xa + (yt - ya) * (xb - xa) / (yb - ya);
+                xl = dmax(xl, dmin(u, v));
+                xh = dmin(xh, dmax(u, v));
+            }
+            let ca = cell_lo(xl);
+            let cb = cell_hi(xh);
+            if (ca < rs.c0) { ca = rs.c0; }
+            if (cb > c1) { cb = c1; }
+            let row = (usize)(r - rs.r0) * nc;
+            let c = ca;
+            while (c <= cb) {
+                rs.st[row + (usize)(c - rs.c0)] = (u8)1;
+                c += 1;
+            }
+            r += 1;
+        }
+    }
+    // Inside cells: crossings of the row's center line, then a parity walk.
+    for ri in 0..rs.nr {
+        let yc = ((f64)(rs.r0 + (isize)ri) + 0.5) * CELL;
+        let k: usize = 0;
+        for e in 0..nv {
+            let ya = p[2 * e + 1];
+            let yb = p[2 * e + 3];
+            if ((ya > yc) != (yb > yc)) {
+                let xa = p[2 * e];
+                rs.xs[k] = xa + (yc - ya) * (p[2 * e + 2] - xa) / (yb - ya);
+                k += 1;
+            }
+        }
+        for i in 1..k {
+            let v = rs.xs[i];
+            let j = i;
+            while (j > 0 && rs.xs[j - 1] > v) {
+                rs.xs[j] = rs.xs[j - 1];
+                j -= 1;
+            }
+            rs.xs[j] = v;
+        }
+        let row = ri * nc;
+        let pre = ri * (nc + 1);
+        rs.any[pre] = 0;
+        rs.full[pre] = 0;
+        let q: usize = 0;
+        for ci in 0..nc {
+            let xc = ((f64)(rs.c0 + (isize)ci) + 0.5) * CELL;
+            while (q < k && rs.xs[q] < xc) { q += 1; }
+            if (rs.st[row + ci] == (u8)0 && q % 2 == 1) { rs.st[row + ci] = (u8)2; }
+            let s = rs.st[row + ci];
+            rs.any[pre + ci + 1] = rs.any[pre + ci] + ((s != (u8)0) ? 1 : 0);
+            rs.full[pre + ci + 1] = rs.full[pre + ci] + ((s == (u8)2) ? 1 : 0);
+        }
+    }
+}
+
+def FILTER_DISJOINT: int = 0;
+def FILTER_WITHIN: int = 1;
+def FILTER_UNKNOWN: int = 2;
+
+/// Decides a tile from the raster when it can: disjoint, inside the polygon, or unknown.
+fn raster_tile(rs: Raster*, t: Env) -> int {
+    let r1 = rs.r0 + (isize)rs.nr - 1;
+    let c1 = rs.c0 + (isize)rs.nc - 1;
+    // Inside: the cells that cover the tile's interior must all be full.
+    let wr0 = (isize)floor(t.y0 / CELL);
+    let wr1 = (isize)ceil(t.y1 / CELL) - 1;
+    let wc0 = (isize)floor(t.x0 / CELL);
+    let wc1 = (isize)ceil(t.x1 / CELL) - 1;
+    if (wr0 >= rs.r0 && wr1 <= r1 && wc0 >= rs.c0 && wc1 <= c1) {
+        let want = (u32)(wc1 - wc0 + 1);
+        let all = true;
+        let r = wr0;
+        while (r <= wr1 && all) {
+            let pre = (usize)(r - rs.r0) * (rs.nc + 1);
+            if (rs.full[pre + (usize)(wc1 - rs.c0) + 1] - rs.full[pre + (usize)(wc0 - rs.c0)] != want) {
+                all = false;
+            }
+            r += 1;
+        }
+        if (all) { return FILTER_WITHIN; }
+    }
+    // Disjoint: no cell of the tile's closed cover may meet the polygon.
+    let dr0 = cell_lo(t.y0);
+    let dr1 = cell_hi(t.y1);
+    let dc0 = cell_lo(t.x0);
+    let dc1 = cell_hi(t.x1);
+    if (dr0 < rs.r0) { dr0 = rs.r0; }
+    if (dr1 > r1) { dr1 = r1; }
+    if (dc0 < rs.c0) { dc0 = rs.c0; }
+    if (dc1 > c1) { dc1 = c1; }
+    if (dr0 > dr1 || dc0 > dc1) { return FILTER_DISJOINT; }
+    let r = dr0;
+    while (r <= dr1) {
+        let pre = (usize)(r - rs.r0) * (rs.nc + 1);
+        if (rs.any[pre + (usize)(dc1 - rs.c0) + 1] != rs.any[pre + (usize)(dc0 - rs.c0)]) {
+            return FILTER_UNKNOWN;
+        }
+        r += 1;
+    }
+    return FILTER_DISJOINT;
+}
+
+// ---- shared state (function pointers and threads take no closure) ----
+
+let g_stars: Polygon*;
+let g_nstars: usize;
+let g_tiles: Env*;
+let g_ntiles: usize;
+let g_grid: Grid;
+let g_raster: bool;
+let g_nthreads: usize;
+
+def C_DISJOINT: usize = 0;
+def C_TOUCHES: usize = 1;
+def C_WITHIN: usize = 2;
+def C_OVERLAPS: usize = 3;
+def C_RASTER_DISJOINT: usize = 4;
+def C_RASTER_WITHIN: usize = 5;
+def C_FAILED: usize = 6;
+def NCOUNT: usize = 7;
+
+struct Job {
+    tid: usize;
+    counts: usize[7];
+    area: f64;
+}
+
+let g_jobs: Job*;
+
+fn worker(arg: void*) -> void* {
+    let job = (Job*)arg;
+    for i in 0..NCOUNT { job.counts[i] = 0; }
+    job.area = 0.0;
+    let s = scratch_new();
+    let rs = Raster { r0: 0, c0: 0, nr: 0, nc: 0, st: NULL, any: NULL, full: NULL, xs: NULL, cap: 0, xcap: 0 };
+    let cap: usize = 256;
+    let cand = alloc_n<usize>(cap);
+    let tp = alloc_n<f64>(10);
+    let tile = Polygon { p: tp, len: 10 };
+    let b = job.tid * BLOCK;
+    while (b < g_nstars) {
+        let end = (b + BLOCK < g_nstars) ? b + BLOCK : g_nstars;
+        for i in b..end {
+            let star = g_stars[i];
+            let bx = poly_box(star);
+            let nc = grid_query(&g_grid, g_tiles, bx, &cand, &cap);
+            if (g_raster) { raster_build(&rs, star, bx); }
+            for k in 0..nc {
+                let t = g_tiles[cand[k]];
+                if (g_raster) {
+                    let f = raster_tile(&rs, t);
+                    if (f == FILTER_DISJOINT) {
+                        job.counts[C_DISJOINT] += 1;
+                        job.counts[C_RASTER_DISJOINT] += 1;
+                        continue;
+                    }
+                    if (f == FILTER_WITHIN) {
+                        job.counts[C_WITHIN] += 1;
+                        job.counts[C_RASTER_WITHIN] += 1;
+                        job.area += (t.x1 - t.x0) * (t.y1 - t.y0);
+                        continue;
+                    }
+                }
+                tp[0] = t.x0; tp[1] = t.y0; tp[2] = t.x1; tp[3] = t.y0;
+                tp[4] = t.x1; tp[5] = t.y1; tp[6] = t.x0; tp[7] = t.y1;
+                tp[8] = t.x0; tp[9] = t.y0;
+                let r = intersect(tile, star, &s);
+                if (r.is_err()) {
+                    job.counts[C_FAILED] += 1;
+                    continue;
+                }
+                let v = r.val;
+                if (v.rel == REL_DISJOINT) { job.counts[C_DISJOINT] += 1; }
+                else if (v.rel == REL_TOUCHES) { job.counts[C_TOUCHES] += 1; }
+                else if (v.rel == REL_WITHIN) { job.counts[C_WITHIN] += 1; }
+                else { job.counts[C_OVERLAPS] += 1; }
+                job.area += v.area;
+            }
+        }
+        b += g_nthreads * BLOCK;
+    }
+    scratch_free(&s);
+    dealloc<u8>(rs.st); dealloc<u32>(rs.any); dealloc<u32>(rs.full); dealloc<f64>(rs.xs);
+    dealloc<usize>(cand);
+    dealloc<f64>(tp);
+    return NULL;
+}
+
+let g_counts: usize[7];
+
+fn native_join() -> f64 {
+    g_grid = grid_build(g_tiles, g_ntiles);
+    let tids = alloc_n<pthread_t>(g_nthreads);
+    for t in 0..g_nthreads {
+        g_jobs[t].tid = t;
+        if (g_nthreads == 1) {
+            worker((void*)&g_jobs[t]);
+        } else if (pthread_create(&tids[t], NULL, worker, (void*)&g_jobs[t]) != 0) {
+            die("pthread_create failed");
+        }
+    }
+    let area = 0.0;
+    for i in 0..NCOUNT { g_counts[i] = 0; }
+    for t in 0..g_nthreads {
+        if (g_nthreads > 1) { pthread_join(tids[t], NULL); }
+        for i in 0..NCOUNT { g_counts[i] += g_jobs[t].counts[i]; }
+        area += g_jobs[t].area;
+    }
+    dealloc<pthread_t>(tids);
+    grid_free(&g_grid);
+    return area;
+}
+
+// ---- GEOS ----
+
+let g_ctx: GEOSContextHandle_t;
+let g_gstars: GEOSGeometry**;
+let g_gtiles: GEOSGeometry**;
+let g_hits: usize*;
+let g_nhits: usize;
+let g_hcap: usize;
+
+fn on_hit(item: void*, _userdata: void*) {
+    if (g_nhits == g_hcap) {
+        g_hits = realloc_n<usize>(g_hits, g_hcap, g_hcap * 2 + 64);
+        g_hcap = g_hcap * 2 + 64;
+    }
+    g_hits[g_nhits] = (usize)item - 1;
+    g_nhits += 1;
+}
+
+fn geos_join() -> f64 {
+    let tree: GEOSSTRtree* = GEOSSTRtree_create_r(g_ctx, 10);
+    for i in 0..g_ntiles {
+        GEOSSTRtree_insert_r(g_ctx, tree, g_gtiles[i], (void*)(i + 1));
+    }
+    for i in 0..NCOUNT { g_counts[i] = 0; }
+    let area = 0.0;
+    for i in 0..g_nstars {
+        let pg = geos_prepare(g_ctx, g_gstars[i]);
+        if (pg == NULL) { die(geos_lasterr()); }
+        g_nhits = 0;
+        GEOSSTRtree_query_r(g_ctx, tree, g_gstars[i], on_hit, NULL);
+        for k in 0..g_nhits {
+            let tg = g_gtiles[g_hits[k]];
+            let d: char = GEOSPreparedDisjoint_r(g_ctx, pg, tg);
+            if (d == 1) {
+                g_counts[C_DISJOINT] += 1;
+                continue;
+            }
+            let c: char = GEOSPreparedContains_r(g_ctx, pg, tg);
+            if (c == 1) {
+                let t = g_tiles[g_hits[k]];
+                g_counts[C_WITHIN] += 1;
+                area += (t.x1 - t.x0) * (t.y1 - t.y0);
+                continue;
+            }
+            let x = geos_intersection(g_ctx, g_gstars[i], tg);
+            if (x == NULL) { die(geos_lasterr()); }
+            let a = 0.0;
+            if (!geos_area(g_ctx, x, &a)) { die(geos_lasterr()); }
+            geos_destroy(g_ctx, x);
+            if (a == 0.0) { g_counts[C_TOUCHES] += 1; } else { g_counts[C_OVERLAPS] += 1; }
+            area += a;
+        }
+        geos_prepared_destroy(g_ctx, pg);
+    }
+    GEOSSTRtree_destroy_r(g_ctx, tree);
+    return area;
+}
+
+// ---- driver ----
+
+fn run(f: fn*() -> f64, reps: int, med: f64*, mn: f64*) -> f64 {
+    let t = alloc_n<f64>((usize)reps);
+    let v = 0.0;
+    for i in 0..reps {
+        let s = now_ms();
+        v = f();
+        t[i] = now_ms() - s;
+    }
+    sort_double(t, (usize)reps);
+    *med = t[reps / 2];
+    *mn = t[0];
+    dealloc<f64>(t);
+    return v;
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc != 5 && argc != 7) {
+        fprintf(stderr, "usage: %s <geos|native|raster> <data_dir> <threads> <reps> [lo hi]\n", argv[0]);
+        return 2;
+    }
+    let imp = argv[1];
+    let threads = atoi(argv[3]);
+    let reps = atoi(argv[4]);
+    if (threads < 1 || reps < 1) { die("threads and reps must be at least 1"); }
+    let path: char[4096];
+    snprintf(&path[0], 4096, "%s/polys.bin", argv[2]);
+    let nrec: usize = 0;
+    let recs = read_records(&path[0], &nrec);
+    let lo: usize = 0;
+    let hi = nrec;
+    if (argc == 7) {
+        lo = (usize)atol(argv[5]);
+        hi = (usize)atol(argv[6]);
+        if (lo >= hi || hi > nrec) { die("need 0 <= lo < hi <= n"); }
+    }
+    g_nstars = hi - lo;
+    g_stars = alloc_n<Polygon>(g_nstars);
+    for i in 0..g_nstars {
+        let r = parse_polygon(recs[lo + i].b, recs[lo + i].n);
+        if (r.is_err()) { die(r.err); }
+        g_stars[i] = r.val;
+    }
+    g_tiles = make_tiles(lo / COLS, (hi - 1) / COLS, &g_ntiles);
+    g_nthreads = (usize)threads;
+    g_jobs = alloc_n<Job>(g_nthreads);
+
+    let med = 0.0;
+    let mn = 0.0;
+    let area = 0.0;
+    let name: char[64];
+    if (strcmp(imp, "geos") == 0) {
+        if (threads != 1) { die("the GEOS join runs on one thread"); }
+        g_ctx = geos_init();
+        g_gstars = alloc_n<GEOSGeometry*>(g_nstars);
+        for i in 0..g_nstars {
+            g_gstars[i] = geos_from_wkb(g_ctx, recs[lo + i].b, recs[lo + i].n);
+            if (g_gstars[i] == NULL) { die(geos_lasterr()); }
+        }
+        g_gtiles = alloc_n<GEOSGeometry*>(g_ntiles);
+        for i in 0..g_ntiles {
+            let t = g_tiles[i];
+            g_gtiles[i] = GEOSGeom_createRectangle_r(g_ctx, t.x0, t.y0, t.x1, t.y1);
+            if (g_gtiles[i] == NULL) { die(geos_lasterr()); }
+        }
+        area = run(geos_join, reps, &med, &mn);
+        snprintf(&name[0], 64, "zenc-geos");
+    } else if (strcmp(imp, "native") == 0 || strcmp(imp, "raster") == 0) {
+        g_raster = strcmp(imp, "raster") == 0;
+        area = run(native_join, reps, &med, &mn);
+        if (threads == 1) {
+            snprintf(&name[0], 64, "zenc-%s", imp);
+        } else {
+            snprintf(&name[0], 64, "zenc-%s-t%d", imp, threads);
+        }
+    } else {
+        die("impl must be geos, native or raster");
+    }
+    printf("%s,join,%zu,%.3f,%.3f,%.12e\n", &name[0], nrec, med, mn, area);
+    fprintf(stderr, "counts %s lo=%zu hi=%zu tiles=%zu disjoint=%zu touches=%zu within=%zu overlaps=%zu raster_disjoint=%zu raster_within=%zu failed=%zu\n",
+            &name[0], lo, hi, g_ntiles, g_counts[C_DISJOINT], g_counts[C_TOUCHES], g_counts[C_WITHIN],
+            g_counts[C_OVERLAPS], g_counts[C_RASTER_DISJOINT], g_counts[C_RASTER_WITHIN], g_counts[C_FAILED]);
+    return (g_counts[C_FAILED] == 0) ? 0 : 1;
+}

@@ -5,6 +5,8 @@
 import "std/sort.zc"
 import "geos.zc"
 import "native.zc"
+import "overlay.zc"
+import "records.zc"
 
 include <stdio.h>
 include <stdlib.h>
@@ -13,12 +15,6 @@ include <time.h>
 
 def WARMUP: int = 2;
 def BUF: f64 = 0.1;
-
-/// One [u32 LE length][WKB] record; `b` points into the file buffer.
-struct Rec {
-    b: u8*;
-    n: usize;
-}
 
 // Function pointers take no state, so the benchmark state is global (as in Hare).
 let g_polys: Rec*;
@@ -31,47 +27,7 @@ let g_gpolys: GEOSGeometry**;
 let g_gpts: GEOSGeometry**;
 let g_native: Polygon*;
 let g_points: Point*;
-
-fn die(msg: const char*) {
-    fprintf(stderr, "bench: %s\n", msg);
-    exit(1);
-}
-
-/// Reads a whole file of records. The buffer stays allocated for the run.
-fn read_records(path: const char*, count: usize*) -> Rec* {
-    let f: FILE* = fopen(path, "rb");
-    if (f == NULL) { die("cannot open a data file"); }
-    fseek(f, 0, SEEK_END);
-    let size = ftell(f);
-    if (size < 0) { die("cannot size a data file"); }
-    fseek(f, 0, SEEK_SET);
-    let buf = (u8*)malloc((usize)size);
-    if (fread(buf, 1, (usize)size, f) != (usize)size) { die("short read"); }
-    fclose(f);
-
-    let n: usize = 0;
-    let i: usize = 0;
-    while (i + 4 <= (usize)size) {
-        i += 4 + (usize)getu32(buf, i);
-        n += 1;
-    }
-    if (i != (usize)size) { die("truncated record file"); }
-    let out = (Rec*)malloc(n * sizeof(Rec));
-    i = 0;
-    for k in 0..n {
-        let len = (usize)getu32(buf, i);
-        out[k] = Rec { b: buf + i + 4, n: len };
-        i += 4 + len;
-    }
-    *count = n;
-    return out;
-}
-
-fn now_ms() -> f64 {
-    let ts: struct timespec;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1000000.0;
-}
+let g_scratch: Scratch;
 
 fn bench(imp: const char*, op: const char*, reps: int, f: fn*() -> f64) {
     for i in 0..WARMUP { f(); }
@@ -250,6 +206,16 @@ fn n_pip() -> f64 {
     return (f64)k;
 }
 
+fn n_intersection() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys - 1 {
+        let r = intersect(g_native[i], g_native[i + 1], &g_scratch);
+        if (r.is_err()) { die(r.err); }
+        s += r.val.area;
+    }
+    return s;
+}
+
 fn run_native(reps: int) {
     bench("zenc-native", "load", reps, n_load);
     g_native = nload();
@@ -263,6 +229,9 @@ fn run_native(reps: int) {
     bench("zenc-native", "centroid", reps, n_centroid);
     bench("zenc-native", "hull", reps, n_hull);
     bench("zenc-native", "pip", reps, n_pip);
+    g_scratch = scratch_new();
+    bench("zenc-native", "intersection", reps, n_intersection);
+    scratch_free(&g_scratch);
     nfree(g_native);
     free(g_points);
 }

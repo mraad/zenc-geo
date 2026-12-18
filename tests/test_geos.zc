@@ -3,6 +3,8 @@
 
 import "../geos.zc"
 import "../native.zc"
+import "../overlay.zc"
+import "std/sort.zc"
 
 fn area_of(ctx: GEOSContextHandle_t, g: GEOSGeometry*) -> f64 {
     let a = -1.0;
@@ -60,5 +62,108 @@ test "geos_agrees_with_native" {
     geos_destroy(ctx, i);
     geos_destroy(ctx, other);
     geos_destroy(ctx, g);
+    geos_finish(ctx);
+}
+
+
+// Star polygon like hare-geo's generator: n sorted angles, radius r0 * [0.5, 1].
+fn star(cx: f64, cy: f64, r0: f64, n: usize, seed: u64*) -> Polygon {
+    let ang = alloc_n<f64>(n);
+    for i in 0..n { ang[i] = rnd(seed) * 6.283185307179586; }
+    sort_double(ang, n);
+    let p = alloc_n<f64>(2 * n + 2);
+    for i in 0..n {
+        let r = r0 * (0.5 + 0.5 * rnd(seed));
+        p[2 * i] = cx + r * cos(ang[i]);
+        p[2 * i + 1] = cy + r * sin(ang[i]);
+    }
+    p[2 * n] = p[0];
+    p[2 * n + 1] = p[1];
+    dealloc<f64>(ang);
+    return Polygon { p: p, len: 2 * n + 2 };
+}
+
+// SplitMix64, as in the generator.
+fn rnd(s: u64*) -> f64 {
+    *s = *s + (u64)0x9E3779B97F4A7C15;
+    let z = *s;
+    z = (z ^ (z >> 30)) * (u64)0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * (u64)0x94D049BB133111EB;
+    return (f64)((z ^ (z >> 31)) >> 11) / 9007199254740992.0;
+}
+
+fn to_geos(ctx: GEOSContextHandle_t, g: Polygon) -> GEOSGeometry* {
+    let buf: char[8192];
+    let k: int = snprintf(&buf[0], 8192, "POLYGON((");
+    let i: usize = 0;
+    while (i < g.len) {
+        k += snprintf(&buf[k], 8192 - (usize)k, "%s%.17g %.17g", (i == 0) ? "" : ",", g.p[i], g.p[i + 1]);
+        // snprintf returns the length it wanted: past the end, stop before writing out of bounds.
+        if (k >= 8000) {
+            expect(false, "the polygon should fit in the WKT buffer");
+            return NULL;
+        }
+        i += 2;
+    }
+    snprintf(&buf[k], 8192 - (usize)k, "))");
+    return geos_from_wkt(ctx, &buf[0]);
+}
+
+fn geos_rel(ctx: GEOSContextHandle_t, a: GEOSGeometry*, b: GEOSGeometry*) -> int {
+    let d: char = GEOSDisjoint_r(ctx, a, b);
+    if (d == 1) { return REL_DISJOINT; }
+    let t: char = GEOSTouches_r(ctx, a, b);
+    if (t == 1) { return REL_TOUCHES; }
+    let w: char = GEOSWithin_r(ctx, a, b);
+    if (w == 1) { return REL_WITHIN; }
+    let c: char = GEOSContains_r(ctx, a, b);
+    if (c == 1) { return REL_CONTAINS; }
+    return REL_OVERLAPS;
+}
+
+test "native_intersection_agrees_with_geos" {
+    let ctx = geos_init();
+    let s = scratch_new();
+    let seed: u64 = 7;
+    let hist: usize[5] = [0, 0, 0, 0, 0];
+    let bad: usize = 0;
+    let worst = 0.0;
+    for i in 0..3000 {
+        // Every third pair shrinks b so that within and contains also occur.
+        let rb = (i % 3 == 0) ? 0.2 : 1.0;
+        let big = star(0.0, 0.0, 1.0, 64, &seed);
+        let small = star(rnd(&seed) * 2.0 - 1.0, rnd(&seed) * 2.0 - 1.0, rb, 64, &seed);
+        // Every sixth pair swaps the roles, so that the small polygon is a (within).
+        let a = (i % 6 == 0) ? small : big;
+        let b = (i % 6 == 0) ? big : small;
+        let ga = to_geos(ctx, a);
+        let gb = to_geos(ctx, b);
+        if (ga == NULL || gb == NULL) { break; }
+        let gi = geos_intersection(ctx, ga, gb);
+        let want = area_of(ctx, gi);
+        let rel = geos_rel(ctx, ga, gb);
+        let r = intersect(a, b, &s);
+        if (r.is_err()) {
+            bad += 1;
+        } else {
+            let v = r.unwrap();
+            let e = fabs(v.area - want) / fmax(want, 1e-300);
+            if (want == 0.0) { e = fabs(v.area); }
+            if (e > worst) { worst = e; }
+            if (v.rel != rel) { bad += 1; }
+            hist[rel] += 1;
+        }
+        geos_destroy(ctx, gi);
+        geos_destroy(ctx, ga);
+        geos_destroy(ctx, gb);
+        a.free();
+        b.free();
+    }
+    printf("  relations: disjoint %zu, touches %zu, within %zu, contains %zu, overlaps %zu; worst rel error %.2e\n",
+           hist[0], hist[1], hist[2], hist[3], hist[4], worst);
+    expect(bad == 0, "every pair should give the GEOS relation, and no pair should be degenerate");
+    expect(worst <= 1e-9, "every intersection area should match GEOS to 1e-9 relative");
+    expect(hist[0] > 0 && hist[2] > 0 && hist[3] > 0 && hist[4] > 0, "the pairs should cover all non-touch relations");
+    scratch_free(&s);
     geos_finish(ctx);
 }

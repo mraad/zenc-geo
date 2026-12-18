@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zenc-geo: native polygon intersection and spatial join in Zen C</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1b1b1b; --bg: #ffffff; --muted: #5a5a5a; --line: #c8c8c8; --code: #f3f3f3; --warn: #fff4d6; --warnline: #c99a00; --bar1: #4a78b5; --bar2: #9aa7b8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e6e6; --bg: #161616; --muted: #a8a8a8; --line: #444; --code: #242424; --warn: #3a3017; --warnline: #d9aa2b; --bar1: #7aa5e0; --bar2: #6c7787; }
+  }
+  body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; color: var(--fg); background: var(--bg); }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  pre { background: var(--code); padding: 0.75rem; overflow-x: auto; border-radius: 4px; }
+  :not(pre) > code { background: var(--code); padding: 0 0.2em; border-radius: 3px; }
+  table { border-collapse: collapse; margin: 0.75rem 0; width: 100%; }
+  th, td { border: 1px solid var(--line); padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+  td.n, th.n { text-align: right; }
+  .warning, .caution { background: var(--warn); border-left: 4px solid var(--warnline); padding: 0.5rem 0.75rem; }
+  .updated, figcaption { color: var(--muted); font-size: 0.9em; }
+  figure { margin: 1rem 0; }
+  svg text { fill: var(--fg); font-family: inherit; }
+</style>
+</head>
+<body>
+
+<h1>zenc-geo: native polygon intersection and spatial join in Zen C</h1>
+<p class="updated">Last updated: 2026-12-18</p>
+
+<nav>
+<ol>
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#requirements">Requirements</a></li>
+  <li><a href="#installation">Installation</a></li>
+  <li><a href="#configuration">Configuration</a></li>
+  <li><a href="#usage">Usage</a></li>
+  <li><a href="#performance">Measured performance</a></li>
+  <li><a href="#troubleshooting">Troubleshooting</a></li>
+  <li><a href="#limits">Limits</a></li>
+  <li><a href="#next-steps">Next steps</a></li>
+  <li><a href="#reference">Reference</a></li>
+</ol>
+</nav>
+
+<h2 id="overview">1. Overview</h2>
+<p>zenc-geo is an experiment. It measures 2D geometry code in Zen C against Rust and the GEOS C library. Zen C is a language that compiles to C. Its compiler is <code>zc</code>.</p>
+<p>This page covers the native polygon intersection and the spatial join. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
+<p>The intersection function <code>intersect(a, b)</code> gives two results:</p>
+<ul>
+  <li>The area of the intersection of polygon <code>a</code> and polygon <code>b</code>.</li>
+  <li>The relation of <code>a</code> to <code>b</code>: disjoint, touches, within, contains or overlaps.</li>
+</ul>
+<p>The results:</p>
+<ul>
+  <li>On the Mac at 100,000 polygon pairs, native intersection takes 368 ms. Rust <code>geo</code> takes 2,509 ms. GEOS takes 6,535 ms.</li>
+  <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 7.2e-12. All relations agree.</li>
+  <li>The native join is 32 times faster than the GEOS join on one thread (936 ms against 30,235 ms, 100,000 polygons).</li>
+  <li>The raster filter does not decrease the time on this data.</li>
+  <li>A distributed join on three machines gives the same counts and area as one machine.</li>
+</ul>
+
+<h2 id="architecture">2. Architecture</h2>
+
+<h3>2.1 Terms</h3>
+<table>
+  <tr><th>Term</th><th>Meaning</th></tr>
+  <tr><td>Pair</td><td>One polygon and one tile (join), or polygon <i>i</i> and polygon <i>i</i>+1 (pairwise intersection).</td></tr>
+  <tr><td>Tile</td><td>A 0.5 × 0.5 square. The tiles make a lattice that covers each row of polygons.</td></tr>
+  <tr><td>Envelope</td><td>The smallest axis-aligned rectangle that contains a polygon.</td></tr>
+  <tr><td>Candidate</td><td>A pair whose envelopes meet. Only candidates get a relation and an area.</td></tr>
+  <tr><td>Refinement</td><td>The exact intersection of one candidate pair with <code>intersect</code>.</td></tr>
+  <tr><td>Shard</td><td>A contiguous range of polygons, <code>[lo, hi)</code>, that one machine processes.</td></tr>
+  <tr><td>Degenerate input</td><td>Two boundaries meet at a vertex or along an edge, and other edges also cross.</td></tr>
+</table>
+
+<h3>2.2 Components</h3>
+<table>
+  <tr><th>File</th><th>Function</th></tr>
+  <tr><td><code>overlay.zc</code></td><td>Exact intersection and relation of two simple polygons.</td></tr>
+  <tr><td><code>join.zc</code></td><td>Join program: tiles, grid index, raster filter, threads, shards, GEOS join.</td></tr>
+  <tr><td><code>dist.sh</code></td><td>Runs one shard on each machine at the same time, then adds the results.</td></tr>
+  <tr><td><code>join.sh</code></td><td>Runs the join benchmark on one machine.</td></tr>
+  <tr><td><code>records.zc</code></td><td>Maps the data file into memory (<code>mmap</code>) and finds the records.</td></tr>
+  <tr><td><code>minmax.h</code></td><td>Minimum and maximum functions for the hot loops (see <a href="#perf-x86">7.6</a>).</td></tr>
+</table>
+
+<h3>2.3 Intersection algorithm</h3>
+<p>The algorithm is Greiner–Hormann clipping. The entry and exit labels follow Foster, Hormann and Popa (2019). These steps find the intersection:</p>
+<ol>
+  <li>Compare the two envelopes. If they do not meet, the result is disjoint.</li>
+  <li>Copy both rings in counterclockwise order.</li>
+  <li>Keep only the edges that meet the overlap of the two envelopes. GEOS OverlayNG uses the same step.</li>
+  <li>Sort the edges by minimum x. Sweep them to find crossing edges.</li>
+  <li>If no edges cross, find the relation with point-in-polygon tests.</li>
+  <li>If edges cross, put the crossing points into both rings and label each as entry or exit.</li>
+  <li>Trace the result rings from each entry point. Add the signed area of each ring.</li>
+</ol>
+<p>If the input is degenerate, <code>intersect</code> gives an error. It never gives a wrong area. The intersection of two simple polygons has no holes, so the result rings are only outer rings.</p>
+
+<h3>2.4 Join data flow</h3>
+<figure>
+<svg width="600" viewBox="0 0 600 330" role="img" aria-labelledby="flow-title" style="max-width:100%;height:auto">
+  <title id="flow-title">Join data flow: the data file goes through the index, the optional raster filter and the exact intersection, and dist.sh adds the shard results</title>
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g fill="none" stroke="currentColor" stroke-width="1.5" style="color:#888">
+    <rect x="10" y="20" width="150" height="44" rx="6"/>
+    <rect x="10" y="100" width="150" height="44" rx="6"/>
+    <rect x="225" y="20" width="150" height="44" rx="6"/>
+    <rect x="225" y="100" width="150" height="44" rx="6"/>
+    <rect x="225" y="180" width="150" height="44" rx="6"/>
+    <rect x="440" y="100" width="150" height="44" rx="6"/>
+    <rect x="440" y="260" width="150" height="44" rx="6"/>
+    <rect x="225" y="260" width="150" height="44" rx="6"/>
+    <path d="M160,42 L222,42" marker-end="url(#arr)"/>
+    <path d="M160,122 L222,122" marker-end="url(#arr)"/>
+    <path d="M300,64 L300,97" marker-end="url(#arr)"/>
+    <path d="M300,144 L300,177" marker-end="url(#arr)"/>
+    <path d="M375,122 L437,122" marker-end="url(#arr)"/>
+    <path d="M375,202 L515,202 L515,147" marker-end="url(#arr)"/>
+    <path d="M515,144 L515,257" marker-end="url(#arr)"/>
+    <path d="M440,282 L378,282" marker-end="url(#arr)"/>
+  </g>
+  <g font-size="13" text-anchor="middle">
+    <text x="85" y="38">polys.bin</text><text x="85" y="55">(mmap)</text>
+    <text x="85" y="118">tile lattice</text><text x="85" y="135">(0.5 × 0.5)</text>
+    <text x="300" y="38">parse polygons</text><text x="300" y="55">lo .. hi</text>
+    <text x="300" y="118">grid index query</text><text x="300" y="135">candidates</text>
+    <text x="300" y="198">raster filter</text><text x="300" y="215">(raster only)</text>
+    <text x="515" y="118">intersect</text><text x="515" y="135">(refinement)</text>
+    <text x="515" y="278">per-thread sums</text><text x="515" y="295">area, counts</text>
+    <text x="300" y="278">dist.sh adds</text><text x="300" y="295">all shards</text>
+  </g>
+  <g font-size="11" text-anchor="start" fill="currentColor">
+    <text x="382" y="196">undecided</text>
+    <text x="382" y="116">all pairs</text>
+  </g>
+</svg>
+<figcaption>Figure 1. Join data flow on one machine. The raster filter decides disjoint and within pairs without refinement. <code>dist.sh</code> adds the results of all shards.</figcaption>
+</figure>
+<p>The join pairs each star polygon with each tile whose envelope meets it. The tiles divide the plane. Thus the total intersection area equals the sum of the polygon areas. The join uses this equality as its checksum.</p>
+<p>The program has three join methods:</p>
+<table>
+  <tr><th>Method</th><th>Index</th><th>Filter</th><th>Refinement</th><th>Threads</th></tr>
+  <tr><td><code>geos</code></td><td>GEOS STRtree</td><td>GEOS prepared polygon: disjoint and contains tests</td><td><code>GEOSIntersection</code></td><td>1</td></tr>
+  <tr><td><code>native</code></td><td>Uniform grid, cell 1.0</td><td>None</td><td><code>intersect</code></td><td>1 or more</td></tr>
+  <tr><td><code>raster</code></td><td>Uniform grid, cell 1.0</td><td>Two-class raster (APRIL, Georgiadis and Mamoulis 2023)</td><td><code>intersect</code></td><td>1 or more</td></tr>
+</table>
+<p>The raster filter puts each polygon on a grid of square cells. A cell is "any" if it meets the polygon. A cell is "full" if it is inside the polygon. If no tile cell is "any", the pair is disjoint. If all tile cells are "full", the tile is within the polygon. Other pairs go to refinement.</p>
+<p>Each thread processes blocks of 64 polygons, in turn with the other threads. Each thread keeps its own buffers and sums. The sums are added after all threads stop.</p>
+
+<h2 id="requirements">3. Requirements</h2>
+<table>
+  <tr><th>Item</th><th>Version used</th></tr>
+  <tr><td>Operating system</td><td>macOS (arm64), Ubuntu 22.04 and 24.04 (x86_64)</td></tr>
+  <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>c754b389</code> of <code>mraad/zenc-lang</code></td></tr>
+  <tr><td>GEOS with <code>libgeos_c</code> and <code>geos-config</code></td><td>3.15.1</td></tr>
+  <tr><td>C compiler</td><td>Apple clang (Mac), gcc 11.4 (e5), gcc 13.3 (xeon96, xeon48)</td></tr>
+  <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Only for the data generator and the Rust benchmark.</td></tr>
+  <tr><td><code>python3</code></td><td>For <code>dist.sh</code> (clock) and <code>docs/summarize.py</code>.</td></tr>
+  <tr><td>Memory for N = 1,000,000</td><td>2.8 GB peak resident memory on the Mac, with the 1 GB data file mapped.</td></tr>
+</table>
+<p>The machines used:</p>
+<table>
+  <tr><th>Machine</th><th>CPU</th><th>Threads used</th></tr>
+  <tr><td>Mac</td><td>Apple M4 Max, 12 performance and 4 efficiency cores</td><td>16</td></tr>
+  <tr><td>xeon48</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 48 vCPUs</td><td>48</td></tr>
+  <tr><td>e5</td><td>Intel Xeon E5-1620 v3, 3.5 GHz, 8 threads</td><td>8</td></tr>
+  <tr><td>xeon96</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 96 vCPUs</td><td>Pairwise intersection only</td></tr>
+</table>
+
+<h2 id="installation">4. Installation</h2>
+<p>The <code>README.md</code> file, section 12, gives the full procedure for GEOS, <code>zc</code> and Rust. These steps build the two programs of this page:</p>
+<ol>
+  <li>Go to the <code>zenc-geo</code> directory.</li>
+  <li>Build the benchmark program:
+<pre><code>../zenc-lang/zc build bench.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o bench-zenc</code></pre></li>
+  <li>Build the join program:
+<pre><code>../zenc-lang/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc</code></pre></li>
+  <li>Run the tests:
+<pre><code>./tests.sh</code></pre>
+  Each of the three test files ends with <code>0 test(s) failed</code>.</li>
+</ol>
+<p>On macOS, the linker can show <code>ld: warning: reducing alignment of section __DATA,__common</code>. This warning comes from the Zen C standard library. It has no effect on the results.</p>
+
+<h2 id="configuration">5. Configuration</h2>
+<h3>5.1 Environment variables</h3>
+<table>
+  <tr><th>Name</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+  <tr><td><code>ZC</code></td><td>path</td><td><code>../zenc-lang/zc</code></td><td>Zen C compiler for <code>run.sh</code> and <code>tests.sh</code>.</td></tr>
+  <tr><td><code>HARE_GEO</code></td><td>path</td><td><code>../hare-geo</code></td><td>Source of the data generator and the Rust benchmark (<code>run.sh</code>).</td></tr>
+  <tr><td><code>CAL</code></td><td>integer</td><td><code>100000</code></td><td>Polygons in the calibration run of <code>dist.sh</code>.</td></tr>
+  <tr><td><code>REMOTE_DIR</code></td><td>path</td><td><code>zenc-geo-bench/zenc-geo</code></td><td>zenc-geo directory on each remote machine, relative to its home directory (<code>dist.sh</code>).</td></tr>
+</table>
+<h3>5.2 Constants in <code>join.zc</code></h3>
+<table>
+  <tr><th>Name</th><th>Type</th><th>Value</th><th>Effect</th></tr>
+  <tr><td><code>TILE</code></td><td>f64</td><td>0.5</td><td>Tile side length.</td></tr>
+  <tr><td><code>CELL</code></td><td>f64</td><td>0.25</td><td>Raster cell side. Smaller cells find more disjoint pairs but cost more (<a href="#perf-raster">7.3</a>).</td></tr>
+  <tr><td><code>GRID</code></td><td>f64</td><td>1.0</td><td>Index cell side. No tile can be larger than one index cell.</td></tr>
+  <tr><td><code>BLOCK</code></td><td>usize</td><td>64</td><td>Polygons in one thread work block.</td></tr>
+</table>
+
+<h2 id="usage">6. Usage</h2>
+
+<h3>6.1 Pairwise intersection</h3>
+<ol>
+  <li>Run the native benchmark on one data directory:
+<pre><code>./bench-zenc native data/100000 10</code></pre></li>
+  <li>Find the <code>intersection</code> row. Its checksum is the sum of the intersection areas.
+<pre><code>zenc-native,intersection,100000,351.626,350.975,3.759047973887e+04</code></pre></li>
+</ol>
+<p><code>run.sh</code> runs this row with all other operations. It compares the checksum with <code>rust-geos</code> (relative tolerance 1e-6).</p>
+
+<h3>6.2 Join on one machine</h3>
+<p>The command is <code>./join-zenc &lt;geos|native|raster&gt; &lt;data_dir&gt; &lt;threads&gt; &lt;reps&gt; [lo hi]</code>.</p>
+<ol>
+  <li>Run the native join with 16 threads and 3 repetitions:
+<pre><code>./join-zenc native data/1000000 16 3</code></pre></li>
+  <li>Examine the two output lines. The first line goes to standard error:
+<pre><code>counts zenc-native-t16 lo=0 hi=1000000 tiles=8008000 disjoint=535695 touches=0 within=498184 overlaps=14966121 raster_disjoint=0 raster_within=0 failed=0
+zenc-native-t16,join,1000000,815.662,815.662,1.750983239878e+06</code></pre></li>
+  <li>Make sure that <code>failed=0</code>. If a pair failed, the program exits with status 1.</li>
+</ol>
+<p>The CSV columns are <code>impl,op,n,median_ms,min_ms,checksum</code>. The time includes the index build and the join. It does not include reading the file or making the tiles.</p>
+<p>To run the full join benchmark on one machine, run <code>./join.sh &lt;machine_name&gt; &lt;threads&gt; [reps]</code>. It needs <code>data/100000</code> and <code>data/1000000</code>.</p>
+
+<h3>6.3 Distributed join</h3>
+<p class="caution">Copy one <code>polys.bin</code> to all machines. Do not make the data on each machine. The generator uses the system <code>sin</code> and <code>cos</code>, so macOS and Linux give different bytes.</p>
+<ol>
+  <li>Make the data on one machine:
+<pre><code>target/release/gen 1000000 1000000 data/1000000</code></pre></li>
+  <li>Copy <code>data/1000000/polys.bin</code> to each remote machine, to <code>~/zenc-geo-bench/zenc-geo/data/mac1m/</code>.</li>
+  <li>Make sure that the SHA-256 sums agree:
+<pre><code>shasum -a 256 data/1000000/polys.bin
+ssh xeon48 'sha256sum zenc-geo-bench/zenc-geo/data/mac1m/polys.bin'</code></pre></li>
+  <li>Build <code>join-zenc</code> on each remote machine (<a href="#installation">section 4</a>).</li>
+  <li>Run <code>dist.sh</code> with one <code>host:threads:data_dir</code> argument for each machine. Use <code>local</code> for this machine:
+<pre><code>./dist.sh 1000000 native local:16:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m</code></pre></li>
+  <li>Make sure that the checksum and the counts are the same as on one machine:
+<pre><code>counts overlaps=14966121 raster_within=0 touches=0 raster_disjoint=0 failed=0 disjoint=535695 within=498184
+zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre></li>
+</ol>
+<p><code>dist.sh</code> first runs each machine on the same calibration shard. The speed of each machine sets the size of its shard. All shards then run at the same time. The fourth CSV column is the wall time of all shards. The fifth column is the join time of the slowest shard.</p>
+<p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The calibration run opens the connection, so the timed run does not include connection setup.</p>
+
+<h2 id="performance">7. Measured performance</h2>
+<p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times.</p>
+
+<h3>7.1 Pairwise intersection</h3>
+<p>Polygon <i>i</i> and polygon <i>i</i>+1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms. The Rust and GEOS values come from the full runs in <code>results-*.csv</code>.</p>
+<table>
+  <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ geo</th></tr>
+  <tr><td>Mac</td><td class="n">6,535</td><td class="n">6,401</td><td class="n">2,509</td><td class="n">368</td><td class="n">0.15</td></tr>
+  <tr><td>xeon96</td><td class="n">13,611</td><td class="n">13,594</td><td class="n">4,676</td><td class="n">955</td><td class="n">0.20</td></tr>
+  <tr><td>e5</td><td class="n">14,140</td><td class="n">14,315</td><td class="n">4,772</td><td class="n">748</td><td class="n">0.16</td></tr>
+  <tr><td>xeon48</td><td class="n" colspan="5">Run not complete when this page was written.</td></tr>
+</table>
+<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96) and 75 ms (e5). That is 0.14 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
+<figure>
+<svg width="600" viewBox="0 0 600 190" role="img" aria-labelledby="bar-title" style="max-width:100%;height:auto">
+  <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,535 ms, zenc-geos 6,401 ms, rust-geo 2,509 ms, zenc-native 368 ms</title>
+  <g font-size="13">
+    <text x="120" y="32" text-anchor="end">rust-geos</text>
+    <rect x="130" y="18" width="400" height="22" style="fill:var(--bar2)"/><text x="536" y="34">6,535</text>
+    <text x="120" y="72" text-anchor="end">zenc-geos</text>
+    <rect x="130" y="58" width="392" height="22" style="fill:var(--bar2)"/><text x="528" y="74">6,401</text>
+    <text x="120" y="112" text-anchor="end">rust-geo</text>
+    <rect x="130" y="98" width="154" height="22" style="fill:var(--bar2)"/><text x="290" y="114">2,509</text>
+    <text x="120" y="152" text-anchor="end">zenc-native</text>
+    <rect x="130" y="138" width="23" height="22" style="fill:var(--bar1)"/><text x="159" y="154">368</text>
+    <text x="130" y="182" font-size="11">Time in ms for one pass of 99,999 pairs. Shorter is faster.</text>
+  </g>
+</svg>
+<figcaption>Figure 2. Pairwise intersection time on the Mac, N = 100,000.</figcaption>
+</figure>
+<p>The native code does less work than GEOS and <code>geo</code>. It has no robust predicates, no snapping and no output geometry object. It keeps the result rings in a buffer. Thus this is not a like-for-like comparison of the algorithms.</p>
+
+<h3>7.2 Join on one thread</h3>
+<p>Mac, N = 100,000 polygons, 800,800 tiles, 1,600,000 candidates. Median of 3 repetitions.</p>
+<table>
+  <tr><th>Method</th><th class="n">Time (ms)</th><th class="n">Relative to GEOS</th></tr>
+  <tr><td><code>geos</code></td><td class="n">30,235</td><td class="n">1.00</td></tr>
+  <tr><td><code>native</code></td><td class="n">936</td><td class="n">0.031</td></tr>
+  <tr><td><code>raster</code></td><td class="n">1,123</td><td class="n">0.037</td></tr>
+</table>
+<p>All three methods give the same counts and the same total area (<code>1.750643121921e+05</code>). At N = 1,000,000 the counts are: disjoint 535,695, within 498,184, overlaps 14,966,121 and touches 0. Random coordinates did not make touches. The tests in <code>tests/test_overlay.zc</code> examine touches.</p>
+
+<h3 id="perf-raster">7.3 Raster filter</h3>
+<p>Mac, N = 10,000, one thread. The native join without the filter takes 94 ms.</p>
+<table>
+  <tr><th class="n">Cell side</th><th class="n">Pairs decided disjoint</th><th class="n">Pairs decided within</th><th class="n">Time (ms)</th></tr>
+  <tr><td class="n">0.0625</td><td class="n">1,091</td><td class="n">4,936</td><td class="n">172</td></tr>
+  <tr><td class="n">0.125</td><td class="n">41</td><td class="n">4,936</td><td class="n">134</td></tr>
+  <tr><td class="n">0.25</td><td class="n">0</td><td class="n">4,936</td><td class="n">114</td></tr>
+</table>
+<p>The filter decides all within pairs at each cell size. It is slower than refinement at each cell size. The cause: 94 % of the candidates cross the polygon boundary, so the filter cannot decide them. Also, the refinement of one tile and one 64-vertex polygon takes approximately 0.6 µs, with the index query (94 ms for 160,000 candidates). APRIL is designed for polygons with thousands of vertices, where refinement is expensive.</p>
+
+<h3>7.4 Threads</h3>
+<p>Native join, N = 1,000,000, 8,008,000 tiles. Time in ms.</p>
+<table>
+  <tr><th>Machine</th><th class="n">1 thread</th><th class="n">All threads</th><th class="n">Speedup</th></tr>
+  <tr><td>Mac (16 threads)</td><td class="n">8,953</td><td class="n">760 to 1,947</td><td class="n">4.6 to 11.8</td></tr>
+  <tr><td>xeon48 (48 threads)</td><td class="n">20,722</td><td class="n">1,099 *</td><td class="n">—</td></tr>
+  <tr><td>e5 (8 threads)</td><td class="n">23,182</td><td class="n">7,379 *</td><td class="n">—</td></tr>
+</table>
+<p>* Measured before the change of <a href="#perf-x86">7.6</a>. The one-thread values are after the change. Speedup is not given for these rows.</p>
+<p>Mac thread scaling in a quieter period, in ms: 1 thread 8,991, 2 threads 4,547, 4 threads 2,338, 8 threads 1,263, 12 threads 901, 16 threads 760. The time is close to linear up to 8 threads. The four efficiency cores add less.</p>
+
+<h3>7.5 Distributed join</h3>
+<p>N = 1,000,000 on the Mac (16 threads), xeon48 (48 threads) and e5 (8 threads). Two runs:</p>
+<table>
+  <tr><th>Run</th><th class="n">Wall time (ms)</th><th class="n">Mac shard (ms)</th><th class="n">xeon48 shard (ms)</th><th class="n">e5 shard (ms)</th></tr>
+  <tr><td>1</td><td class="n">1,082</td><td class="n">717</td><td class="n">414</td><td class="n">415</td></tr>
+  <tr><td>2</td><td class="n">1,219</td><td class="n">680</td><td class="n">466</td><td class="n">463</td></tr>
+</table>
+<p>The Mac alone takes 1.39 s for the same join, from start to exit (16 threads, file read included). The distributed run is 12 % to 22 % faster. The Mac shard was the slowest shard because of the load on the Mac. Without that load, the Mac shard took 347 ms in an earlier run, before <code>mmap</code> and the <code>ssh</code> connection reuse.</p>
+<p>The fixed costs limit the gain: process start, file mapping, tile generation and the grid build. Each machine scans all record headers. Records are approximately 1 KB, so the scan touches each page of the 1 GB file. <code>mmap</code> removes the copy of the file, not the page reads. The measured times used files that were already in the page cache. A larger join gives a larger gain. This was not measured.</p>
+
+<h3 id="perf-x86">7.6 x86 minimum and maximum</h3>
+<p>On x86, gcc compiles <code>fmin</code> and <code>fmax</code> to library calls, because of their NaN rules. The join program had 72 such calls. <code>minmax.h</code> uses a comparison on x86 and <code>fmin</code> on arm64. The inputs never contain NaN.</p>
+<table>
+  <tr><th>Machine</th><th class="n">Before (ms)</th><th class="n">After (ms)</th></tr>
+  <tr><td>xeon48, 1 thread, N = 1,000,000</td><td class="n">29,565</td><td class="n">20,722</td></tr>
+  <tr><td>e5, 1 thread, N = 1,000,000</td><td class="n">35,602</td><td class="n">23,182</td></tr>
+  <tr><td>Mac, pairwise intersection, N = 100,000</td><td class="n">341</td><td class="n">352</td></tr>
+</table>
+<p>A comparison on arm64 was slower: 400 ms for the Mac pairwise intersection. Thus arm64 keeps <code>fmin</code>.</p>
+
+<h2 id="troubleshooting">8. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td><code>failed=</code> is more than 0, exit status 1</td><td>Degenerate input: boundaries meet at a vertex or along an edge, and other edges cross.</td><td>Examine the input. <code>intersect</code> does not process this case.</td></tr>
+  <tr><td>Distributed checksum is not the same as on one machine</td><td>The machines have different <code>polys.bin</code> files.</td><td>Copy one file to all machines. Compare the SHA-256 sums.</td></tr>
+  <tr><td><code>dist: &lt;node&gt; failed in cal</code> or <code>failed in run</code>, exit status 1</td><td>The join on that node failed, or it printed no CSV row. The lines after the message are the node's error output.</td><td>Correct the cause in those lines. <code>dist.sh</code> gives no total when one shard is missing.</td></tr>
+  <tr><td><code>CHECKSUM MISMATCH</code> from <code>join.sh</code>, exit status 1</td><td>Two join methods gave different total areas for the same N.</td><td>Compare the counts lines of the methods. Examine the method that differs.</td></tr>
+  <tr><td><code>dist.sh</code> stops at <code>ssh</code></td><td>The remote machine needs a password or a host key answer.</td><td>Set up key login. Run <code>ssh &lt;host&gt; true</code> once.</td></tr>
+  <tr><td><code>error while loading shared libraries: libgeos_c</code> on a remote machine</td><td>GEOS is not in the library path.</td><td>Install GEOS in <code>~/.local/geos-3.15.1</code>. <code>dist.sh</code> sets <code>LD_LIBRARY_PATH</code> to that directory.</td></tr>
+  <tr><td><code>Struct 'Box' clashes with the generic struct 'Box'</code></td><td><code>std/mem.zc</code> has a generic <code>Box</code>.</td><td>Use another name. <code>join.zc</code> uses <code>Env</code>.</td></tr>
+  <tr><td>Multithread times change much between runs on the Mac</td><td>Other programs use the cores.</td><td>Examine the load with <code>uptime</code> before a run.</td></tr>
+</table>
+
+<h2 id="limits">9. Limits</h2>
+<ul>
+  <li>The polygons must be simple, with one ring and no holes.</li>
+  <li>The orientation tests use plain floating point, not robust predicates. Near-degenerate input can give an error.</li>
+  <li><code>intersect</code> gives an area and the rings in a buffer. It does not make a geometry object.</li>
+  <li>The GEOS join uses one thread. GEOS supports one context per thread, but this was not measured.</li>
+  <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>
+  <li>The edge sort uses insertion sort. It is slow for polygons with thousands of vertices.</li>
+  <li>The data is synthetic: star polygons with 64 vertices and a square tile lattice.</li>
+  <li>The Mac was in use during the runs (<a href="#performance">section 7</a>).</li>
+  <li>xeon48 results for the pairwise intersection and the xeon48 and e5 join results with <code>minmax.h</code> were not complete when this page was written.</li>
+</ul>
+
+<h2 id="next-steps">10. Next steps</h2>
+<ol>
+  <li>Complete the xeon48 and e5 runs. Add their values to section 7.</li>
+  <li>Measure the GEOS join with one GEOS context for each thread.</li>
+  <li>Measure the raster filter with stored rasters and with polygons that have more vertices.</li>
+  <li>Measure a distributed join larger than 1,000,000 polygons.</li>
+</ol>
+
+<h2 id="reference">11. Reference</h2>
+<h3>11.1 Files</h3>
+<table>
+  <tr><th>Path</th><th>Contents</th></tr>
+  <tr><td><code>overlay.zc</code></td><td><code>intersect</code>, <code>Isect</code>, <code>Scratch</code>, relation constants <code>REL_*</code>.</td></tr>
+  <tr><td><code>join.zc</code></td><td>Join program.</td></tr>
+  <tr><td><code>join.sh</code></td><td>Join benchmark on one machine.</td></tr>
+  <tr><td><code>dist.sh</code></td><td>Distributed join.</td></tr>
+  <tr><td><code>bench.zc</code></td><td>Benchmark program, now with <code>zenc-native</code> intersection.</td></tr>
+  <tr><td><code>records.zc</code></td><td>Record reader with <code>mmap</code>, clock, <code>die</code>.</td></tr>
+  <tr><td><code>minmax.h</code></td><td><code>dmin</code> and <code>dmax</code>.</td></tr>
+  <tr><td><code>tests/test_overlay.zc</code></td><td>Eight tests with shapes that have known answers.</td></tr>
+  <tr><td><code>tests/test_geos.zc</code></td><td>Test <code>native_intersection_agrees_with_geos</code>: 3,000 random pairs.</td></tr>
+</table>
+<h3>11.2 Relation values</h3>
+<table>
+  <tr><th>Constant</th><th class="n">Value</th><th>Meaning</th></tr>
+  <tr><td><code>REL_DISJOINT</code></td><td class="n">0</td><td>No common point.</td></tr>
+  <tr><td><code>REL_TOUCHES</code></td><td class="n">1</td><td>Boundaries meet. Interiors do not meet.</td></tr>
+  <tr><td><code>REL_WITHIN</code></td><td class="n">2</td><td><code>a</code> is inside <code>b</code>.</td></tr>
+  <tr><td><code>REL_CONTAINS</code></td><td class="n">3</td><td><code>b</code> is inside <code>a</code>.</td></tr>
+  <tr><td><code>REL_OVERLAPS</code></td><td class="n">4</td><td>Interiors meet. Neither polygon is inside the other.</td></tr>
+</table>
+<h3>11.3 Sources</h3>
+<ul>
+  <li>G. Greiner and K. Hormann. Efficient clipping of arbitrary polygons. ACM Transactions on Graphics, 1998.</li>
+  <li>E. L. Foster, K. Hormann and R. T. Popa. Clipping simple polygons with degenerate intersections. Computers &amp; Graphics: X, 2019.</li>
+  <li>T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.</li>
+  <li>JTS and GEOS OverlayNG: envelope short-cut and clipping of input edges to the envelope overlap.</li>
+</ul>
+
+</body>
+</html>
