@@ -1,0 +1,96 @@
+// GEOS binding for Zen C. Zen C reads geos_c.h directly: the GEOS functions
+// are called as declared there, with no binding layer to write. This module
+// adds checked wrappers, like hare-geo's geos/geos.ha. A wrapper that makes a
+// geometry returns NULL on failure; the others return false or -1. The last
+// GEOS error message is then in geos_lasterr().
+//
+// The wrappers do not return Result<GEOSGeometry*>: zc 0.5 treats a C typedef
+// inside a generic as `struct <name>`, so the generated C does not type check
+// (see README, section on compiler findings).
+
+import "std/core.zc"
+
+include <geos_c.h>
+include <stdio.h>
+
+// GEOS sends its messages to a callback; the wrappers read the last one.
+let g_geos_lasterr: char[512];
+
+fn geos_on_error(msg: const char*, _userdata: void*) {
+    snprintf(&g_geos_lasterr[0], 512, "%s", msg);
+}
+
+fn geos_lasterr() -> char* {
+    return &g_geos_lasterr[0];
+}
+
+/// A GEOS context with the error handler installed. Aborts if GEOS cannot start.
+fn geos_init() -> GEOSContextHandle_t {
+    let ctx = GEOS_init_r();
+    if (ctx == NULL) {
+        !"GEOS_init_r failed";
+        exit(1);
+    }
+    g_geos_lasterr[0] = (char)0;
+    GEOSContext_setErrorMessageHandler_r(ctx, geos_on_error, NULL);
+    return ctx;
+}
+
+fn geos_finish(ctx: GEOSContextHandle_t) {
+    GEOS_finish_r(ctx);
+}
+
+fn geos_from_wkb(ctx: GEOSContextHandle_t, wkb: u8*, n: usize) -> GEOSGeometry* {
+    return GEOSGeomFromWKB_buf_r(ctx, wkb, n);
+}
+
+fn geos_from_wkt(ctx: GEOSContextHandle_t, wkt: const char*) -> GEOSGeometry* {
+    return GEOSGeomFromWKT_r(ctx, wkt);
+}
+
+fn geos_destroy(ctx: GEOSContextHandle_t, g: GEOSGeometry*) {
+    GEOSGeom_destroy_r(ctx, g);
+}
+
+fn geos_area(ctx: GEOSContextHandle_t, g: const GEOSGeometry*, out: f64*) -> bool {
+    return GEOSArea_r(ctx, g, out) != 0;
+}
+
+/// The centroid as x and y; the point geometry is made and destroyed here.
+fn geos_centroid(ctx: GEOSContextHandle_t, g: const GEOSGeometry*, x: f64*, y: f64*) -> bool {
+    let c: GEOSGeometry* = GEOSGetCentroid_r(ctx, g);
+    if (c == NULL) {
+        return false;
+    }
+    let ok = GEOSGeomGetX_r(ctx, c, x) != 0 && GEOSGeomGetY_r(ctx, c, y) != 0;
+    GEOSGeom_destroy_r(ctx, c);
+    return ok;
+}
+
+fn geos_convex_hull(ctx: GEOSContextHandle_t, g: const GEOSGeometry*) -> GEOSGeometry* {
+    return GEOSConvexHull_r(ctx, g);
+}
+
+fn geos_intersection(ctx: GEOSContextHandle_t, a: const GEOSGeometry*, b: const GEOSGeometry*) -> GEOSGeometry* {
+    return GEOSIntersection_r(ctx, a, b);
+}
+
+fn geos_buffer(ctx: GEOSContextHandle_t, g: const GEOSGeometry*, width: f64, quadsegs: int) -> GEOSGeometry* {
+    return GEOSBuffer_r(ctx, g, width, quadsegs);
+}
+
+fn geos_prepare(ctx: GEOSContextHandle_t, g: const GEOSGeometry*) -> const GEOSPreparedGeometry* {
+    return GEOSPrepare_r(ctx, g);
+}
+
+fn geos_prepared_destroy(ctx: GEOSContextHandle_t, p: const GEOSPreparedGeometry*) {
+    GEOSPreparedGeom_destroy_r(ctx, p);
+}
+
+/// 1 inside, 0 outside, -1 on a GEOS exception.
+fn geos_prepared_contains(ctx: GEOSContextHandle_t, p: const GEOSPreparedGeometry*, g: const GEOSGeometry*) -> int {
+    let r: char = GEOSPreparedContains_r(ctx, p, g);
+    if (r == (char)0) { return 0; }
+    if (r == (char)1) { return 1; }
+    return -1;
+}

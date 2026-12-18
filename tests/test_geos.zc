@@ -1,0 +1,64 @@
+// zenc-geo/geos: the GEOS binding computes known values and reports bad input
+// Same cases as hare-geo's geos/geos.ha tests, plus GEOS against the native port.
+
+import "../geos.zc"
+import "../native.zc"
+
+fn area_of(ctx: GEOSContextHandle_t, g: GEOSGeometry*) -> f64 {
+    let a = -1.0;
+    expect(geos_area(ctx, g, &a), "GEOSArea should succeed");
+    return a;
+}
+
+test "wkt_area_and_centroid" {
+    let ctx = geos_init();
+    let g = geos_from_wkt(ctx, "POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))");
+    expect(area_of(ctx, g) == 4.0, "GEOS area of the 2x2 square should be 4");
+    let x = 0.0;
+    let y = 0.0;
+    expect(geos_centroid(ctx, g, &x, &y), "GEOS centroid should succeed");
+    expect(x == 1.0 && y == 1.0, "GEOS centroid of the square should be (1, 1)");
+    geos_destroy(ctx, g);
+    geos_finish(ctx);
+}
+
+test "bad_input_is_error" {
+    let ctx = geos_init();
+    let bad: u8[5] = [(u8)1, (u8)99, (u8)0, (u8)0, (u8)0];
+    expect(geos_from_wkb(ctx, &bad[0], 5) == NULL, "an unknown WKB type should give NULL");
+    expect(geos_from_wkt(ctx, "POLYGON((0 0") == NULL, "truncated WKT should give NULL");
+    expect(strlen(geos_lasterr()) > 0, "the GEOS error message should be kept");
+    geos_finish(ctx);
+}
+
+test "geos_agrees_with_native" {
+    let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let l = Polygon { p: &lshape[0], len: 14 };
+    let ctx = geos_init();
+    let g = geos_from_wkt(ctx, "POLYGON((0 0, 2 0, 2 1, 1 1, 1 2, 0 2, 0 0))");
+    expect(area_of(ctx, g) == area(l), "GEOS and native area should agree on the L shape");
+    let h = geos_convex_hull(ctx, g);
+    expect(area_of(ctx, h) == hull_area(l), "GEOS and native hull area should agree (3.5)");
+    geos_destroy(ctx, h);
+
+    let pg: const GEOSPreparedGeometry* = geos_prepare(ctx, g);
+    expect(pg != NULL, "GEOSPrepare should succeed");
+    let inside = geos_from_wkt(ctx, "POINT(0.5 1.5)");
+    let notch = geos_from_wkt(ctx, "POINT(1.5 1.5)");
+    expect(geos_prepared_contains(ctx, pg, inside) == 1, "(0.5, 1.5) should be inside per GEOS");
+    expect(geos_prepared_contains(ctx, pg, notch) == 0, "(1.5, 1.5) should be outside per GEOS");
+    geos_destroy(ctx, inside);
+    geos_destroy(ctx, notch);
+    geos_prepared_destroy(ctx, pg);
+
+    let b = geos_buffer(ctx, g, 0.1, 8);
+    expect(area_of(ctx, b) > 3.0, "a positive buffer should grow the area");
+    geos_destroy(ctx, b);
+    let other = geos_from_wkt(ctx, "POLYGON((1 0, 3 0, 3 2, 1 2, 1 0))");
+    let i = geos_intersection(ctx, g, other);
+    expect(area_of(ctx, i) == 1.0, "the L shape and the square overlap in a 1x1 cell");
+    geos_destroy(ctx, i);
+    geos_destroy(ctx, other);
+    geos_destroy(ctx, g);
+    geos_finish(ctx);
+}

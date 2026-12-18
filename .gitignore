@@ -1,0 +1,6 @@
+/data/
+/target/
+/bench-zenc
+/bench-zenc.c
+/run.log
+/tasks/todo.md

@@ -1,0 +1,103 @@
+// zenc-geo/native: known areas, centroids, hulls, point in polygon, WKB reading
+// Same cases as hare-geo's native/native.ha tests.
+
+import "../native.zc"
+
+fn poly(v: f64*, n: usize) -> Polygon {
+    return Polygon { p: v, len: n };
+}
+
+fn near(a: f64, b: f64) -> bool {
+    return fabs(a - b) < 1e-12;
+}
+
+fn put_u32(b: u8*, i: usize, v: u32) {
+    memcpy(b + i, &v, 4);
+}
+
+fn put_f64(b: u8*, i: usize, v: f64) {
+    memcpy(b + i, &v, 8);
+}
+
+test "area_known" {
+    let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let triangle: f64[8] = [0.0, 0.0, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0];
+    let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    expect(area(poly(&square[0], 10)) == 4.0, "area of the 2x2 square should be 4");
+    expect(area(poly(&triangle[0], 8)) == 4.5, "area of the 3-3 right triangle should be 4.5");
+    expect(area(poly(&lshape[0], 14)) == 3.0, "area of the L shape should be 3");
+}
+
+test "centroid_known" {
+    let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let triangle: f64[8] = [0.0, 0.0, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0];
+    let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let c = centroid(poly(&square[0], 10));
+    expect(c.x == 1.0 && c.y == 1.0, "centroid of the square should be (1, 1)");
+    c = centroid(poly(&triangle[0], 8));
+    expect(c.x == 1.0 && c.y == 1.0, "centroid of the triangle should be (1, 1)");
+    c = centroid(poly(&lshape[0], 14));
+    expect(near(c.x, 5.0 / 6.0) && near(c.y, 5.0 / 6.0), "centroid of the L shape should be (5/6, 5/6)");
+}
+
+test "hull_known" {
+    let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    expect(hull_area(poly(&square[0], 10)) == 4.0, "hull area of the square should be 4");
+    expect(hull_area(poly(&lshape[0], 14)) == 3.5, "hull of the L shape should cut the notch (3.5)");
+}
+
+test "contains_known" {
+    let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let l = poly(&lshape[0], 14);
+    expect(contains(l, 0.5, 0.5), "(0.5, 0.5) should be inside the L shape");
+    expect(contains(l, 0.5, 1.5), "(0.5, 1.5) should be inside the L shape");
+    expect(!contains(l, 1.5, 1.5), "(1.5, 1.5) is in the notch and should be outside");
+    expect(!contains(poly(&square[0], 10), 3.0, 1.0), "(3, 1) should be outside the square");
+}
+
+test "sort_points_orders_lexicographically" {
+    // 40 points: more than the insertion-sort cutoff (16), so the quicksort path runs.
+    let pts: Point[40];
+    for i in 0..40 {
+        pts[i] = Point { x: (f64)((i * 7) % 5), y: (f64)((i * 13) % 11) };
+    }
+    sort_points(&pts[0], 40);
+    let ordered = true;
+    for i in 1..40 {
+        if (point_lt(pts[i], pts[i - 1])) { ordered = false; }
+    }
+    expect(ordered, "sort_points should leave no point less than its predecessor");
+    sort_points(&pts[0], 0);
+    sort_points(&pts[0], 1);
+}
+
+test "wkb_roundtrip" {
+    let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let b: u8[93];
+    b[0] = (u8)1;
+    put_u32(&b[0], 1, 3);
+    put_u32(&b[0], 5, 1);
+    put_u32(&b[0], 9, 5);
+    for i in 0..10 {
+        put_f64(&b[0], 13 + 8 * i, square[i]);
+    }
+    let r = parse_polygon(&b[0], 93);
+    expect(r.is_ok(), "a valid single-ring WKB polygon should parse");
+    let p = r.unwrap();
+    expect(area(p) == 4.0, "the parsed square should have area 4");
+    p.free();
+    expect(parse_polygon(&b[0], 20).is_err(), "a truncated polygon record should be rejected");
+    expect(parse_point(&b[0], 93).is_err(), "a polygon record should not parse as a point");
+
+    let q: u8[21];
+    q[0] = (u8)1;
+    put_u32(&q[0], 1, 1);
+    put_f64(&q[0], 5, 1.5);
+    put_f64(&q[0], 13, -2.0);
+    let pt = parse_point(&q[0], 21).unwrap();
+    expect(pt.x == 1.5 && pt.y == -2.0, "a WKB point should read back as (1.5, -2)");
+    q[0] = (u8)0;
+    expect(parse_point(&q[0], 21).is_err(), "a big-endian point should be rejected");
+}

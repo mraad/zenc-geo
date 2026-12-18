@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs the zc test files. Each exits non-zero if a test fails.
+set -euo pipefail
+cd "$(dirname "$0")"
+ZC=${ZC:-../zenc-lang/zc}
+for t in tests/test_*.zc; do
+	"$ZC" run "$t" -q -o "target/$(basename "$t" .zc)" $(geos-config --cflags) $(geos-config --clibs)
+done

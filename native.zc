@@ -1,0 +1,235 @@
+// Small native Zen C port: WKB reading plus area, centroid, convex hull and
+// point in polygon for single-ring polygons. Same algorithms as hare-geo's
+// native/native.ha.
+
+import "std/core.zc"
+import "std/mem.zc"
+import "std/result.zc"
+
+include <string.h>
+include <math.h>
+
+/// A closed ring (first == last) as interleaved x, y. `len` counts f64 values.
+struct Polygon {
+    p: f64*;
+    len: usize;
+}
+
+struct Point {
+    x: f64;
+    y: f64;
+}
+
+impl Polygon {
+    fn free(self) {
+        if (self.p != NULL) {
+            dealloc<f64>(self.p);
+            self.p = NULL;
+        }
+    }
+}
+
+// The callers check the record length first, so each read is in bounds.
+// memcpy is the portable unaligned read; at -O2 it compiles to one load.
+fn getf64(b: u8*, i: usize) -> f64 {
+    let v: f64 = 0.0;
+    memcpy(&v, b + i, 8);
+    return v;
+}
+
+fn getu32(b: u8*, i: usize) -> u32 {
+    let v: u32 = 0;
+    memcpy(&v, b + i, 4);
+    return v;
+}
+
+/// Little-endian WKB Point.
+fn parse_point(b: u8*, n: usize) -> Result<Point> {
+    if (n != 21 || b[0] != 1 || getu32(b, 1) != 1) {
+        return Result<Point>::Err("invalid WKB point");
+    }
+    return Result<Point>::Ok(Point { x: getf64(b, 5), y: getf64(b, 13) });
+}
+
+/// Little-endian WKB Polygon with one ring. The caller frees the result.
+fn parse_polygon(b: u8*, n: usize) -> Result<Polygon> {
+    if (n < 13 || b[0] != 1 || getu32(b, 1) != 3 || getu32(b, 5) != 1) {
+        return Result<Polygon>::Err("invalid WKB polygon");
+    }
+    let v = (usize)getu32(b, 9);
+    if (n != 13 + 16 * v) {
+        return Result<Polygon>::Err("invalid WKB polygon length");
+    }
+    let p = alloc_n<f64>(2 * v);
+    for i in 0..2 * v {
+        p[i] = getf64(b, 13 + 8 * i);
+    }
+    return Result<Polygon>::Ok(Polygon { p: p, len: 2 * v });
+}
+
+/// Unsigned shoelace area.
+fn area(g: Polygon) -> f64 {
+    let p = g.p;
+    let s = 0.0;
+    let i: usize = 0;
+    while (i + 3 < g.len) {
+        s += p[i] * p[i + 3] - p[i + 2] * p[i + 1];
+        i += 2;
+    }
+    return fabs(s) / 2.0;
+}
+
+/// Area-weighted centroid; coordinates are shifted to the first vertex for accuracy.
+fn centroid(g: Polygon) -> Point {
+    let p = g.p;
+    let x0 = p[0];
+    let y0 = p[1];
+    let a2 = 0.0;
+    let cx = 0.0;
+    let cy = 0.0;
+    let i: usize = 0;
+    while (i + 3 < g.len) {
+        let xa = p[i] - x0;
+        let ya = p[i + 1] - y0;
+        let xb = p[i + 2] - x0;
+        let yb = p[i + 3] - y0;
+        let cr = xa * yb - xb * ya;
+        a2 += cr;
+        cx += (xa + xb) * cr;
+        cy += (ya + yb) * cr;
+        i += 2;
+    }
+    return Point { x: x0 + cx / (3.0 * a2), y: y0 + cy / (3.0 * a2) };
+}
+
+/// Lexicographic order, for the convex hull sort.
+fn point_lt(a: Point, b: Point) -> bool {
+    return a.x < b.x || (a.x == b.x && a.y < b.y);
+}
+
+// std/sort.zc's generic sort compares with the raw < and > operators, which C
+// does not define for structs, and it does not call an overloaded `lt`. This
+// is the same quicksort (median of three, insertion sort below 16 elements)
+// with point_lt, so the compare is inlined as in the Rust and Mojo ports.
+fn sort_points(a: Point*, n: usize) {
+    if (n <= 1) { return; }
+    let lows: isize[64];
+    let highs: isize[64];
+    let sp = 0;
+    lows[0] = 0;
+    highs[0] = (isize)n - 1;
+    sp = 1;
+    while (sp > 0) {
+        sp -= 1;
+        let l = lows[sp];
+        let h = highs[sp];
+        while (l < h) {
+            if (h - l < 16) {
+                let i = l + 1;
+                while (i <= h) {
+                    let key = a[i];
+                    let j = i - 1;
+                    while (j >= l && point_lt(key, a[j])) {
+                        a[j + 1] = a[j];
+                        j -= 1;
+                    }
+                    a[j + 1] = key;
+                    i += 1;
+                }
+                break;
+            }
+            let m = l + (h - l) / 2;
+            if (point_lt(a[m], a[l])) { let t = a[m]; a[m] = a[l]; a[l] = t; }
+            if (point_lt(a[h], a[l])) { let t = a[h]; a[h] = a[l]; a[l] = t; }
+            if (point_lt(a[h], a[m])) { let t = a[h]; a[h] = a[m]; a[m] = t; }
+            let pt = a[m];
+            a[m] = a[h];
+            a[h] = pt;
+            let pivot = a[h];
+            let i = l - 1;
+            let j = l;
+            while (j < h) {
+                if (point_lt(a[j], pivot)) {
+                    i += 1;
+                    let t = a[i];
+                    a[i] = a[j];
+                    a[j] = t;
+                }
+                j += 1;
+            }
+            let ft = a[i + 1];
+            a[i + 1] = a[h];
+            a[h] = ft;
+            let p = i + 1;
+            // Push the larger part, continue with the smaller (stack depth <= log2 n).
+            if (p - l < h - p) {
+                lows[sp] = p + 1;
+                highs[sp] = h;
+                sp += 1;
+                h = p - 1;
+            } else {
+                lows[sp] = l;
+                highs[sp] = p - 1;
+                sp += 1;
+                l = p + 1;
+            }
+        }
+    }
+}
+
+fn cross(o: Point, a: Point, b: Point) -> f64 {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+/// Area of the convex hull (Andrew's monotone chain).
+fn hull_area(g: Polygon) -> f64 {
+    let n = g.len / 2 - 1; // skip the closing vertex
+    let pts = alloc_n<Point>(n);
+    for i in 0..n {
+        pts[i] = Point { x: g.p[2 * i], y: g.p[2 * i + 1] };
+    }
+    sort_points(pts, n);
+
+    let h = alloc_n<Point>(2 * n);
+    let k: usize = 0;
+    for i in 0..n {
+        while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0.0) { k -= 1; }
+        h[k] = pts[i];
+        k += 1;
+    }
+    let lower = k + 1;
+    let i = n - 1;
+    while (i > 0) {
+        let q = pts[i - 1];
+        while (k >= lower && cross(h[k - 2], h[k - 1], q) <= 0.0) { k -= 1; }
+        h[k] = q;
+        k += 1;
+        i -= 1;
+    }
+    // h[0..k] is closed: h[k - 1] == h[0].
+    let s = 0.0;
+    for j in 0..k - 1 {
+        s += h[j].x * h[j + 1].y - h[j + 1].x * h[j].y;
+    }
+    dealloc<Point>(pts);
+    dealloc<Point>(h);
+    return fabs(s) / 2.0;
+}
+
+/// Crossing-number test; points exactly on the boundary may go either way.
+fn contains(g: Polygon, x: f64, y: f64) -> bool {
+    let p = g.p;
+    let inside = false;
+    let i: usize = 0;
+    while (i + 3 < g.len) {
+        let xa = p[i];
+        let ya = p[i + 1];
+        let xb = p[i + 2];
+        let yb = p[i + 3];
+        if ((ya > y) != (yb > y) && x < xa + (y - ya) * (xb - xa) / (yb - ya)) {
+            inside = !inside;
+        }
+        i += 2;
+    }
+    return inside;
+}

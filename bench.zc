@@ -1,0 +1,292 @@
+// bench <geos|native> <data_dir> <reps>
+// Prints CSV rows: impl,op,n,median_ms,min_ms,checksum (hare-geo's format).
+// The operations and checksums match hare-geo's cmd/bench/main.ha.
+
+import "std/sort.zc"
+import "geos.zc"
+import "native.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <time.h>
+
+def WARMUP: int = 2;
+def BUF: f64 = 0.1;
+
+/// One [u32 LE length][WKB] record; `b` points into the file buffer.
+struct Rec {
+    b: u8*;
+    n: usize;
+}
+
+// Function pointers take no state, so the benchmark state is global (as in Hare).
+let g_polys: Rec*;
+let g_npolys: usize;
+let g_pts: Rec*;
+let g_npts: usize;
+let g_per: usize;
+let g_ctx: GEOSContextHandle_t;
+let g_gpolys: GEOSGeometry**;
+let g_gpts: GEOSGeometry**;
+let g_native: Polygon*;
+let g_points: Point*;
+
+fn die(msg: const char*) {
+    fprintf(stderr, "bench: %s\n", msg);
+    exit(1);
+}
+
+/// Reads a whole file of records. The buffer stays allocated for the run.
+fn read_records(path: const char*, count: usize*) -> Rec* {
+    let f: FILE* = fopen(path, "rb");
+    if (f == NULL) { die("cannot open a data file"); }
+    fseek(f, 0, SEEK_END);
+    let size = ftell(f);
+    if (size < 0) { die("cannot size a data file"); }
+    fseek(f, 0, SEEK_SET);
+    let buf = (u8*)malloc((usize)size);
+    if (fread(buf, 1, (usize)size, f) != (usize)size) { die("short read"); }
+    fclose(f);
+
+    let n: usize = 0;
+    let i: usize = 0;
+    while (i + 4 <= (usize)size) {
+        i += 4 + (usize)getu32(buf, i);
+        n += 1;
+    }
+    if (i != (usize)size) { die("truncated record file"); }
+    let out = (Rec*)malloc(n * sizeof(Rec));
+    i = 0;
+    for k in 0..n {
+        let len = (usize)getu32(buf, i);
+        out[k] = Rec { b: buf + i + 4, n: len };
+        i += 4 + len;
+    }
+    *count = n;
+    return out;
+}
+
+fn now_ms() -> f64 {
+    let ts: struct timespec;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1000000.0;
+}
+
+fn bench(imp: const char*, op: const char*, reps: int, f: fn*() -> f64) {
+    for i in 0..WARMUP { f(); }
+    let t = (f64*)malloc((usize)reps * sizeof(f64));
+    let sum = 0.0;
+    for i in 0..reps {
+        let s = now_ms();
+        sum = f();
+        t[i] = now_ms() - s;
+    }
+    sort_double(t, (usize)reps);
+    printf("%s,%s,%zu,%.3f,%.3f,%.12e\n", imp, op, g_npolys, t[reps / 2], t[0], sum);
+    fflush(stdout);
+    free(t);
+}
+
+// ---- zenc-geos ----
+
+fn gload(v: Rec*, n: usize) -> GEOSGeometry** {
+    let out = (GEOSGeometry**)malloc(n * sizeof(GEOSGeometry*));
+    for i in 0..n {
+        out[i] = geos_from_wkb(g_ctx, v[i].b, v[i].n);
+        if (out[i] == NULL) { die(geos_lasterr()); }
+    }
+    return out;
+}
+
+fn gfree(v: GEOSGeometry**, n: usize) {
+    for i in 0..n { geos_destroy(g_ctx, v[i]); }
+    free(v);
+}
+
+fn g_area_of(g: GEOSGeometry*) -> f64 {
+    let a = 0.0;
+    if (!geos_area(g_ctx, g, &a)) { die(geos_lasterr()); }
+    return a;
+}
+
+fn g_load() -> f64 {
+    let v = gload(g_polys, g_npolys);
+    gfree(v, g_npolys);
+    return (f64)g_npolys;
+}
+
+fn g_area() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys { s += g_area_of(g_gpolys[i]); }
+    return s;
+}
+
+fn g_centroid() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys {
+        let x = 0.0;
+        let y = 0.0;
+        if (!geos_centroid(g_ctx, g_gpolys[i], &x, &y)) { die(geos_lasterr()); }
+        s += x + y;
+    }
+    return s;
+}
+
+fn g_hull() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys {
+        let h = geos_convex_hull(g_ctx, g_gpolys[i]);
+        if (h == NULL) { die(geos_lasterr()); }
+        s += g_area_of(h);
+        geos_destroy(g_ctx, h);
+    }
+    return s;
+}
+
+fn g_pip() -> f64 {
+    let k: usize = 0;
+    for i in 0..g_npolys {
+        let pg: const GEOSPreparedGeometry* = geos_prepare(g_ctx, g_gpolys[i]);
+        if (pg == NULL) { die(geos_lasterr()); }
+        for j in i * g_per..(i + 1) * g_per {
+            let r = geos_prepared_contains(g_ctx, pg, g_gpts[j]);
+            if (r < 0) { die(geos_lasterr()); }
+            if (r == 1) { k += 1; }
+        }
+        geos_prepared_destroy(g_ctx, pg);
+    }
+    return (f64)k;
+}
+
+fn g_intersection() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys - 1 {
+        let r = geos_intersection(g_ctx, g_gpolys[i], g_gpolys[i + 1]);
+        if (r == NULL) { die(geos_lasterr()); }
+        s += g_area_of(r);
+        geos_destroy(g_ctx, r);
+    }
+    return s;
+}
+
+fn g_buffer() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys {
+        let b = geos_buffer(g_ctx, g_gpolys[i], BUF, 8);
+        if (b == NULL) { die(geos_lasterr()); }
+        s += g_area_of(b);
+        geos_destroy(g_ctx, b);
+    }
+    return s;
+}
+
+fn run_geos(reps: int) {
+    g_ctx = geos_init();
+    bench("zenc-geos", "load", reps, g_load);
+    g_gpolys = gload(g_polys, g_npolys);
+    g_gpts = gload(g_pts, g_npts);
+    bench("zenc-geos", "area", reps, g_area);
+    bench("zenc-geos", "centroid", reps, g_centroid);
+    bench("zenc-geos", "hull", reps, g_hull);
+    bench("zenc-geos", "pip", reps, g_pip);
+    bench("zenc-geos", "intersection", reps, g_intersection);
+    bench("zenc-geos", "buffer", reps, g_buffer);
+    gfree(g_gpolys, g_npolys);
+    gfree(g_gpts, g_npts);
+    geos_finish(g_ctx);
+}
+
+// ---- zenc-native ----
+
+fn nload() -> Polygon* {
+    let out = (Polygon*)malloc(g_npolys * sizeof(Polygon));
+    for i in 0..g_npolys {
+        let r = parse_polygon(g_polys[i].b, g_polys[i].n);
+        if (r.is_err()) { die(r.err); }
+        out[i] = r.val;
+    }
+    return out;
+}
+
+fn nfree(v: Polygon*) {
+    for i in 0..g_npolys { v[i].free(); }
+    free(v);
+}
+
+fn n_load() -> f64 {
+    nfree(nload());
+    return (f64)g_npolys;
+}
+
+fn n_area() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys { s += area(g_native[i]); }
+    return s;
+}
+
+fn n_centroid() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys {
+        let c = centroid(g_native[i]);
+        s += c.x + c.y;
+    }
+    return s;
+}
+
+fn n_hull() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys { s += hull_area(g_native[i]); }
+    return s;
+}
+
+fn n_pip() -> f64 {
+    let k: usize = 0;
+    for i in 0..g_npolys {
+        for j in i * g_per..(i + 1) * g_per {
+            if (contains(g_native[i], g_points[j].x, g_points[j].y)) { k += 1; }
+        }
+    }
+    return (f64)k;
+}
+
+fn run_native(reps: int) {
+    bench("zenc-native", "load", reps, n_load);
+    g_native = nload();
+    g_points = (Point*)malloc(g_npts * sizeof(Point));
+    for i in 0..g_npts {
+        let r = parse_point(g_pts[i].b, g_pts[i].n);
+        if (r.is_err()) { die(r.err); }
+        g_points[i] = r.val;
+    }
+    bench("zenc-native", "area", reps, n_area);
+    bench("zenc-native", "centroid", reps, n_centroid);
+    bench("zenc-native", "hull", reps, n_hull);
+    bench("zenc-native", "pip", reps, n_pip);
+    nfree(g_native);
+    free(g_points);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc != 4) {
+        fprintf(stderr, "usage: %s <geos|native> <data_dir> <reps>\n", argv[0]);
+        return 2;
+    }
+    let reps = atoi(argv[3]);
+    if (reps < 1) { die("reps must be at least 1"); }
+    let path: char[4096];
+    snprintf(&path[0], 4096, "%s/polys.bin", argv[2]);
+    g_polys = read_records(&path[0], &g_npolys);
+    snprintf(&path[0], 4096, "%s/points.bin", argv[2]);
+    g_pts = read_records(&path[0], &g_npts);
+    if (g_npolys == 0 || g_npts % g_npolys != 0) { die("points must be a multiple of polygons"); }
+    g_per = g_npts / g_npolys;
+    if (strcmp(argv[1], "geos") == 0) {
+        run_geos(reps);
+    } else if (strcmp(argv[1], "native") == 0) {
+        run_native(reps);
+    } else {
+        die("impl must be geos or native");
+    }
+    return 0;
+}

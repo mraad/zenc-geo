@@ -1,0 +1,3 @@
+{
+    "c_types": ["GEOSContextHandle_t", "GEOSGeometry", "GEOSPreparedGeometry", "FILE"]
+}
