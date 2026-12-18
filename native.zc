@@ -72,16 +72,19 @@ fn parse_polygon(b: u8*, n: usize) -> Result<Polygon> {
         return Result<Polygon>::Err("WKB ring is not closed or has fewer than 4 vertices");
     }
     let p = alloc_n<f64>(2 * v);
+    for i in 0..2 * v {
+        p[i] = getf64(b, 13 + 8 * i);
+    }
     // NaN or infinity would give wrong areas, different on arm64 and x86 (minmax.h).
-    // All exponent bits set means NaN or infinity; OR-ing the tests keeps the loop branch-free.
+    // Their exponent bits are all set, so adding 1 << 52 carries into bit 63. A second,
+    // branch-free pass: fused into the copy loop, gcc made load 4.6x slower (README 8.9).
     let bad: u64 = 0;
     for i in 0..2 * v {
         let u: u64 = 0;
-        memcpy(&u, b + 13 + 8 * i, 8);
-        bad |= (u64)((u & (u64)0x7FF0000000000000) == (u64)0x7FF0000000000000);
-        memcpy(&p[i], &u, 8);
+        memcpy(&u, &p[i], 8);
+        bad |= (u & (u64)0x7FF0000000000000) + (u64)0x0010000000000000;
     }
-    if (bad != 0) {
+    if ((bad >> 63) != 0) {
         dealloc<f64>(p);
         return Result<Polygon>::Err("WKB polygon coordinate is not finite");
     }

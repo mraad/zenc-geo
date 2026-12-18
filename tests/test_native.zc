@@ -2,6 +2,7 @@
 // Same cases as hare-geo's native/native.ha tests.
 
 import "../native.zc"
+include <float.h>
 
 fn poly(v: f64*, n: usize) -> Polygon {
     return Polygon { p: v, len: n };
@@ -96,10 +97,22 @@ test "wkb_roundtrip" {
     put_u32(&b[0], 9, 1);
     expect(parse_polygon(&b[0], 29).is_err(), "a ring with 1 vertex should be rejected");
     expect(parse_point(&b[0], 93).is_err(), "a polygon record should not parse as a point");
+    // Restore the closed 5-vertex square, so that only the coordinate makes a parse fail.
+    put_u32(&b[0], 9, 5);
+    put_f64(&b[0], 13 + 8 * 8, 0.0);
+    let ok = parse_polygon(&b[0], 93);
+    expect(ok.is_ok(), "the restored square should parse");
+    if (ok.is_ok()) { ok.unwrap().free(); }
     put_f64(&b[0], 13 + 8 * 3, NAN);
     expect(parse_polygon(&b[0], 93).is_err(), "a polygon with a NaN coordinate should be rejected");
     put_f64(&b[0], 13 + 8 * 3, INFINITY);
     expect(parse_polygon(&b[0], 93).is_err(), "a polygon with an infinite coordinate should be rejected");
+    put_f64(&b[0], 13 + 8 * 3, -INFINITY);
+    expect(parse_polygon(&b[0], 93).is_err(), "a polygon with a negative infinite coordinate should be rejected");
+    put_f64(&b[0], 13 + 8 * 3, DBL_MAX);
+    let big = parse_polygon(&b[0], 93);
+    expect(big.is_ok(), "a polygon with the largest finite coordinate should parse");
+    if (big.is_ok()) { big.unwrap().free(); }
     put_f64(&b[0], 13 + 8 * 3, 0.0);
 
     let q: u8[21];

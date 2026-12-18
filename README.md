@@ -329,10 +329,46 @@ N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
 - **The raster filter is slower:** 1.19× to 1.22× the `native` time on one thread, and 1.15× to 1.37× with all threads, except one unreliable Mac row. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower (`docs/index.html`, section 7.3).
 - **Distributed.** `dist.sh` gives one shard of the polygons to each machine, in proportion to a calibration run. On the Mac (16 threads), xeon48 (48 threads) and e5 (8 threads), N = 1,000,000 took 1,082 ms and 1,219 ms wall time, with the same counts and area. The Mac alone took 1.39 s from start to exit. The gain is small, because each machine reads the 1 GB file and builds its tiles and index.
 - **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64 (a comparison was slower there). The one-thread join at N = 1,000,000 became 30 % to 35 % faster: from 29,565 ms to 20,722 ms on xeon48, and from 35,602 ms to 23,182 ms on e5. The inputs never contain NaN: `parse_polygon` rejects it.
-- **Compilers.** On e5 at N = 100,000, clang 14 was 6 % to 8 % slower than gcc 11.4 for the join, and `-march=native` was 3 % to 4 % faster. Newer compilers were not tested.
+- **Compilers.** See section 8.9. On e5, `-march=native` made the join 3 % to 4 % faster at N = 100,000.
 - A rerun on the Mac, with load averages of 12 to 32, is in `results-join.csv` as `mac-rerun`. Its one-thread rows were 36 % to 38 % slower. Its 16-thread rows were 0.97× to 2.5× the first values. The timed join code was the same.
 
-### 8.9 Conclusion
+### 8.9 A newer C compiler helps on xeon48
+
+`zc` writes C. The C compiler that `zc` calls (`--cc`) sets the speed of the native code. The default on each Linux machine is the system gcc. The test built `bench.zc` and `join.zc` with each compiler, then ran 2 rounds, one compiler after the other. Each value is the median of the 2 rounds, in ms, at N = 100,000. The value in brackets is the ratio to the system gcc. The raw data is in `results-compilers.csv`.
+
+**xeon48** (Ubuntu 24.04 packages)
+
+| Operation | gcc 13.3 | gcc 14.2 | clang 18.1.3 |
+|---|---:|---:|---:|
+| area | 4.4 | 4.3 (0.97) | 4.2 (0.94) |
+| centroid | 8.1 | 8.4 (1.04) | 10.6 (1.30) |
+| convex hull | 217 | 215 (0.99) | 222 (1.02) |
+| point in polygon | 115 | 126 (1.10) | 90 (0.78) |
+| intersection | 783 | 578 (0.74) | 544 (0.70) |
+| join, 1 thread | 2,049 | 1,461 (0.71) | 1,482 (0.72) |
+| join, 48 threads, N = 1,000,000 | 798 | 619 (0.78) | 620 (0.78) |
+
+**e5** (gcc 14.3 from the `ubuntu-toolchain-r/test` PPA, clang 18.1.8 from `apt.llvm.org`)
+
+| Operation | gcc 11.4 | gcc 14.3 | clang 14.0 | clang 18.1.8 |
+|---|---:|---:|---:|---:|
+| area | 9.3 | 9.3 (1.00) | 9.3 (1.00) | 9.3 (1.00) |
+| centroid | 12.7 | 12.6 (0.98) | 15.1 (1.19) | 16.0 (1.26) |
+| convex hull | 260 to 266 | 263 (1.01) | 289 (1.09) | 268 (1.01) |
+| point in polygon | 117 | 131 (1.12) | 138 (1.18) | 128 (1.09) |
+| intersection | 754 | 756 (1.00) | 775 (1.03) | 719 (0.95) |
+| join, 1 thread | 2,328 to 2,350 | 2,123 (0.90) | 2,518 (1.08) | 2,289 (0.98) |
+| join, 8 threads, N = 1,000,000 | 4,854 | 4,607 (0.95) | 5,208 (1.07) | 4,698 (0.97) |
+
+gcc 14.3 ran in a second run against gcc 11.4 (column `run` = `b`). Its ratios use the gcc 11.4 value of that run.
+
+- On xeon48, gcc 14 and clang 18 make the intersection and the join 22 % to 30 % faster than gcc 13. They are the code that the distributed join runs. On e5, the gain is 10 % or less.
+- No compiler is fastest for each operation. gcc 14 makes point in polygon 10 % to 12 % slower on both machines. clang makes centroid 19 % to 30 % slower.
+- All builds give the same checksums. No build has a library call to `fmin` or `fmax` (section 8.8).
+- **Load.** The first NaN test in `parse_polygon` read each value into a local variable, tested it, and stored it, in one loop. gcc 13 compiled this loop badly: on xeon48, with the high glibc trim threshold, load took 37.7 ms with the test and 8.1 ms without it. clang 18 took 9.6 ms with the test. The current code copies the values first, and then tests them in a second loop. gcc then takes 9.0 to 10.4 ms. The load rows in `results-compilers.csv` used the first form.
+- To use a different compiler, give `--cc` to `zc`, for example `zc build join.zc --release --cc gcc-14 ...`.
+
+### 8.10 Conclusion
 
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
@@ -552,7 +588,7 @@ To run one join on more than one machine, see `dist.sh` and `docs/index.html`, s
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
 | `dist.sh` | Runs one join on more than one machine over `ssh`. |
 | `zenc.json` | Tells `zc` that the GEOS C types are C types. |
-| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. |
+| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. `results-compilers.csv` has the compiler runs of section 8.9. |
 | `docs/summarize.py` | Prints the tables of section 7 from a results file. |
 | `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
 | `docs/zc-findings/` | Small programs that show the Zen C compiler problems of section 11. |
@@ -567,7 +603,7 @@ To run one join on more than one machine, see `dist.sh` and `docs/index.html`, s
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
 - **Not measured:** SIMD, and memory use of the benchmark. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
 - **Native intersection.** It handles only simple polygons without holes. It has no robust predicates. It returns an error for some contacts at a vertex (section 8.7).
-- **Load numbers.** The load rows in `results-mac.csv`, `results-xeon96.csv` and `results-e5.csv` were measured with `fread`. `results-xeon48.csv` used the `mmap` reader. The test for NaN and infinity in `parse_polygon`, added later, makes load at N = 100,000 on the Mac 8 % to 15 % slower. No load row includes it.
+- **Load numbers.** The load rows in `results-mac.csv`, `results-xeon96.csv` and `results-e5.csv` were measured with `fread`. `results-xeon48.csv` used the `mmap` reader. The test for NaN and infinity in `parse_polygon` was added later. In its current form it makes load approximately 10 % slower (section 8.9). No load row in these files includes it.
 - **Versions.** Zen C is before version 1.0. The language, the standard library and the compiler can change.
 
 ## 15. License
