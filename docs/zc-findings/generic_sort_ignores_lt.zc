@@ -1,0 +1,8 @@
+import "std/sort.zc"
+struct P { x: f64; }
+fn main() {
+    let a: P[3] = [P{x: 3.0}, P{x: 1.0}, P{x: 2.0}];
+    println "direct: {a[1] < a[0]}";
+    sort(&a[0], 3);
+    println "{a[0].x}";
+}

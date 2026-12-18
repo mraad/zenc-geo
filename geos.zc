@@ -4,9 +4,9 @@
 // geometry returns NULL on failure; the others return false or -1. The last
 // GEOS error message is then in geos_lasterr().
 //
-// The wrappers do not return Result<GEOSGeometry*>: zc 0.5 treats a C typedef
-// inside a generic as `struct <name>`, so the generated C does not type check
-// (see README, section on compiler findings).
+// Locals that hold a GEOS C return value have an explicit type: in a program
+// that uses Result<T>, zc 0.5 can infer such a local as Result<T> instead of
+// the C return type (README, Zen C findings).
 
 import "std/core.zc"
 

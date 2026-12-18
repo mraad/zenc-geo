@@ -1,0 +1,9 @@
+import "std/result.zc"
+include "h.h"
+fn wrap() -> Result<int> { return Result<int>::Ok(1); }
+fn flag() -> int {
+    let r = thing_flag(make_thing());
+    if (r == 0) { return 0; }
+    return 1;
+}
+fn main() { println "{flag()}"; }

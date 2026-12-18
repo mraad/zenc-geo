@@ -1,0 +1,6 @@
+include "h.h"
+fn get() -> const Thing* { return make_const_thing(); }
+fn main() {
+    let c = get();
+    println "{(int)thing_flag(c)}";
+}
