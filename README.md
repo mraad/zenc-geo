@@ -75,7 +75,7 @@ Conditions:
 | Name | CPU | System | C compiler for the Zen C output | Notes |
 |---|---|---|---|---|
 | Mac | Apple M4 Max (arm64) | macOS, bare metal | Apple clang | GEOS 3.15.1 from Homebrew. |
-| xeon96 | Intel Xeon Platinum 8559C (x86_64), 96 vCPUs | Ubuntu 24.04, KVM virtual machine (AWS) | gcc 13.3 | GEOS 3.15.1 built from source with gcc. |
+| xeon96 | Intel Xeon Platinum 8559C (x86_64), 96 vCPUs | Ubuntu 24.04, KVM virtual machine (cloud) | gcc 13.3 | GEOS 3.15.1 built from source with gcc. |
 | e5 | Intel Xeon E5-1620 v3, 3.5 GHz (x86_64, 2014), 8 threads | Ubuntu 22.04, bare metal | gcc 11.4 | GEOS 3.15.1 built from source with gcc. |
 
 - All three machines used GEOS 3.15.1 and `zc` at commit `c754b389`.
@@ -211,7 +211,7 @@ A value of 1× means the same speed. A value below 1× means that Zen C is faste
 
 ### 8.1 The Zen C binding adds almost no cost
 
-- `zenc-geos` and `rust-geos` are within 3% of each other for most operations on all three machines.
+- `zenc-geos` takes 0.92× to 1.01× the `rust-geos` time on all three machines. Most values are 0.97× to 1.01×.
 - Area on e5 is the exception: 1.09× to 1.11×. Area is the fastest GEOS call (approximately 230 ns on this machine). The extra cost is approximately 25 ns for each call. hare-geo found a similar extra cost for area (10%). The experiment did not examine the cause.
 - Load at N = 10,000 on Linux is the other exception (1.39× and 1.44×). See section 8.4.
 - For heavy operations, the time is in GEOS. The calling language has no measurable effect.
@@ -221,12 +221,12 @@ A value of 1× means the same speed. A value below 1× means that Zen C is faste
 - Area, centroid and point in polygon take 0.43× to 1.05× the Rust `geo` time.
 - These are the same loops as in hare-geo. The `geo` functions do more work: the `geo` area shifts each coordinate by the first coordinate, and the `geo` centroid and point-in-polygon functions accept all geometry types and test boundary cases (hare-geo section 8.6). Thus a value below 1× does not show that Zen C makes faster code than Rust.
 - Zen C compiles to C. The loops index a raw pointer, and there are no bounds checks. The result is the same code that a C programmer writes.
-- The ratios are lower on the two Linux machines (0.43× to 0.78× for area and centroid) than on the Mac (0.76× to 1.01×). On Linux, gcc compiles the Zen C output; on the Mac, clang does. The experiment did not test whether the compiler is the cause.
+- For each area and centroid cell, the ratio on the two Linux machines (0.43× to 0.78×) is lower than on the Mac (0.67× to 1.01×). On Linux, gcc compiles the Zen C output; on the Mac, clang does. The experiment did not test whether the compiler is the cause.
 
 ### 8.3 Convex hull is near Rust
 
 - `zenc-native` convex hull takes 0.81× to 1.15× the Rust time.
-- The sort compares points with a small function. The C compiler inlines it into the sort.
+- The sort compares points with a small function. The C compiler inlines it into the sort (examined in the Mac binary: `sort_points` has no call to `point_lt`).
 - Compare hare-geo: Hare takes 6.7× the Rust time, because its sort calls the compare function through a pointer.
 - Zen C's own generic sort (`std/sort.zc`) cannot sort a struct (section 11.1). The port uses a copy of the same quicksort for points.
 
@@ -245,7 +245,7 @@ Load parses all polygons and then frees them. Each pass allocates 10,000 or 100,
   | rust-geo | 1.03 | 1.04 |
   | rust-geos | 12.5 | 12.7 |
 
-- At N = 100,000, Rust load is also slow on xeon96: 36 ms, 36× its N = 10,000 time. `zenc-native` load is also 36 ms, and 10.0 ms with the higher trim threshold. Thus at N = 100,000 both languages get the page faults, and the ratio is 1×. The Rust time with the higher trim threshold at N = 100,000 was not measured: xeon96 went offline during that test.
+- At N = 100,000, Rust load is also slow on xeon96: 36 ms, 36× its N = 10,000 time. `zenc-native` load is also 36 ms, and 10.0 ms with the higher trim threshold. This fits page faults in both languages at N = 100,000, and the ratio is 1×. The Rust page faults at N = 100,000 were not measured: xeon96 went offline during that test.
 - Why Rust avoids the page faults at N = 10,000 is not known. In a small C test, to free a large block first (this raises glibc's dynamic trim threshold) did not remove the page faults.
 - macOS has a different allocator. On the Mac, load is the same speed as Rust at both sizes.
 - The benchmark keeps the default allocator settings, because real programs use them.
@@ -265,7 +265,7 @@ The result from hare-geo section 8.5 is also true here. At N = 100,000, each pol
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. It is near Rust `geo` and faster than GEOS for simple operations, on all three machines.
 - Zen C has no bounds checks and no compile-time memory safety. Thus the speed comes with the risks of C. Rust `geo` has the same speed with full safety.
-- The Zen C compiler is new. The port found three bugs in a small program. Each bug gave an error at compile time, not a wrong result.
+- The Zen C compiler is new. The port found three bugs in a small program. Each bug gave an error or a warning at compile time, not a wrong result.
 
 ## 9. How the binding works
 
@@ -321,7 +321,8 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 ### 11.2 A local can get the wrong type from a C function
 
 - A local without a type, set from a C function that a header declares, can get the type of a `Result<T>` instance. This occurs when the program uses `Result<T>` anywhere.
-- Example: `let r = GEOSPreparedContains_r(...)` became a `Result<GEOSGeometry*>`, not a `char`. The C compiler then stopped.
+- Example: in the repro program, `let r = thing_flag(...)` gets the type `Result<int>`, not `int`. The comparison `r == 0` then calls `Result__int32_t__Eq__eq`, which does not exist, and the C compiler stops.
+- In `geos.zc`, the same problem occurred for `GEOSPreparedContains_r` and `GEOSGetCentroid_r`.
 - Workaround: give the type: `let r: char = GEOSPreparedContains_r(...)`.
 - Program: `docs/zc-findings/inferred_c_return_becomes_result.zc`.
 
@@ -359,8 +360,11 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 2. Build the Zen C compiler:
 
    ```sh
+   git -C zenc-lang checkout b3f550e9
    make -C zenc-lang
    ```
+
+   The results used commit `c754b389`, on the branch `fix/macos-test-runner-and-stdlib` of `mraad/zenc-lang`. It is `b3f550e9` plus three fixes, to the test scripts, `std/sync.zc` and `std/sys/info.zc`. zenc-geo does not use these files.
 
 `run.sh` uses `../zenc-lang/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables.
 
@@ -427,7 +431,7 @@ The port found three problems in `zc` (commit `c754b389`). Each has a workaround
 - **Not the same machine as hare-geo.** Do not compare the times in this README with the hare-geo tables.
 - **Different C compilers.** Apple clang compiles the Zen C output on the Mac, and gcc on Linux. Rust uses LLVM on all machines. On Linux, the native comparison measures gcc against LLVM as much as Zen C against Rust.
 - **The Mac was in use.** Other work ran on the Mac during parts of its run. One value is not reliable (section 6.1).
-- **Virtual machine.** xeon96 is a virtual machine. It cannot pin a process to one CPU.
+- **Virtual machine.** xeon96 is a virtual machine. Its vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine.
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
 - **Not measured:** SIMD, spatial index joins, multithreading and memory use.
