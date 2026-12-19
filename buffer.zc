@@ -1,0 +1,589 @@
+// zenc-geo/buffer: buffer of a simple polygon by a positive distance, with round joins
+// and 8 segments per quarter circle (the GEOS defaults).
+//
+// 1. The raw offset curve is built as GEOS 3.15 builds it (OffsetCurveBuilder,
+//    OffsetSegmentGenerator, BufferInputLineSimplifier): the same vertex order, the
+//    same side rule, the same constants. Thus the curve has the same vertices as in GEOS.
+// 2. The raw curve crosses itself at concave corners and narrow inlets. The buffer is the
+//    region that the curve winds around at least once (Chen and McMains 2005; Clipper2's
+//    offset uses the same rule). The winding is known at the leftmost vertex, and it
+//    changes by +1 or -1 at each crossing, so one walk along the curve labels every piece.
+// 3. The pieces with winding 0 on their right side are the boundary. They are linked
+//    into rings (shell, and holes where a bay closes).
+//
+// Not robust: plain floating point, as overlay.zc. A contact without a crossing returns Err.
+
+import "overlay.zc"
+
+def BUF_PI: f64 = 3.14159265358979323846;
+def BUF_QUADSEGS: f64 = 8.0;
+def BUF_CCW: int = 1;   // Orientation::COUNTERCLOCKWISE, and Position::LEFT as a side sign
+def BUF_CW: int = -1;
+
+struct Buf {
+    area: f64;
+    rings: usize;
+}
+
+/// One crossing of curve edge a (at ta) and curve edge b (at tb).
+struct BufXing {
+    a: usize;
+    ta: f64;
+    b: usize;
+    tb: f64;
+    x: f64;
+    y: f64;
+}
+
+/// Reusable buffers, as Scratch in overlay.zc.
+struct BufScratch {
+    cap_v: usize;                 // input vertices
+    cap_c: usize;                 // curve vertices, and result vertices
+    cap_x: usize;                 // crossings
+    px: f64*; py: f64*; del: u8*; // input ring without repeated points; simplifier marks
+    qx: f64*; qy: f64*;           // simplified ring
+    cx: f64*; cy: f64*; cn: usize; // raw offset curve, closed
+    ord: usize*; key: f64*;       // curve edges sorted by min x
+    hx: f64*; ly: f64*; hy: f64*; // their max x and y range, in the same order
+    bk: usize*;                   // bucket starts of edge_sort
+    xs: BufXing*; nx: usize;      // crossings
+    ev: usize*; evk: f64*;        // events, two per crossing: 2k on edge a, 2k + 1 on edge b
+    out: isize*; seen: bool*;     // kept piece that leaves each crossing; traced pieces
+    rx: f64*; ry: f64*; rn: usize; // result rings, one after another
+    rs: usize*;                   // start of each ring in rx/ry
+    // generator state (OffsetSegmentGenerator)
+    d: f64;
+    side: int;
+    s0x: f64; s0y: f64; s1x: f64; s1y: f64; s2x: f64; s2y: f64;
+}
+
+fn buf_scratch_new() -> BufScratch {
+    return BufScratch {
+        cap_v: 0, cap_c: 0, cap_x: 0, px: NULL, py: NULL, del: NULL, qx: NULL, qy: NULL,
+        cx: NULL, cy: NULL, cn: 0, ord: NULL, key: NULL, hx: NULL, ly: NULL, hy: NULL, bk: NULL, xs: NULL, nx: 0, ev: NULL, evk: NULL,
+        out: NULL, seen: NULL, rx: NULL, ry: NULL, rn: 0, rs: NULL,
+        d: 0.0, side: 0, s0x: 0.0, s0y: 0.0, s1x: 0.0, s1y: 0.0, s2x: 0.0, s2y: 0.0
+    };
+}
+
+fn buf_scratch_free(s: BufScratch*) {
+    dealloc<f64>(s.px); dealloc<f64>(s.py); dealloc<u8>(s.del);
+    dealloc<f64>(s.qx); dealloc<f64>(s.qy); dealloc<f64>(s.cx); dealloc<f64>(s.cy);
+    dealloc<usize>(s.ord); dealloc<f64>(s.key);
+    dealloc<f64>(s.hx); dealloc<f64>(s.ly); dealloc<f64>(s.hy); dealloc<usize>(s.bk);
+    dealloc<BufXing>(s.xs); dealloc<usize>(s.ev); dealloc<f64>(s.evk);
+    dealloc<isize>(s.out); dealloc<bool>(s.seen);
+    dealloc<f64>(s.rx); dealloc<f64>(s.ry); dealloc<usize>(s.rs);
+    s.cap_v = 0; s.cap_c = 0; s.cap_x = 0;
+}
+
+fn buf_need_v(s: BufScratch*, n: usize) {
+    if (n <= s.cap_v) { return; }
+    let c = n * 2;
+    dealloc<f64>(s.px); dealloc<f64>(s.py); dealloc<u8>(s.del); dealloc<f64>(s.qx); dealloc<f64>(s.qy);
+    s.px = alloc_n<f64>(c); s.py = alloc_n<f64>(c); s.del = alloc_n<u8>(c);
+    s.qx = alloc_n<f64>(c); s.qy = alloc_n<f64>(c);
+    s.cap_v = c;
+}
+
+// The curve and the result grow while they are written, so growing keeps the contents.
+fn buf_need_c(s: BufScratch*, n: usize) {
+    if (n <= s.cap_c) { return; }
+    let o = s.cap_c;
+    let c = n * 2;
+    s.cx = realloc_n<f64>(s.cx, o, c); s.cy = realloc_n<f64>(s.cy, o, c);
+    s.ord = realloc_n<usize>(s.ord, o, c); s.key = realloc_n<f64>(s.key, o, c);
+    s.hx = realloc_n<f64>(s.hx, o, c); s.ly = realloc_n<f64>(s.ly, o, c); s.hy = realloc_n<f64>(s.hy, o, c);
+    s.bk = realloc_n<usize>(s.bk, o + 1, c + 1);
+    s.rx = realloc_n<f64>(s.rx, o, c); s.ry = realloc_n<f64>(s.ry, o, c);
+    s.rs = realloc_n<usize>(s.rs, o, c);
+    s.cap_c = c;
+}
+
+fn buf_need_x(s: BufScratch*, n: usize) {
+    if (n <= s.cap_x) { return; }
+    let o = s.cap_x;
+    let c = n * 2;
+    s.xs = realloc_n<BufXing>(s.xs, o, c);
+    s.ev = realloc_n<usize>(s.ev, 2 * o, 2 * c); s.evk = realloc_n<f64>(s.evk, 2 * o, 2 * c);
+    s.out = realloc_n<isize>(s.out, o, c);
+    s.seen = realloc_n<bool>(s.seen, 2 * o, 2 * c);
+    s.cap_x = c;
+}
+
+/// Heap sort of idx by key: O(n log n), for the curve edges and the events.
+fn heap_sort(idx: usize*, key: f64*, n: usize) {
+    if (n < 2) { return; }
+    let start = n / 2;
+    let end = n;
+    while (end > 1) {
+        if (start > 0) {
+            start -= 1;
+        } else {
+            end -= 1;
+            let k = key[0]; key[0] = key[end]; key[end] = k;
+            let v = idx[0]; idx[0] = idx[end]; idx[end] = v;
+        }
+        let root = start;
+        while (2 * root + 1 < end) {
+            let child = 2 * root + 1;
+            if (child + 1 < end && key[child] < key[child + 1]) { child += 1; }
+            if (key[root] >= key[child]) { break; }
+            let k = key[root]; key[root] = key[child]; key[child] = k;
+            let v = idx[root]; idx[root] = idx[child]; idx[child] = v;
+            root = child;
+        }
+    }
+}
+
+fn sign_of(v: f64) -> int {
+    return (v > 0.0) ? 1 : ((v < 0.0) ? -1 : 0);
+}
+
+fn dist(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+}
+
+/// Distance::pointToSegment from GEOS.
+fn point_seg_dist(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    if (ax == bx && ay == by) { return dist(px, py, ax, ay); }
+    let len2 = (bx - ax) * (bx - ax) + (by - ay) * (by - ay);
+    let r = ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2;
+    if (r <= 0.0) { return dist(px, py, ax, ay); }
+    if (r >= 1.0) { return dist(px, py, bx, by); }
+    let q = ((ay - py) * (bx - ax) - (ax - px) * (by - ay)) / len2;
+    return fabs(q) * sqrt(len2);
+}
+
+// ---- 1. Raw offset curve (GEOS OffsetSegmentGenerator) ----
+
+/// OffsetSegmentString::addPt: a point nearer than d * 1e-4 to the last point is dropped.
+fn add_pt(s: BufScratch*, x: f64, y: f64) {
+    if (s.cn > 0 && dist(x, y, s.cx[s.cn - 1], s.cy[s.cn - 1]) < s.d * 1.0e-4) { return; }
+    s.cx[s.cn] = x;
+    s.cy[s.cn] = y;
+    s.cn += 1;
+}
+
+/// Offset of segment a-b to the generator's side: o = [p0x, p0y, p1x, p1y].
+fn offset_seg(s: BufScratch*, ax: f64, ay: f64, bx: f64, by: f64, o: f64*) {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len = sqrt(dx * dx + dy * dy);
+    let ux = (f64)s.side * s.d * dx / len;
+    let uy = (f64)s.side * s.d * dy / len;
+    o[0] = ax - uy; o[1] = ay + ux;
+    o[2] = bx - uy; o[3] = by + ux;
+}
+
+/// addDirectedFillet(p, startAngle, endAngle, direction, radius), with Angle::sinCosSnap.
+fn fillet_arc(s: BufScratch*, x: f64, y: f64, a0: f64, a1: f64, dir: int) {
+    let quantum = (BUF_PI / 2.0) / BUF_QUADSEGS;
+    let factor = (dir == BUF_CW) ? -1.0 : 1.0;
+    let total = fabs(a0 - a1);
+    let n = (int)(total / quantum + 0.5);
+    if (n < 1) { return; }
+    let inc = total / (f64)n;
+    for i in 0..n {
+        let a = a0 + factor * (f64)i * inc;
+        let sn = sin(a);
+        let cs = cos(a);
+        if (fabs(sn) < 5.0e-16) { sn = 0.0; }
+        if (fabs(cs) < 5.0e-16) { cs = 0.0; }
+        add_pt(s, x + s.d * cs, y + s.d * sn);
+    }
+}
+
+/// addDirectedFillet(p, p0, p1, direction, radius).
+fn fillet(s: BufScratch*, x: f64, y: f64, x0: f64, y0: f64, x1: f64, y1: f64, dir: int) {
+    let a0 = atan2(y0 - y, x0 - x);
+    let a1 = atan2(y1 - y, x1 - x);
+    if (dir == BUF_CW) {
+        if (a0 <= a1) { a0 += 2.0 * BUF_PI; }
+    } else {
+        if (a0 >= a1) { a0 -= 2.0 * BUF_PI; }
+    }
+    add_pt(s, x0, y0);
+    fillet_arc(s, x, y, a0, a1, dir);
+    add_pt(s, x1, y1);
+}
+
+/// addInsideTurn: the crossing point of the two offset segments, as LineIntersector gives it.
+/// Returns false for collinear offsets, which this port does not handle.
+fn inside_turn(s: BufScratch*, o0: f64*, o1: f64*) -> bool {
+    let pq1 = sign_of(orient(o0[0], o0[1], o0[2], o0[3], o1[0], o1[1]));
+    let pq2 = sign_of(orient(o0[0], o0[1], o0[2], o0[3], o1[2], o1[3]));
+    let qp1 = sign_of(orient(o1[0], o1[1], o1[2], o1[3], o0[0], o0[1]));
+    let qp2 = sign_of(orient(o1[0], o1[1], o1[2], o1[3], o0[2], o0[3]));
+    let hit = !((pq1 > 0 && pq2 > 0) || (pq1 < 0 && pq2 < 0) || (qp1 > 0 && qp2 > 0) || (qp1 < 0 && qp2 < 0));
+    if (hit) {
+        if (pq1 == 0 && pq2 == 0 && qp1 == 0 && qp2 == 0) { return false; }
+        if (pq1 != 0 && pq2 != 0 && qp1 != 0 && qp2 != 0) {
+            let d1 = orient(o1[0], o1[1], o1[2], o1[3], o0[0], o0[1]);
+            let d2 = orient(o1[0], o1[1], o1[2], o1[3], o0[2], o0[3]);
+            let t = d1 / (d1 - d2);
+            add_pt(s, o0[0] + t * (o0[2] - o0[0]), o0[1] + t * (o0[3] - o0[1]));
+        } else if (o0[0] == o1[0] && o0[1] == o1[1]) { add_pt(s, o0[0], o0[1]);
+        } else if (o0[0] == o1[2] && o0[1] == o1[3]) { add_pt(s, o0[0], o0[1]);
+        } else if (o0[2] == o1[0] && o0[3] == o1[1]) { add_pt(s, o0[2], o0[3]);
+        } else if (o0[2] == o1[2] && o0[3] == o1[3]) { add_pt(s, o0[2], o0[3]);
+        } else if (pq1 == 0) { add_pt(s, o1[0], o1[1]);
+        } else if (pq2 == 0) { add_pt(s, o1[2], o1[3]);
+        } else if (qp1 == 0) { add_pt(s, o0[0], o0[1]);
+        } else { add_pt(s, o0[2], o0[3]); }
+        return true;
+    }
+    if (dist(o0[2], o0[3], o1[0], o1[1]) < s.d * 1.0e-3) {
+        add_pt(s, o0[2], o0[3]);
+        return true;
+    }
+    // closing points at 80 / 81 of the way to the corner (MAX_CLOSING_SEG_LEN_FACTOR)
+    add_pt(s, o0[2], o0[3]);
+    add_pt(s, (80.0 * o0[2] + s.s1x) / 81.0, (80.0 * o0[3] + s.s1y) / 81.0);
+    add_pt(s, (80.0 * o1[0] + s.s1x) / 81.0, (80.0 * o1[1] + s.s1y) / 81.0);
+    add_pt(s, o1[0], o1[1]);
+    return true;
+}
+
+/// addNextSegment. Returns false for a case that this port does not handle.
+fn next_segment(s: BufScratch*, x: f64, y: f64, add_start: bool) -> bool {
+    if (s.s2x == x && s.s2y == y) { return true; }
+    s.s0x = s.s1x; s.s0y = s.s1y;
+    s.s1x = s.s2x; s.s1y = s.s2y;
+    s.s2x = x; s.s2y = y;
+    let o0: f64[4];
+    let o1: f64[4];
+    offset_seg(s, s.s0x, s.s0y, s.s1x, s.s1y, &o0[0]);
+    offset_seg(s, s.s1x, s.s1y, s.s2x, s.s2y, &o1[0]);
+    let o = sign_of(orient(s.s0x, s.s0y, s.s1x, s.s1y, s.s2x, s.s2y));
+    if (o == 0) {
+        // addCollinear: only a reversal (the segments overlap) gets a fillet
+        let dot = (s.s1x - s.s0x) * (s.s2x - s.s1x) + (s.s1y - s.s0y) * (s.s2y - s.s1y);
+        if (dot < 0.0) { fillet(s, s.s1x, s.s1y, o0[2], o0[3], o1[0], o1[1], BUF_CW); }
+        return true;
+    }
+    let outside = (o == BUF_CW && s.side == BUF_CCW) || (o == BUF_CCW && s.side == BUF_CW);
+    if (!outside) { return inside_turn(s, &o0[0], &o1[0]); }
+    if (dist(o0[2], o0[3], o1[0], o1[1]) < s.d * 1.0e-3) {
+        add_pt(s, o0[2], o0[3]);
+        return true;
+    }
+    if (add_start) { add_pt(s, o0[2], o0[3]); }
+    fillet(s, s.s1x, s.s1y, o0[2], o0[3], o1[0], o1[1], o);
+    add_pt(s, o1[0], o1[1]);
+    return true;
+}
+
+// ---- BufferInputLineSimplifier ----
+
+fn simp_next(s: BufScratch*, i: usize, m: usize) -> usize {
+    let j = i + 1;
+    while (j < m && s.del[j] != (u8)0) { j += 1; }
+    return j;
+}
+
+fn simp_deletable(s: BufScratch*, i0: usize, i1: usize, i2: usize, tol: f64, turn: int) -> bool {
+    let x0 = s.px[i0]; let y0 = s.py[i0];
+    let x1 = s.px[i1]; let y1 = s.py[i1];
+    let x2 = s.px[i2]; let y2 = s.py[i2];
+    if (sign_of(orient(x0, y0, x1, y1, x2, y2)) != turn) { return false; }
+    if (!(point_seg_dist(x1, y1, x0, y0, x2, y2) < tol)) { return false; }
+    // isShallowSampled(p0, p1, i0, i2): GEOS passes p1 as the second point
+    let inc = (i2 - i0) / 10;
+    if (inc == 0) { inc = 1; }
+    let i = i0;
+    while (i < i2) {
+        if (!(point_seg_dist(x1, y1, x0, y0, s.px[i], s.py[i]) < tol)) { return false; }
+        i += inc;
+    }
+    return true;
+}
+
+/// Removes shallow concavities (depth below tol) from the closed ring px/py of m points.
+/// Writes the result to qx/qy and returns its size.
+fn simplify(s: BufScratch*, m: usize, tol: f64, turn: int) -> usize {
+    for i in 0..m { s.del[i] = (u8)0; }
+    let changed = true;
+    while (changed) {
+        changed = false;
+        let i0: usize = 1;
+        let i1 = simp_next(s, i0, m);
+        let i2 = simp_next(s, i1, m);
+        while (i2 < m) {
+            if (simp_deletable(s, i0, i1, i2, tol, turn)) {
+                s.del[i1] = (u8)1;
+                changed = true;
+                i0 = i2;
+            } else {
+                i0 = i1;
+            }
+            i1 = simp_next(s, i0, m);
+            i2 = simp_next(s, i1, m);
+        }
+    }
+    let q: usize = 0;
+    for i in 0..m {
+        if (s.del[i] == (u8)0) { s.qx[q] = s.px[i]; s.qy[q] = s.py[i]; q += 1; }
+    }
+    return q;
+}
+
+// ---- 2. Self-crossings of the curve ----
+
+// Sorts s.ord by s.key (edge order by min x). Bucket sort, then insertion sort in each
+// bucket: a heap sort of the ~400 edges took most of the time of the whole buffer.
+// rx and rs are free here (the rings come later), so they hold the temporary copy.
+fn edge_sort(s: BufScratch*, m: usize) {
+    let lo = s.key[0];
+    let hi = s.key[0];
+    for i in 1..m { lo = dmin(lo, s.key[i]); hi = dmax(hi, s.key[i]); }
+    let scale = (f64)m / (hi - lo);
+    if (!isfinite(scale)) { heap_sort(s.ord, s.key, m); return; }
+    let nb = m + 1;
+    for b in 0..nb { s.bk[b] = 0; }
+    for i in 0..m {
+        let b = (usize)((s.key[i] - lo) * scale);
+        if (b >= m) { b = m - 1; }
+        s.bk[b + 1] += 1;
+        if (s.bk[b + 1] > 32) { heap_sort(s.ord, s.key, m); return; }
+    }
+    for b in 0..m { s.bk[b + 1] += s.bk[b]; }
+    for i in 0..m {
+        let b = (usize)((s.key[i] - lo) * scale);
+        if (b >= m) { b = m - 1; }
+        let k = s.bk[b];
+        s.rx[k] = s.key[i];
+        s.rs[k] = s.ord[i];
+        s.bk[b] = k + 1;
+    }
+    sort_by_key(s.rs, s.rx, m);
+    for i in 0..m { s.key[i] = s.rx[i]; s.ord[i] = s.rs[i]; }
+}
+
+// Returns false for a contact without a proper crossing.
+fn curve_pair(s: BufScratch*, e: usize, f: usize) -> bool {
+    let m = s.cn - 1;
+    if (e + 1 == f || f + 1 == e || (e == 0 && f == m - 1) || (f == 0 && e == m - 1)) { return true; }
+    let a0x = s.cx[e]; let a0y = s.cy[e]; let a1x = s.cx[e + 1]; let a1y = s.cy[e + 1];
+    let b0x = s.cx[f]; let b0y = s.cy[f]; let b1x = s.cx[f + 1]; let b1y = s.cy[f + 1];
+    let d1 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
+    let d2 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
+    if ((d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0)) { return true; }
+    let d3 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
+    let d4 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
+    if ((d3 > 0.0 && d4 > 0.0) || (d3 < 0.0 && d4 < 0.0)) { return true; }
+    if (d1 == 0.0 || d2 == 0.0 || d3 == 0.0 || d4 == 0.0) { return false; }
+    buf_need_x(s, s.nx + 1);
+    let ta = d1 / (d1 - d2);
+    let tb = d3 / (d3 - d4);
+    s.xs[s.nx] = BufXing { a: e, ta: ta, b: f, tb: tb, x: a0x + ta * (a1x - a0x), y: a0y + ta * (a1y - a0y) };
+    s.nx += 1;
+    return true;
+}
+
+fn curve_crossings(s: BufScratch*) -> bool {
+    let m = s.cn - 1;
+    for e in 0..m {
+        s.ord[e] = e;
+        s.key[e] = dmin(s.cx[e], s.cx[e + 1]);
+    }
+    edge_sort(s, m);
+    for i in 0..m {
+        let e = s.ord[i];
+        s.hx[i] = dmax(s.cx[e], s.cx[e + 1]);
+        s.ly[i] = dmin(s.cy[e], s.cy[e + 1]);
+        s.hy[i] = dmax(s.cy[e], s.cy[e + 1]);
+    }
+    s.nx = 0;
+    // x overlap ends the scan; y overlap is tested here, on arrays in scan order
+    for i in 0..m {
+        let hx = s.hx[i];
+        let ly = s.ly[i];
+        let hy = s.hy[i];
+        // Collect without a branch: the y test is true or false at random, and a
+        // mispredicted branch costs more than the test. rs is free here (see edge_sort).
+        let nc: usize = 0;
+        let j: usize = i + 1;
+        while (j < m && s.key[j] <= hx) {
+            s.rs[nc] = j;
+            nc += (usize)((s.hy[j] >= ly) & (s.ly[j] <= hy));
+            j += 1;
+        }
+        for c in 0..nc {
+            if (!curve_pair(s, s.ord[i], s.ord[s.rs[c]])) { return false; }
+        }
+    }
+    return true;
+}
+
+// ---- 3. Winding, kept pieces, rings ----
+
+fn ev_edge(s: BufScratch*, ev: usize) -> usize {
+    return (ev % 2 == 0) ? s.xs[ev / 2].a : s.xs[ev / 2].b;
+}
+
+// Change of the right-side winding when the curve passes event ev: +1 if this edge
+// crosses the other edge from its right to its left.
+fn ev_step(s: BufScratch*, ev: usize) -> int {
+    let k = ev / 2;
+    let a = s.xs[k].a;
+    let b = s.xs[k].b;
+    let ux = s.cx[a + 1] - s.cx[a]; let uy = s.cy[a + 1] - s.cy[a];
+    let wx = s.cx[b + 1] - s.cx[b]; let wy = s.cy[b + 1] - s.cy[b];
+    let c = sign_of(wx * uy - wy * ux);   // a moves to the left of b
+    return (ev % 2 == 0) ? c : -c;
+}
+
+// Writes the piece that starts at event i: its crossing point and the curve vertices up to
+// the next event.
+fn emit_piece(s: BufScratch*, i: usize, ne: usize) {
+    let m = s.cn - 1;
+    let e0 = s.ev[i];
+    let j = (i + 1 == ne) ? 0 : i + 1;
+    let k0 = ev_edge(s, e0);
+    let k1 = ev_edge(s, s.ev[j]);
+    s.rx[s.rn] = s.xs[e0 / 2].x;
+    s.ry[s.rn] = s.xs[e0 / 2].y;
+    s.rn += 1;
+    let cnt = (j == 0) ? k1 + m - k0 : k1 - k0;
+    for c in 0..cnt {
+        let v = (k0 + 1 + c) % m;
+        s.rx[s.rn] = s.cx[v];
+        s.ry[s.rn] = s.cy[v];
+        s.rn += 1;
+    }
+}
+
+/// OffsetSegmentString::closeRing: adds the first point again, without the redundancy test.
+fn add_pt_closing(s: BufScratch*) {
+    s.cx[s.cn] = s.cx[0];
+    s.cy[s.cn] = s.cy[0];
+    s.cn += 1;
+}
+
+fn ring_area_closed(x: f64*, y: f64*, n: usize) -> f64 {
+    return ring_area2(x, y, n) / 2.0;
+}
+
+/// Buffer of g by distance d > 0. The result rings are in s.rx/s.ry, ring r from
+/// s.rs[r] to s.rs[r + 1] (open rings; s.rs has rings + 1 entries).
+fn buffer_polygon(g: Polygon, d: f64, s: BufScratch*) -> Result<Buf> {
+    if (!(d > 0.0)) { return Result<Buf>::Err("buffer distance must be positive"); }
+    let nv = g.len / 2;
+    buf_need_v(s, nv + 1);
+    // RepeatedPointRemover
+    let m: usize = 0;
+    for i in 0..nv {
+        let x = g.p[2 * i];
+        let y = g.p[2 * i + 1];
+        if (m == 0 || x != s.px[m - 1] || y != s.py[m - 1]) { s.px[m] = x; s.py[m] = y; m += 1; }
+    }
+    if (m < 4) { return Result<Buf>::Err("buffer needs a ring of at least 3 distinct vertices"); }
+    // isCCWArea: a CCW shell is offset to its right, a CW shell to its left
+    let ccw = ring_area2(s.px, s.py, m - 1) > 0.0;
+    s.side = ccw ? BUF_CW : BUF_CCW;
+    s.d = d;
+    let tol = d / 100.0;
+    let q = simplify(s, m, tol, ccw ? BUF_CW : BUF_CCW);
+    // computeRingBufferCurve: start with the segment simp[n - 1] -> simp[0]
+    buf_need_c(s, 40 * q + 8);
+    s.cn = 0;
+    let n = q - 1;
+    s.s1x = s.qx[n - 1]; s.s1y = s.qy[n - 1];
+    s.s2x = s.qx[0]; s.s2y = s.qy[0];
+    let lim = n + 1;
+    for i in 1..lim {
+        if (!next_segment(s, s.qx[i], s.qy[i], i != 1)) {
+            return Result<Buf>::Err("collinear offsets at an inside turn");
+        }
+    }
+    if (s.cn < 1) { return Result<Buf>::Err("empty offset curve"); }
+    if (s.cx[0] != s.cx[s.cn - 1] || s.cy[0] != s.cy[s.cn - 1]) { add_pt_closing(s); }
+    if (s.cn < 4) { return Result<Buf>::Err("offset curve has too few vertices"); }
+    // A CW shell gives a CW curve. Reversed, its inside has winding +1 as for a CCW shell;
+    // the points stay the GEOS points.
+    if (!ccw) {
+        let i: usize = 0;
+        let j = s.cn - 1;
+        while (i < j) {
+            let tx = s.cx[i]; s.cx[i] = s.cx[j]; s.cx[j] = tx;
+            let ty = s.cy[i]; s.cy[i] = s.cy[j]; s.cy[j] = ty;
+            i += 1;
+            j -= 1;
+        }
+    }
+    if (!curve_crossings(s)) { return Result<Buf>::Err("offset curve touches itself"); }
+    let mc = s.cn - 1;
+    // Right-side winding at the leftmost vertex: the outside, -x, has winding 0.
+    let k0: usize = 0;
+    for i in 1..mc {
+        if (s.cx[i] < s.cx[k0] || (s.cx[i] == s.cx[k0] && s.cy[i] < s.cy[k0])) { k0 = i; }
+    }
+    let kp = (k0 == 0) ? mc - 1 : k0 - 1;
+    let t = orient(s.cx[kp], s.cy[kp], s.cx[k0], s.cy[k0], s.cx[k0 + 1], s.cy[k0 + 1]);
+    if (t == 0.0) { return Result<Buf>::Err("offset curve reverses at its leftmost vertex"); }
+    let w_v = (t > 0.0) ? 0 : -1;
+    s.rn = 0;
+    s.rs[0] = 0;
+    let ne = 2 * s.nx;
+    if (ne == 0) {
+        if (w_v != 0) { return Result<Buf>::Ok(Buf { area: 0.0, rings: 0 }); }
+        for i in 0..mc { s.rx[i] = s.cx[i]; s.ry[i] = s.cy[i]; }
+        s.rn = mc;
+        s.rs[1] = mc;
+        return Result<Buf>::Ok(Buf { area: ring_area_closed(s.rx, s.ry, mc), rings: 1 });
+    }
+    // events in curve order
+    for e in 0..ne {
+        s.ev[e] = e;
+        let k = e / 2;
+        s.evk[e] = (e % 2 == 0) ? (f64)s.xs[k].a + s.xs[k].ta : (f64)s.xs[k].b + s.xs[k].tb;
+    }
+    heap_sort(s.ev, s.evk, ne);
+    // winding at the start of edge 0: walk from the leftmost vertex to the end of the curve
+    let w = w_v;
+    if (k0 > 0) {
+        for e in 0..ne {
+            if (ev_edge(s, s.ev[e]) >= k0) { w += ev_step(s, s.ev[e]); }
+        }
+    }
+    // piece i runs from event i to event i + 1; it is kept if its right side has winding 0
+    for k in 0..s.nx { s.out[k] = -1; }
+    let kept_in: usize = 0;
+    for i in 0..ne {
+        w += ev_step(s, s.ev[i]);
+        s.seen[i] = (w != 0);   // seen = not part of the boundary
+        if (w == 0) {
+            let node = s.ev[i] / 2;
+            if (s.out[node] >= 0) { return Result<Buf>::Err("inconsistent winding at a crossing"); }
+            s.out[node] = (isize)i;
+            kept_in += 1;
+        }
+    }
+    // link the kept pieces into rings
+    let rings: usize = 0;
+    let total = 0.0;
+    let steps: usize = 0;
+    for i0 in 0..ne {
+        if (s.seen[i0]) { continue; }
+        let start = s.rn;
+        let i = i0;
+        while (true) {
+            if (s.seen[i] || steps > ne) { return Result<Buf>::Err("buffer rings do not close"); }
+            s.seen[i] = true;
+            steps += 1;
+            buf_need_c(s, s.rn + mc + 2);
+            emit_piece(s, i, ne);
+            let j = (i + 1 == ne) ? 0 : i + 1;
+            let nxt = s.out[s.ev[j] / 2];
+            if (nxt < 0) { return Result<Buf>::Err("buffer ring ends at a crossing"); }
+            if ((usize)nxt == i0) { break; }
+            i = (usize)nxt;
+        }
+        total += ring_area_closed(&s.rx[start], &s.ry[start], s.rn - start);
+        rings += 1;
+        s.rs[rings] = s.rn;
+    }
+    if (steps != kept_in) { return Result<Buf>::Err("buffer rings do not use every boundary piece"); }
+    return Result<Buf>::Ok(Buf { area: total, rings: rings });
+}

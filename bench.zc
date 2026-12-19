@@ -6,6 +6,7 @@ import "std/sort.zc"
 import "geos.zc"
 import "native.zc"
 import "overlay.zc"
+import "buffer.zc"
 import "records.zc"
 
 include <stdio.h>
@@ -28,6 +29,7 @@ let g_gpts: GEOSGeometry**;
 let g_native: Polygon*;
 let g_points: Point*;
 let g_scratch: Scratch;
+let g_bscratch: BufScratch;
 
 fn bench(imp: const char*, op: const char*, reps: int, f: fn*() -> f64) {
     for i in 0..WARMUP { f(); }
@@ -216,6 +218,16 @@ fn n_intersection() -> f64 {
     return s;
 }
 
+fn n_buffer() -> f64 {
+    let s = 0.0;
+    for i in 0..g_npolys {
+        let r = buffer_polygon(g_native[i], BUF, &g_bscratch);
+        if (r.is_err()) { die(r.err); }
+        s += r.val.area;
+    }
+    return s;
+}
+
 fn run_native(reps: int) {
     bench("zenc-native", "load", reps, n_load);
     g_native = nload();
@@ -232,6 +244,9 @@ fn run_native(reps: int) {
     g_scratch = scratch_new();
     bench("zenc-native", "intersection", reps, n_intersection);
     scratch_free(&g_scratch);
+    g_bscratch = buf_scratch_new();
+    bench("zenc-native", "buffer", reps, n_buffer);
+    buf_scratch_free(&g_bscratch);
     nfree(g_native);
     free(g_points);
 }

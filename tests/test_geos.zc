@@ -4,6 +4,7 @@
 import "../geos.zc"
 import "../native.zc"
 import "../overlay.zc"
+import "../buffer.zc"
 import "std/sort.zc"
 
 fn area_of(ctx: GEOSContextHandle_t, g: GEOSGeometry*) -> f64 {
@@ -165,5 +166,80 @@ test "native_intersection_agrees_with_geos" {
     expect(worst <= 1e-9, "every intersection area should match GEOS to 1e-9 relative");
     expect(hist[0] > 0 && hist[2] > 0 && hist[3] > 0 && hist[4] > 0, "the pairs should cover all non-touch relations");
     scratch_free(&s);
+    geos_finish(ctx);
+}
+
+fn geos_rings(ctx: GEOSContextHandle_t, g: GEOSGeometry*) -> usize {
+    let t: int = GEOSGeomTypeId_r(ctx, g);
+    if (t != 3) { return 0; }   // GEOS_POLYGON
+    let h: int = GEOSGetNumInteriorRings_r(ctx, g);
+    return 1 + (usize)h;
+}
+
+fn reverse_ring(g: Polygon) {
+    let i: usize = 0;
+    let j = g.len / 2 - 1;
+    while (i < j) {
+        let tx = g.p[2 * i]; g.p[2 * i] = g.p[2 * j]; g.p[2 * j] = tx;
+        let ty = g.p[2 * i + 1]; g.p[2 * i + 1] = g.p[2 * j + 1]; g.p[2 * j + 1] = ty;
+        i += 1;
+        j -= 1;
+    }
+}
+
+// Compares one polygon. Returns the relative area error, or -1 if the native buffer failed.
+fn buffer_case(ctx: GEOSContextHandle_t, s: BufScratch*, g: Polygon, d: f64, ring_mis: usize*, vert_mis: usize*, crossed: usize*) -> f64 {
+    let gg = to_geos(ctx, g);
+    if (gg == NULL) { return -1.0; }
+    let gb = geos_buffer(ctx, gg, d, 8);
+    let want = area_of(ctx, gb);
+    let nv: int = GEOSGetNumCoordinates_r(ctx, gb);
+    let nr = geos_rings(ctx, gb);
+    let r = buffer_polygon(g, d, s);
+    let e = -1.0;
+    if (r.is_ok()) {
+        e = fabs(r.val.area - want) / want;
+        if (r.val.rings != nr) { *ring_mis += 1; }
+        if (s.rn + r.val.rings != (usize)nv) { *vert_mis += 1; }
+        if (s.nx > 0) { *crossed += 1; }
+    }
+    geos_destroy(ctx, gb);
+    geos_destroy(ctx, gg);
+    return e;
+}
+
+test "native_buffer_agrees_with_geos" {
+    let ctx = geos_init();
+    let s = buf_scratch_new();
+    let seed: u64 = 11;
+    let bad: usize = 0;
+    let ring_mis: usize = 0;
+    let vert_mis: usize = 0;
+    let crossed: usize = 0;
+    let worst = 0.0;
+    for i in 0..3000 {
+        // Smaller stars meet the distance with deeper concavities; every fifth ring is CW.
+        let r0 = (i % 4 == 0) ? 0.3 : 1.0;
+        let g = star(0.0, 0.0, r0, 64, &seed);
+        if (i % 5 == 0) { reverse_ring(g); }
+        let e = buffer_case(ctx, &s, g, 0.1, &ring_mis, &vert_mis, &crossed);
+        if (e < 0.0) { bad += 1; } else if (e > worst) { worst = e; }
+        g.free();
+    }
+    // The slotted square: the slot closes and leaves a hole.
+    let xy: f64[26] = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 5.05, 10.0, 5.05, 9.0, 9.0, 9.0, 9.0, 1.0,
+                       1.0, 1.0, 1.0, 9.0, 4.95, 9.0, 4.95, 10.0, 0.0, 10.0, 0.0, 0.0];
+    let p = alloc_n<f64>(26);
+    for i in 0..26 { p[i] = xy[i]; }
+    let slot = Polygon { p: p, len: 26 };
+    let es = buffer_case(ctx, &s, slot, 0.2, &ring_mis, &vert_mis, &crossed);
+    slot.free();
+    printf("  buffer: worst rel error %.2e, slotted square %.2e; ring count mismatches %zu, vertex count mismatches %zu, errors %zu; %zu of 3001 curves cross themselves\n",
+           worst, es, ring_mis, vert_mis, bad, crossed);
+    expect(bad == 0 && es >= 0.0, "no polygon should give a native buffer error");
+    expect(ring_mis == 0, "every native buffer should have the GEOS ring count");
+    expect(crossed > 1000, "most raw curves should cross themselves, so the winding filter is tested");
+    expect(worst <= 1e-9 && es <= 1e-9, "every buffer area should match GEOS to 1e-9 relative");
+    buf_scratch_free(&s);
     geos_finish(ctx);
 }

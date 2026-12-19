@@ -1,0 +1,70 @@
+// zenc-geo/buffer: native buffer against closed-form areas and ring counts.
+
+import "../buffer.zc"
+
+fn poly(xy: f64*, n: usize) -> Polygon {
+    let p = alloc_n<f64>(2 * n);
+    for i in 0..2 * n { p[i] = xy[i]; }
+    return Polygon { p: p, len: 2 * n };
+}
+
+test "square_has_the_closed_form_area" {
+    let s = buf_scratch_new();
+    // 2 x 2 square; each corner gets 8 arc segments of radius 0.1
+    let ccw: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let cw: f64[10] = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0];
+    let want = 4.0 + 8.0 * 0.1 + 16.0 * 0.01 * sin(BUF_PI / 16.0);
+    let a = poly(&ccw[0], 5);
+    let b = poly(&cw[0], 5);
+    let ra = buffer_polygon(a, 0.1, &s);
+    let rb = buffer_polygon(b, 0.1, &s);
+    expect(ra.is_ok() && rb.is_ok(), "the square should buffer");
+    if (ra.is_ok() && rb.is_ok()) {
+        expect(fabs(ra.val.area - want) < 1e-12, "the CCW square should have area 4 + 0.8 + the 32-gon area");
+        expect(fabs(rb.val.area - want) < 1e-12, "the CW square should have the same area");
+        expect(ra.val.rings == 1, "the square buffer should have one ring");
+    }
+    a.free(); b.free();
+    buf_scratch_free(&s);
+}
+
+test "closing_slot_leaves_a_hole" {
+    let s = buf_scratch_new();
+    // 10 x 10 square with an 8 x 8 room inside, open to the outside by a slot 0.1 wide
+    let xy: f64[22] = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 5.05, 10.0, 5.05, 9.0,
+                       9.0, 9.0, 9.0, 1.0, 1.0, 1.0, 1.0, 9.0, 4.95, 9.0, 4.95, 10.0];
+    let full: f64[24];
+    for i in 0..22 { full[i] = xy[i]; }
+    full[22] = 0.0; full[23] = 10.0;
+    let g = poly(&full[0], 12);
+    // close the ring
+    let c = alloc_n<f64>(26);
+    for i in 0..24 { c[i] = g.p[i]; }
+    c[24] = 0.0; c[25] = 0.0;
+    g.free();
+    let h = Polygon { p: c, len: 26 };
+    let r = buffer_polygon(h, 0.2, &s);
+    expect(r.is_ok(), "the slotted square should buffer");
+    if (r.is_ok()) {
+        expect(r.val.rings == 2, "the slot closes, so the buffer should have a shell and a hole");
+        // shell: the 10 x 10 square buffer. Hole: at most the 8 x 8 room shrunk by 0.2 on
+        // each side; the arcs at the slot corners leave small notches (exact area: test_geos).
+        let shell = 100.0 + 4.0 * 10.0 * 0.2 + 16.0 * 0.04 * sin(BUF_PI / 16.0);
+        expect(r.val.area < shell - 7.6 * 7.6 && r.val.area > shell - 7.7 * 7.7, "the hole should be close to 7.6 x 7.6");
+    }
+    h.free();
+    buf_scratch_free(&s);
+}
+
+test "bad_input_is_error" {
+    let s = buf_scratch_new();
+    let sq: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let a = poly(&sq[0], 5);
+    expect(buffer_polygon(a, 0.0, &s).is_err(), "a zero distance should be rejected");
+    expect(buffer_polygon(a, -0.1, &s).is_err(), "a negative distance should be rejected");
+    let line: f64[6] = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let b = poly(&line[0], 3);
+    expect(buffer_polygon(b, 0.1, &s).is_err(), "a ring with 2 distinct vertices should be rejected");
+    a.free(); b.free();
+    buf_scratch_free(&s);
+}

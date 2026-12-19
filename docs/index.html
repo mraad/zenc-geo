@@ -24,7 +24,7 @@
 </head>
 <body>
 
-<h1>zenc-geo: native polygon intersection and spatial join in Zen C</h1>
+<h1>zenc-geo: native polygon intersection, buffer and spatial join in Zen C</h1>
 <p class="updated">Last updated: 2026-12-18</p>
 
 <nav>
@@ -45,15 +45,18 @@
 
 <h2 id="overview">1. Overview</h2>
 <p>zenc-geo is an experiment. It measures 2D geometry code in Zen C against Rust and the GEOS C library. Zen C is a language that compiles to C. Its compiler is <code>zc</code>.</p>
-<p>This page covers the native polygon intersection and the spatial join. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
+<p>This page covers the native polygon intersection, the native buffer and the spatial join. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
 <p>The intersection function <code>intersect(a, b)</code> gives two results:</p>
 <ul>
   <li>The area of the intersection of polygon <code>a</code> and polygon <code>b</code>.</li>
   <li>The relation of <code>a</code> to <code>b</code>: disjoint, touches, within, contains or overlaps.</li>
 </ul>
+<p>The buffer function <code>buffer_polygon(g, d)</code> gives the area and the rings of the buffer of polygon <code>g</code>. The distance <code>d</code> is positive. The buffer has round joins with 8 segments for each quarter circle, as GEOS does by default.</p>
 <p>The results:</p>
 <ul>
-  <li>On the Mac at 100,000 polygon pairs, native intersection takes 368 ms. Rust <code>geo</code> takes 2,509 ms. GEOS takes 6,535 ms.</li>
+  <li>On the Mac at 100,000 polygon pairs, native intersection takes 357 ms. Rust <code>geo</code> takes 2,424 ms. GEOS takes 6,552 ms.</li>
+  <li>On xeon48 at 100,000 polygons, native buffer takes 2,862 ms. Rust <code>geo</code> takes 17,255 ms. GEOS takes 18,712 ms.</li>
+  <li>On 3,000 random polygons, the native buffer has the same area, number of rings and number of vertices as GEOS.</li>
   <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 7.2e-12. All relations agree.</li>
   <li>The native join is 32 times faster than the GEOS join on one thread (936 ms against 30,235 ms, 100,000 polygons).</li>
   <li>The raster filter does not decrease the time on this data.</li>
@@ -71,6 +74,8 @@
   <tr><td>Candidate</td><td>A pair whose envelopes meet. Only candidates get a relation and an area.</td></tr>
   <tr><td>Refinement</td><td>The exact intersection of one candidate pair with <code>intersect</code>.</td></tr>
   <tr><td>Shard</td><td>A contiguous range of polygons, <code>[lo, hi)</code>, that one machine processes.</td></tr>
+  <tr><td>Raw offset curve</td><td>The boundary of a polygon, moved outward by the buffer distance. Arcs connect the moved edges at convex corners. The curve can cross itself.</td></tr>
+  <tr><td>Winding number</td><td>The number of times that a curve goes around a point.</td></tr>
   <tr><td>Degenerate input</td><td>Two boundaries meet at a vertex or along an edge, and other edges also cross.</td></tr>
 </table>
 
@@ -78,6 +83,7 @@
 <table>
   <tr><th>File</th><th>Function</th></tr>
   <tr><td><code>overlay.zc</code></td><td>Exact intersection and relation of two simple polygons.</td></tr>
+  <tr><td><code>buffer.zc</code></td><td>Buffer of a simple polygon by a positive distance.</td></tr>
   <tr><td><code>join.zc</code></td><td>Join program: tiles, grid index, raster filter, threads, shards, GEOS join.</td></tr>
   <tr><td><code>dist.sh</code></td><td>Runs one shard on each machine at the same time, then adds the results.</td></tr>
   <tr><td><code>join.sh</code></td><td>Runs the join benchmark on one machine.</td></tr>
@@ -98,7 +104,21 @@
 </ol>
 <p>If the input is degenerate, <code>intersect</code> gives an error. It never gives a wrong area. The intersection of two simple polygons has no holes, so the result rings are only outer rings.</p>
 
-<h3>2.4 Join data flow</h3>
+<h3>2.4 Buffer algorithm</h3>
+<p>The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 and GEOS use the same idea. These steps make the buffer:</p>
+<ol>
+  <li>Remove repeated points from the ring.</li>
+  <li>Find the orientation of the ring. Select the outer side of each edge.</li>
+  <li>Remove small concave vertices. The tolerance is 1 % of the distance. GEOS uses the same rule.</li>
+  <li>Make the raw offset curve with the GEOS rules for arcs, inside turns and snap distances.</li>
+  <li>Find the points where the curve crosses itself.</li>
+  <li>Find the winding number on the right side of each curve piece. Start at the leftmost vertex, where the outside has winding 0. Add +1 or −1 at each crossing.</li>
+  <li>Keep the pieces that have winding 0 on the right side. They are the boundary of the buffer.</li>
+  <li>Link the pieces into rings. Add the signed area of each ring.</li>
+</ol>
+<p>The curve has the same vertices as the GEOS curve. If the curve touches itself without a crossing, the function gives an error.</p>
+
+<h3>2.5 Join data flow</h3>
 <figure>
 <svg width="600" viewBox="0 0 600 330" role="img" aria-labelledby="flow-title" style="max-width:100%;height:auto">
   <title id="flow-title">Join data flow: the data file goes through the index, the optional raster filter and the exact intersection, and dist.sh adds the shard results</title>
@@ -245,30 +265,30 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The calibration run opens the connection, so the timed run does not include connection setup.</p>
 
 <h2 id="performance">7. Measured performance</h2>
-<p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times.</p>
+<p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
 
 <h3>7.1 Pairwise intersection</h3>
 <p>Polygon <i>i</i> and polygon <i>i</i>+1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms. The Rust and GEOS values come from the full runs in <code>results-*.csv</code>.</p>
 <table>
   <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ geo</th></tr>
-  <tr><td>Mac</td><td class="n">6,535</td><td class="n">6,401</td><td class="n">2,509</td><td class="n">368</td><td class="n">0.15</td></tr>
-  <tr><td>xeon96</td><td class="n">13,611</td><td class="n">13,594</td><td class="n">4,676</td><td class="n">955</td><td class="n">0.20</td></tr>
-  <tr><td>e5</td><td class="n">14,140</td><td class="n">14,315</td><td class="n">4,772</td><td class="n">748</td><td class="n">0.16</td></tr>
-  <tr><td>xeon48</td><td class="n">11,056</td><td class="n">11,029</td><td class="n">3,797</td><td class="n">782</td><td class="n">0.21</td></tr>
+  <tr><td>Mac</td><td class="n">6,552</td><td class="n">6,680</td><td class="n">2,424</td><td class="n">357</td><td class="n">0.15</td></tr>
+  <tr><td>xeon96</td><td class="n">13,610</td><td class="n">13,569</td><td class="n">4,673</td><td class="n">963</td><td class="n">0.21</td></tr>
+  <tr><td>e5</td><td class="n">14,164</td><td class="n">14,148</td><td class="n">4,746</td><td class="n">755</td><td class="n">0.16</td></tr>
+  <tr><td>xeon48</td><td class="n">11,053</td><td class="n">11,030</td><td class="n">3,792</td><td class="n">782</td><td class="n">0.21</td></tr>
 </table>
-<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96), 75 ms (e5) and 78 ms (xeon48). That is 0.14 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
+<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96), 75 ms (e5) and 78 ms (xeon48). That is 0.16 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
 <figure>
 <svg width="600" viewBox="0 0 600 190" role="img" aria-labelledby="bar-title" style="max-width:100%;height:auto">
-  <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,535 ms, zenc-geos 6,401 ms, rust-geo 2,509 ms, zenc-native 368 ms</title>
+  <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,552 ms, zenc-geos 6,680 ms, rust-geo 2,424 ms, zenc-native 357 ms</title>
   <g font-size="13">
     <text x="120" y="32" text-anchor="end">rust-geos</text>
-    <rect x="130" y="18" width="400" height="22" style="fill:var(--bar2)"/><text x="536" y="34">6,535</text>
+    <rect x="130" y="18" width="392" height="22" style="fill:var(--bar2)"/><text x="528" y="34">6,552</text>
     <text x="120" y="72" text-anchor="end">zenc-geos</text>
-    <rect x="130" y="58" width="392" height="22" style="fill:var(--bar2)"/><text x="528" y="74">6,401</text>
+    <rect x="130" y="58" width="400" height="22" style="fill:var(--bar2)"/><text x="536" y="74">6,680</text>
     <text x="120" y="112" text-anchor="end">rust-geo</text>
-    <rect x="130" y="98" width="154" height="22" style="fill:var(--bar2)"/><text x="290" y="114">2,509</text>
+    <rect x="130" y="98" width="145" height="22" style="fill:var(--bar2)"/><text x="281" y="114">2,424</text>
     <text x="120" y="152" text-anchor="end">zenc-native</text>
-    <rect x="130" y="138" width="23" height="22" style="fill:var(--bar1)"/><text x="159" y="154">368</text>
+    <rect x="130" y="138" width="21" height="22" style="fill:var(--bar1)"/><text x="157" y="154">357</text>
     <text x="130" y="182" font-size="11">Time in ms for one pass of 99,999 pairs. Shorter is faster.</text>
   </g>
 </svg>
@@ -328,6 +348,19 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 </table>
 <p>A comparison on arm64 was slower: 400 ms for the Mac pairwise intersection. Thus arm64 keeps <code>fmin</code>.</p>
 
+<h3 id="perf-buffer">7.7 Buffer</h3>
+<p>Each polygon, distance 0.1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms.</p>
+<table>
+  <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ GEOS</th></tr>
+  <tr><td>Mac *</td><td class="n">9,687</td><td class="n">8,942</td><td class="n">11,277</td><td class="n">2,304</td><td class="n">0.24</td></tr>
+  <tr><td>xeon96</td><td class="n">22,992</td><td class="n">22,983</td><td class="n">21,650</td><td class="n">3,402</td><td class="n">0.15</td></tr>
+  <tr><td>e5</td><td class="n">25,557</td><td class="n">25,509</td><td class="n">22,397</td><td class="n">3,974</td><td class="n">0.16</td></tr>
+  <tr><td>xeon48</td><td class="n">18,712</td><td class="n">18,700</td><td class="n">17,255</td><td class="n">2,862</td><td class="n">0.15</td></tr>
+</table>
+<p>* Other programs used the Mac during the run.</p>
+<p>All GEOS and native runs give the checksum <code>2.737669721551e+05</code>. Rust <code>geo</code> uses different arcs, so its areas are different by approximately 1 part in 55,000.</p>
+<p>The native code has no robust predicates and makes no output geometry object. Thus this is not a like-for-like comparison.</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
@@ -346,6 +379,8 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <li>The polygons must be simple, with one ring and no holes.</li>
   <li>The orientation tests use plain floating point, not robust predicates. Near-degenerate input can give an error.</li>
   <li><code>intersect</code> gives an area and the rings in a buffer. It does not make a geometry object.</li>
+  <li><code>buffer_polygon</code> accepts only a simple polygon without holes and a positive distance. It makes only round joins.</li>
+  <li>If the raw offset curve touches itself without a crossing, <code>buffer_polygon</code> gives an error.</li>
   <li>The GEOS join uses one thread. GEOS supports one context per thread, but this was not measured.</li>
   <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>
   <li>The edge sort uses insertion sort. It is slow for polygons with thousands of vertices.</li>
@@ -365,6 +400,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <table>
   <tr><th>Path</th><th>Contents</th></tr>
   <tr><td><code>overlay.zc</code></td><td><code>intersect</code>, <code>Isect</code>, <code>Scratch</code>, relation constants <code>REL_*</code>.</td></tr>
+  <tr><td><code>buffer.zc</code></td><td>Native buffer.</td></tr>
   <tr><td><code>join.zc</code></td><td>Join program.</td></tr>
   <tr><td><code>join.sh</code></td><td>Join benchmark on one machine.</td></tr>
   <tr><td><code>dist.sh</code></td><td>Distributed join.</td></tr>
