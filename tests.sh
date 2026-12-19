@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Runs the zc test files. Each exits non-zero if a test fails.
+# Runs the zc test files and the join test, with --release as in the benchmark. Each exits
+# non-zero if a test fails.
 set -euo pipefail
 cd "$(dirname "$0")"
 ZC=${ZC:-../zenc-lang/zc}
 mkdir -p target
 for t in tests/test_*.zc; do
-	"$ZC" run "$t" -q -o "target/$(basename "$t" .zc)" -I. $(geos-config --cflags) $(geos-config --clibs)
+	"$ZC" run "$t" --release -q -o "target/$(basename "$t" .zc)" -I. $(geos-config --cflags) $(geos-config --clibs)
 done
+tests/test_join.sh

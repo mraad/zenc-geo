@@ -4,8 +4,8 @@
 #   ./dist.sh <n> <impl> node...      node = host:threads:data_dir, host "local" = this machine
 #   ./dist.sh 1000000 native local:16:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m
 #
-# Every node must hold the same polys.bin (compare sha256: the generator's sin/cos
-# differ between macOS and glibc, so copy the file instead of generating it).
+# Every node must hold the same polys.bin; the script compares the sha256 values. The
+# generator's sin/cos differ between macOS and glibc, so copy the file, do not generate it.
 # Phase 1 runs every node on the same calibration shard; its speed sets the shares.
 # Phase 2 runs all shards at once, then sums the areas and the relation counts.
 set -euo pipefail
@@ -13,9 +13,10 @@ cd "$(dirname "$0")"
 N=$1; IMPL=$2; shift 2
 NODES=("$@")
 CAL=${CAL:-100000}
+[ "$CAL" -le "$N" ] || CAL=$N
 REMOTE_DIR=${REMOTE_DIR:-zenc-geo-bench/zenc-geo}
 TMP=$(mktemp -d)
-# One master ssh connection per host, opened by the calibration run and reused, so
+# One master ssh connection per host, opened by the file check and reused, so
 # that the timed run does not pay for connection setup. The sockets live in a short
 # /tmp path: a socket path must be under 104 bytes, and %C alone is 40.
 CTL=$(mktemp -d /tmp/zg.XXXXXX)
@@ -51,6 +52,15 @@ run_all() {
 		fi
 	done
 }
+
+SUM='{ sha256sum "$1/polys.bin" 2>/dev/null || shasum -a 256 "$1/polys.bin"; } | cut -d" " -f1'
+ref=
+for n in "${NODES[@]}"; do
+	IFS=: read -r host _ dir <<<"$n"
+	if [ "$host" = local ]; then h=$(sh -c "$SUM" sh "$dir"); else h=$("${SSH[@]}" "$host" "cd $REMOTE_DIR && sh -c '$SUM' sh $dir" </dev/null); fi
+	[ -n "$h" ] || { echo "dist: $n has no readable polys.bin" >&2; exit 1; }
+	[ "$h" = "${ref:=$h}" ] || { echo "dist: $n has a different polys.bin than ${NODES[0]}" >&2; exit 1; }
+done
 
 echo "calibrating on polygons 0..$CAL" >&2
 LO=(); HI=()

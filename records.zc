@@ -1,5 +1,6 @@
-// Shared by bench.zc and join.zc: the record file reader, a millisecond clock and die().
+// Shared by bench.zc and join.zc: the record file reader, the timing loop and die().
 
+import "std/sort.zc"
 import "native.zc"
 
 include <stdio.h>
@@ -58,3 +59,18 @@ fn now_ms() -> f64 {
     return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec / 1000000.0;
 }
 
+/// Runs f reps times. Gives the median and minimum time in ms; returns the last result of f.
+fn time_runs(f: fn*() -> f64, reps: int, med: f64*, mn: f64*) -> f64 {
+    let t = alloc_n<f64>((usize)reps);
+    let v = 0.0;
+    for i in 0..reps {
+        let s = now_ms();
+        v = f();
+        t[i] = now_ms() - s;
+    }
+    sort_double(t, (usize)reps);
+    *med = t[reps / 2];
+    *mn = t[0];
+    dealloc<f64>(t);
+    return v;
+}

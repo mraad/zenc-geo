@@ -103,12 +103,12 @@ fn scratch_need_x(s: Scratch*, n: usize) {
     s.cap_x = c;
 }
 
-/// Signed doubled area of a ring given as n vertices (not closed).
+/// Signed doubled area of a ring given as n vertices (not closed); x is relative to x[0], as in area().
 fn ring_area2(x: f64*, y: f64*, n: usize) -> f64 {
     let s = 0.0;
     let j = n - 1;
     for i in 0..n {
-        s += x[j] * y[i] - x[i] * y[j];
+        s += ((x[j] - x[0]) + (x[i] - x[0])) * (y[i] - y[j]);
         j = i;
     }
     return s;
@@ -120,7 +120,7 @@ fn load_ccw(g: Polygon, x: f64*, y: f64*) -> usize {
     let p = g.p;
     let s = 0.0;
     for i in 0..n {
-        s += p[2 * i] * p[2 * i + 3] - p[2 * i + 2] * p[2 * i + 1];
+        s += ((p[2 * i] - p[0]) + (p[2 * i + 2] - p[0])) * (p[2 * i + 3] - p[2 * i + 1]);
     }
     for i in 0..n {
         let k = (s >= 0.0) ? i : n - 1 - i;
@@ -128,10 +128,6 @@ fn load_ccw(g: Polygon, x: f64*, y: f64*) -> usize {
         y[i] = p[2 * k + 1];
     }
     return n;
-}
-
-fn orient(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
-    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
 }
 
 /// Point location in an open ring: 1 inside, 0 on the boundary, -1 outside.
@@ -193,6 +189,60 @@ fn candidate_edges(x: f64*, y: f64*, n: usize, x0: f64, y0: f64, x1: f64, y1: f6
     return k;
 }
 
+def SIDE_IN: int = 1;
+def SIDE_OUT: int = 2;
+
+// Where t (0..1 along edge p-q) lies on an edge of the other ring that is collinear with
+// p-q. The collinear test is exact at the end points; a midpoint of a slanted edge is not.
+fn on_collinear_edge(px: f64, py: f64, qx: f64, qy: f64, t: f64, ox: f64*, oy: f64*, m: usize) -> bool {
+    let dx = qx - px;
+    let dy = qy - py;
+    let l2 = dx * dx + dy * dy;
+    let j = m - 1;
+    for k in 0..m {
+        let ax = ox[j]; let ay = oy[j]; let bx = ox[k]; let by = oy[k];
+        j = k;
+        if ((orient(px, py, qx, qy, ax, ay) == 0.0 && orient(px, py, qx, qy, bx, by) == 0.0)
+            || (orient(ax, ay, bx, by, px, py) == 0.0 && orient(ax, ay, bx, by, qx, qy) == 0.0)) {
+            let ta = ((ax - px) * dx + (ay - py) * dy) / l2;
+            let tb = ((bx - px) * dx + (by - py) * dy) / l2;
+            if (t >= dmin(ta, tb) && t <= dmax(ta, tb)) { return true; }
+        }
+    }
+    return false;
+}
+
+// Sides of the other ring (SIDE_IN, SIDE_OUT) on which the boundary of ring x/y lies, for
+// rings that meet without a proper crossing. Vertices are not enough: an edge can pass
+// through the other polygon between two contacts. Each edge is cut at the vertices of the
+// other ring that lie on it; then each piece is on one side, and its midpoint shows which.
+fn ring_sides(x: f64*, y: f64*, n: usize, ox: f64*, oy: f64*, m: usize) -> int {
+    let sides: int = 0;
+    for i in 0..n {
+        let j = (i + 1 == n) ? 0 : i + 1;
+        let dx = x[j] - x[i];
+        let dy = y[j] - y[i];
+        let l2 = dx * dx + dy * dy;
+        let t = 0.0;
+        while (t < 1.0) {
+            let next = 1.0;
+            for k in 0..m {
+                if (orient(x[i], y[i], x[j], y[j], ox[k], oy[k]) == 0.0) {
+                    let u = ((ox[k] - x[i]) * dx + (oy[k] - y[i]) * dy) / l2;
+                    if (u > t && u < next) { next = u; }
+                }
+            }
+            let mid = (t + next) / 2.0;
+            t = next;
+            if (on_collinear_edge(x[i], y[i], x[j], y[j], mid, ox, oy, m)) { continue; }
+            let r = locate(ox, oy, m, x[i] + mid * dx, y[i] + mid * dy);
+            if (r > 0) { sides |= SIDE_IN; }
+            if (r < 0) { sides |= SIDE_OUT; }
+        }
+    }
+    return sides;
+}
+
 struct Counts {
     proper: usize;
     contact: usize;
@@ -205,11 +255,11 @@ fn test_pair(s: Scratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*
     let a0x = s.sx[ea]; let a0y = s.sy[ea]; let a1x = s.sx[ia]; let a1y = s.sy[ia];
     let b0x = s.bx[eb]; let b0y = s.by[eb]; let b1x = s.bx[ib]; let b1y = s.by[ib];
     if (dmax(a0y, a1y) < dmin(b0y, b1y) || dmin(a0y, a1y) > dmax(b0y, b1y)) { return; }
-    let d1 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
-    let d2 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
+    let d1: f64 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
+    let d2: f64 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
     if ((d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0)) { return; }
-    let d3 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
-    let d4 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
+    let d3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
+    let d4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
     if ((d3 > 0.0 && d4 > 0.0) || (d3 < 0.0 && d4 < 0.0)) { return; }
     if (d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0) {
         let k = c.proper;
@@ -362,25 +412,16 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
             }
             return Result<Isect>::Ok(Isect { rel: REL_DISJOINT, area: 0.0 });
         }
-        // Boundaries meet but do not cross: classify by the vertices off the other boundary.
-        let a_in = false; let a_out = false; let b_in = false; let b_out = false;
-        for i in 0..na {
-            let r = locate(s.bx, s.by, nb, s.sx[i], s.sy[i]);
-            if (r > 0) { a_in = true; }
-            if (r < 0) { a_out = true; }
-        }
-        for i in 0..nb {
-            let r = locate(s.sx, s.sy, na, s.bx[i], s.by[i]);
-            if (r > 0) { b_in = true; }
-            if (r < 0) { b_out = true; }
-        }
-        if (!a_in && !b_in && a_out && b_out) {
+        // Boundaries meet but do not cross: each ring must lie on one side of the other.
+        let sa = ring_sides(s.sx, s.sy, na, s.bx, s.by, nb);
+        let sb = ring_sides(s.bx, s.by, nb, s.sx, s.sy, na);
+        if (sa == SIDE_OUT && sb == SIDE_OUT) {
             return Result<Isect>::Ok(Isect { rel: REL_TOUCHES, area: 0.0 });
         }
-        if (a_in && !a_out) {
+        if (sa == SIDE_IN) {
             return Result<Isect>::Ok(Isect { rel: REL_WITHIN, area: area_a });
         }
-        if (b_in && !b_out) {
+        if (sb == SIDE_IN) {
             return Result<Isect>::Ok(Isect { rel: REL_CONTAINS, area: area_b });
         }
         return Result<Isect>::Err("degenerate overlay: boundaries meet at a vertex or edge");
@@ -417,7 +458,8 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
         let ring = 0.0;
         let in_a = true;
         let id = start;
-        let px = s.cr[start].x;
+        let x0 = s.cr[start].x;
+        let px = x0;
         let py = s.cr[start].y;
         let steps: usize = 0;
         while (true) {
@@ -430,7 +472,7 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
             let fwd = in_a ? s.cr[id].ent_a : s.cr[id].ent_b;
             while (true) {
                 pos = fwd ? ((pos + 1 == m) ? 0 : pos + 1) : ((pos == 0) ? m - 1 : pos - 1);
-                ring += px * oy[pos] - ox[pos] * py;
+                ring += ((px - x0) + (ox[pos] - x0)) * (oy[pos] - py);
                 px = ox[pos];
                 py = oy[pos];
                 s.rx[s.rn] = px;

@@ -41,6 +41,21 @@ test "centroid_known" {
     expect(near(c.x, 5.0 / 6.0) && near(c.y, 5.0 / 6.0), "centroid of the L shape should be (5/6, 5/6)");
 }
 
+test "flat_ring_centroid_is_finite" {
+    let flat: f64[8] = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 0.0, 0.0];
+    let c = centroid(poly(&flat[0], 8));
+    expect(c.x == 1.0 && c.y == 1.0, "a ring with area 0 should give the middle of its envelope");
+}
+
+test "area_at_map_coordinates" {
+    // Every coordinate here is exact, so the areas must be exact too.
+    let x = 500000.0;
+    let y = 4500000.0;
+    let sq: f64[10] = [x, y, x + 0.0625, y, x + 0.0625, y + 0.0625, x, y + 0.0625, x, y];
+    expect(area(poly(&sq[0], 10)) == 0.00390625, "a 1/16 square at (500000, 4500000) should have its exact area");
+    expect(hull_area(poly(&sq[0], 10)) == 0.00390625, "its hull should have the same area");
+}
+
 test "hull_known" {
     let square: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
     let lshape: f64[14] = [0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0, 0.0, 0.0];

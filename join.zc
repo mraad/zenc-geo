@@ -16,7 +16,6 @@
 // the run to a shard of the polygons, for distributed runs (dist.sh).
 // Prints one CSV row (impl,op,n,median_ms,min_ms,checksum) and a counts line on stderr.
 
-import "std/sort.zc"
 import "geos.zc"
 import "overlay.zc"
 import "records.zc"
@@ -485,21 +484,6 @@ fn geos_join() -> f64 {
 
 // ---- driver ----
 
-fn run(f: fn*() -> f64, reps: int, med: f64*, mn: f64*) -> f64 {
-    let t = alloc_n<f64>((usize)reps);
-    let v = 0.0;
-    for i in 0..reps {
-        let s = now_ms();
-        v = f();
-        t[i] = now_ms() - s;
-    }
-    sort_double(t, (usize)reps);
-    *med = t[reps / 2];
-    *mn = t[0];
-    dealloc<f64>(t);
-    return v;
-}
-
 fn main(argc: int, argv: char**) -> int {
     if (argc != 5 && argc != 7) {
         fprintf(stderr, "usage: %s <geos|native|raster> <data_dir> <threads> <reps> [lo hi]\n", argv[0]);
@@ -533,7 +517,7 @@ fn main(argc: int, argv: char**) -> int {
 
     let med = 0.0;
     let mn = 0.0;
-    let area = 0.0;
+    let total = 0.0;
     let name: char[64];
     if (strcmp(imp, "geos") == 0) {
         if (threads != 1) { die("the GEOS join runs on one thread"); }
@@ -549,11 +533,11 @@ fn main(argc: int, argv: char**) -> int {
             g_gtiles[i] = GEOSGeom_createRectangle_r(g_ctx, t.x0, t.y0, t.x1, t.y1);
             if (g_gtiles[i] == NULL) { die(geos_lasterr()); }
         }
-        area = run(geos_join, reps, &med, &mn);
+        total = time_runs(geos_join, reps, &med, &mn);
         snprintf(&name[0], 64, "zenc-geos");
     } else if (strcmp(imp, "native") == 0 || strcmp(imp, "raster") == 0) {
         g_raster = strcmp(imp, "raster") == 0;
-        area = run(native_join, reps, &med, &mn);
+        total = time_runs(native_join, reps, &med, &mn);
         if (threads == 1) {
             snprintf(&name[0], 64, "zenc-%s", imp);
         } else {
@@ -562,9 +546,15 @@ fn main(argc: int, argv: char**) -> int {
     } else {
         die("impl must be geos, native or raster");
     }
-    printf("%s,join,%zu,%.3f,%.3f,%.12e\n", &name[0], nrec, med, mn, area);
+    // The tiles must cover the polygons. They do for hare-geo's generator (see make_tiles);
+    // for other data, a polygon outside the lattice would be missing from the total.
+    let want = 0.0;
+    for i in 0..g_nstars { want += area(g_stars[i]); }
+    let covered = fabs(total - want) <= 1e-9 * want;
+    if (!covered) { fprintf(stderr, "join: total area %.12e, but the polygons have %.12e: pairs failed, or the tiles do not cover the data\n", total, want); }
+    printf("%s,join,%zu,%.3f,%.3f,%.12e\n", &name[0], nrec, med, mn, total);
     fprintf(stderr, "counts %s lo=%zu hi=%zu tiles=%zu disjoint=%zu touches=%zu within=%zu overlaps=%zu raster_disjoint=%zu raster_within=%zu failed=%zu\n",
             &name[0], lo, hi, g_ntiles, g_counts[C_DISJOINT], g_counts[C_TOUCHES], g_counts[C_WITHIN],
             g_counts[C_OVERLAPS], g_counts[C_RASTER_DISJOINT], g_counts[C_RASTER_WITHIN], g_counts[C_FAILED]);
-    return (g_counts[C_FAILED] == 0) ? 0 : 1;
+    return (g_counts[C_FAILED] == 0 && covered) ? 0 : 1;
 }

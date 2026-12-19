@@ -91,19 +91,22 @@ fn parse_polygon(b: u8*, n: usize) -> Result<Polygon> {
     return Result<Polygon>::Ok(Polygon { p: p, len: 2 * v });
 }
 
-/// Unsigned shoelace area.
+/// Unsigned area (trapezoid form). x is relative to the first vertex: at map coordinates
+/// (x and y of 1e6), products of the raw values round away a small area.
 fn area(g: Polygon) -> f64 {
     let p = g.p;
+    let x0 = p[0];
     let s = 0.0;
     let i: usize = 0;
     while (i + 3 < g.len) {
-        s += p[i] * p[i + 3] - p[i + 2] * p[i + 1];
+        s += ((p[i] - x0) + (p[i + 2] - x0)) * (p[i + 3] - p[i + 1]);
         i += 2;
     }
     return fabs(s) / 2.0;
 }
 
 /// Area-weighted centroid; coordinates are shifted to the first vertex for accuracy.
+/// A ring with area 0 has no such centroid: the result is the middle of its envelope.
 fn centroid(g: Polygon) -> Point {
     let p = g.p;
     let x0 = p[0];
@@ -122,6 +125,14 @@ fn centroid(g: Polygon) -> Point {
         cx += (xa + xb) * cr;
         cy += (ya + yb) * cr;
         i += 2;
+    }
+    if (a2 == 0.0) {
+        let x1 = x0; let y1 = y0; let x2 = x0; let y2 = y0;
+        for k in 0..g.len / 2 {
+            x1 = dmin(x1, p[2 * k]); x2 = dmax(x2, p[2 * k]);
+            y1 = dmin(y1, p[2 * k + 1]); y2 = dmax(y2, p[2 * k + 1]);
+        }
+        return Point { x: (x1 + x2) / 2.0, y: (y1 + y2) / 2.0 };
     }
     return Point { x: x0 + cx / (3.0 * a2), y: y0 + cy / (3.0 * a2) };
 }
@@ -233,7 +244,7 @@ fn hull_area(g: Polygon) -> f64 {
     // h[0..k] is closed: h[k - 1] == h[0].
     let s = 0.0;
     for j in 0..k - 1 {
-        s += h[j].x * h[j + 1].y - h[j + 1].x * h[j].y;
+        s += ((h[j].x - h[0].x) + (h[j + 1].x - h[0].x)) * (h[j + 1].y - h[j].y);
     }
     dealloc<Point>(pts);
     dealloc<Point>(h);

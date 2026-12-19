@@ -25,7 +25,7 @@
 <body>
 
 <h1>zenc-geo: native polygon intersection, buffer and spatial join in Zen C</h1>
-<p class="updated">Last updated: 2026-12-18</p>
+<p class="updated">Last updated: 2026-12-19</p>
 
 <nav>
 <ol>
@@ -57,7 +57,8 @@
   <li>On the Mac at 100,000 polygon pairs, native intersection takes 357 ms. Rust <code>geo</code> takes 2,424 ms. GEOS takes 6,552 ms.</li>
   <li>On xeon48 at 100,000 polygons, native buffer takes 2,862 ms. Rust <code>geo</code> takes 17,255 ms. GEOS takes 18,712 ms.</li>
   <li>In 35,643 test cases with positive and negative distances, the native buffer agrees with GEOS. The area, the number of rings and the number of vertices are the same.</li>
-  <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 7.2e-12. All relations agree.</li>
+  <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 3.2e-14. All relations agree.</li>
+  <li>On 6,000 pairs of shapes on a grid, no native result is wrong. But the native code gives an error for approximately 40 % of them (<a href="#limits">section 9</a>).</li>
   <li>The native join is 32 times faster than the GEOS join on one thread (936 ms against 30,235 ms, 100,000 polygons).</li>
   <li>The raster filter does not decrease the time on this data.</li>
   <li>A distributed join on three machines gives the same counts and area as one machine.</li>
@@ -88,7 +89,7 @@
   <tr><td><code>dist.sh</code></td><td>Runs one shard on each machine at the same time, then adds the results.</td></tr>
   <tr><td><code>join.sh</code></td><td>Runs the join benchmark on one machine.</td></tr>
   <tr><td><code>records.zc</code></td><td>Maps the data file into memory (<code>mmap</code>) and finds the records.</td></tr>
-  <tr><td><code>minmax.h</code></td><td>Minimum and maximum functions for the hot loops (see <a href="#perf-x86">7.6</a>).</td></tr>
+  <tr><td><code>minmax.h</code></td><td>Minimum, maximum and orientation functions for the hot loops (see <a href="#perf-x86">7.6</a>).</td></tr>
 </table>
 
 <h3>2.3 Intersection algorithm</h3>
@@ -98,11 +99,12 @@
   <li>Copy both rings in counterclockwise order.</li>
   <li>Keep only the edges that meet the overlap of the two envelopes. GEOS OverlayNG uses the same step.</li>
   <li>Sort the edges by minimum x. Sweep them to find crossing edges.</li>
-  <li>If no edges cross, find the relation with point-in-polygon tests.</li>
+  <li>If no edges cross and the boundaries do not meet, find the relation with point-in-polygon tests.</li>
+  <li>If no edges cross but the boundaries meet, cut each edge at its contacts. Find the side of each piece. All pieces outside gives touches. All pieces of one ring inside gives within or contains.</li>
   <li>If edges cross, put the crossing points into both rings and label each as entry or exit.</li>
   <li>Trace the result rings from each entry point. Add the signed area of each ring.</li>
 </ol>
-<p>If the input is degenerate, <code>intersect</code> gives an error. It never gives a wrong area. The intersection of two simple polygons has no holes, so the result rings are only outer rings.</p>
+<p>If the input is degenerate, <code>intersect</code> gives an error, not a wrong area. A test with 6,000 pairs on a grid found no wrong result. The intersection of two simple polygons has no holes, so the result rings are only outer rings.</p>
 
 <h3>2.4 Buffer algorithm</h3>
 <p>The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 and GEOS use the same idea. These steps make the buffer:</p>
@@ -165,7 +167,7 @@
 </svg>
 <figcaption>Figure 1. Join data flow on one machine. The raster filter decides disjoint and within pairs without refinement. <code>dist.sh</code> adds the results of all shards.</figcaption>
 </figure>
-<p>The join pairs each star polygon with each tile whose envelope meets it. The tiles divide the plane. Thus the total intersection area equals the sum of the polygon areas. The join uses this equality as its checksum.</p>
+<p>The join pairs each star polygon with each tile whose envelope meets it. The tiles divide the plane. Thus the total intersection area equals the sum of the polygon areas. The join program compares the two values. If they are different, it stops with exit status 1.</p>
 <p>The program has three join methods:</p>
 <table>
   <tr><th>Method</th><th>Index</th><th>Filter</th><th>Refinement</th><th>Threads</th></tr>
@@ -184,7 +186,7 @@
   <tr><td>GEOS with <code>libgeos_c</code> and <code>geos-config</code></td><td>3.15.1</td></tr>
   <tr><td>C compiler</td><td>Apple clang (Mac), gcc 11.4 (e5), gcc 13.3 (xeon96, xeon48)</td></tr>
   <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Only for the data generator and the Rust benchmark.</td></tr>
-  <tr><td><code>python3</code></td><td>For <code>dist.sh</code> (clock) and <code>docs/summarize.py</code>.</td></tr>
+  <tr><td><code>python3</code></td><td>For <code>dist.sh</code> (clock), <code>tests/test_join.sh</code> and <code>docs/summarize.py</code>.</td></tr>
   <tr><td>Memory for N = 1,000,000</td><td>2.8 GB peak resident memory on the Mac, with the 1 GB data file mapped.</td></tr>
 </table>
 <p>The machines used:</p>
@@ -206,7 +208,7 @@
 <pre><code>../zenc-lang/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc</code></pre></li>
   <li>Run the tests:
 <pre><code>./tests.sh</code></pre>
-  Each of the three test files ends with <code>0 test(s) failed</code>.</li>
+  Each of the four test files ends with <code>0 test(s) failed</code>. The last line starts with <code>join: geos, native and raster agree</code>.</li>
 </ol>
 <p>On macOS, the linker can show <code>ld: warning: reducing alignment of section __DATA,__common</code>. This warning comes from the Zen C standard library. It has no effect on the results.</p>
 
@@ -216,7 +218,7 @@
   <tr><th>Name</th><th>Type</th><th>Default</th><th>Effect</th></tr>
   <tr><td><code>ZC</code></td><td>path</td><td><code>../zenc-lang/zc</code></td><td>Zen C compiler for <code>run.sh</code> and <code>tests.sh</code>.</td></tr>
   <tr><td><code>HARE_GEO</code></td><td>path</td><td><code>../hare-geo</code></td><td>Source of the data generator and the Rust benchmark (<code>run.sh</code>).</td></tr>
-  <tr><td><code>CAL</code></td><td>integer</td><td><code>100000</code></td><td>Polygons in the calibration run of <code>dist.sh</code>.</td></tr>
+  <tr><td><code>CAL</code></td><td>integer</td><td><code>100000</code></td><td>Polygons in the calibration run of <code>dist.sh</code>. The maximum is the number of polygons.</td></tr>
   <tr><td><code>REMOTE_DIR</code></td><td>path</td><td><code>zenc-geo-bench/zenc-geo</code></td><td>zenc-geo directory on each remote machine, relative to its home directory (<code>dist.sh</code>).</td></tr>
 </table>
 <h3>5.2 Constants in <code>join.zc</code></h3>
@@ -258,9 +260,6 @@ zenc-native-t16,join,1000000,815.662,815.662,1.750983239878e+06</code></pre></li
   <li>Make the data on one machine:
 <pre><code>target/release/gen 1000000 1000000 data/1000000</code></pre></li>
   <li>Copy <code>data/1000000/polys.bin</code> to each remote machine, to <code>~/zenc-geo-bench/zenc-geo/data/mac1m/</code>.</li>
-  <li>Make sure that the SHA-256 sums agree:
-<pre><code>shasum -a 256 data/1000000/polys.bin
-ssh xeon48 'sha256sum zenc-geo-bench/zenc-geo/data/mac1m/polys.bin'</code></pre></li>
   <li>Build <code>join-zenc</code> on each remote machine (<a href="#installation">section 4</a>).</li>
   <li>Run <code>dist.sh</code> with one <code>host:threads:data_dir</code> argument for each machine. Use <code>local</code> for this machine:
 <pre><code>./dist.sh 1000000 native local:16:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m</code></pre></li>
@@ -268,11 +267,12 @@ ssh xeon48 'sha256sum zenc-geo-bench/zenc-geo/data/mac1m/polys.bin'</code></pre>
 <pre><code>counts overlaps=14966121 raster_within=0 touches=0 raster_disjoint=0 failed=0 disjoint=535695 within=498184
 zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre></li>
 </ol>
-<p><code>dist.sh</code> first runs each machine on the same calibration shard. The speed of each machine sets the size of its shard. All shards then run at the same time. The fourth CSV column is the wall time of all shards. The fifth column is the join time of the slowest shard.</p>
-<p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The calibration run opens the connection, so the timed run does not include connection setup.</p>
+<p><code>dist.sh</code> first compares the SHA-256 of <code>polys.bin</code> on all machines. If one is different, it stops. Then it runs each machine on the same calibration shard. The speed of each machine sets the size of its shard. All shards then run at the same time. The fourth CSV column is the wall time of all shards. The fifth column is the join time of the slowest shard.</p>
+<p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The first command opens the connection, so the timed run does not include connection setup.</p>
 
 <h2 id="performance">7. Measured performance</h2>
 <p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
+<p class="caution">The code changed after these measurements, to correct wrong results for contacts and for large coordinates. On the Mac, the current code has the same checksums. At N = 10,000, buffer is 6 % slower and intersection has the same speed. At N = 100,000, the two are not slower. The current code was not measured on Linux. See <code>README.md</code>, section 8.11.</p>
 
 <h3>7.1 Pairwise intersection</h3>
 <p>Polygon <i>i</i> and polygon <i>i</i>+1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms. The Rust and GEOS values come from the full runs in <code>results-*.csv</code>.</p>
@@ -373,7 +373,8 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
   <tr><td><code>failed=</code> is more than 0, exit status 1</td><td>Degenerate input: boundaries meet at a vertex or along an edge, and other edges cross.</td><td>Examine the input. <code>intersect</code> does not process this case.</td></tr>
-  <tr><td>Distributed checksum is not the same as on one machine</td><td>The machines have different <code>polys.bin</code> files.</td><td>Copy one file to all machines. Compare the SHA-256 sums.</td></tr>
+  <tr><td><code>dist: &lt;node&gt; has a different polys.bin</code>, exit status 1</td><td>The machines have different <code>polys.bin</code> files.</td><td>Copy one file to all machines.</td></tr>
+  <tr><td><code>join: total area ... but the polygons have ...</code>, exit status 1</td><td>A pair failed, or a polygon is outside the tiles. The tiles cover only the positions that the data generator uses.</td><td>If <code>failed=0</code>, use data from the generator, or change <code>make_tiles</code> in <code>join.zc</code>.</td></tr>
   <tr><td><code>dist: &lt;node&gt; failed in cal</code> or <code>failed in run</code>, exit status 1</td><td>The join on that node failed, or it printed no CSV row. The lines after the message are the node's error output.</td><td>Correct the cause in those lines. <code>dist.sh</code> gives no total when one shard is missing.</td></tr>
   <tr><td><code>CHECKSUM MISMATCH</code> from <code>join.sh</code>, exit status 1</td><td>Two join methods gave different total areas for the same N.</td><td>Compare the counts lines of the methods. Examine the method that differs.</td></tr>
   <tr><td><code>dist.sh</code> stops at <code>ssh</code></td><td>The remote machine needs a password or a host key answer.</td><td>Set up key login. Run <code>ssh &lt;host&gt; true</code> once.</td></tr>
@@ -386,6 +387,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <ul>
   <li>The polygons must be simple, with one ring and no holes.</li>
   <li>The orientation tests use plain floating point, not robust predicates. Near-degenerate input can give an error.</li>
+  <li>Shapes on a grid share vertices and edges, so they give many errors. In the test, <code>intersect</code> refused 2,428 of 6,000 pairs. <code>buffer_polygon</code> with distance 0.5 refused 607 of 2,000 shapes. No result was wrong.</li>
   <li><code>intersect</code> gives an area and the rings in a buffer. It does not make a geometry object.</li>
   <li><code>buffer_polygon</code> accepts only a simple polygon without holes. It makes only round joins.</li>
   <li>If the distance is 0, NaN or infinity, <code>buffer_polygon</code> gives an error.</li>
@@ -413,11 +415,12 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <tr><td><code>join.zc</code></td><td>Join program.</td></tr>
   <tr><td><code>join.sh</code></td><td>Join benchmark on one machine.</td></tr>
   <tr><td><code>dist.sh</code></td><td>Distributed join.</td></tr>
-  <tr><td><code>bench.zc</code></td><td>Benchmark program, now with <code>zenc-native</code> intersection.</td></tr>
-  <tr><td><code>records.zc</code></td><td>Record reader with <code>mmap</code>, clock, <code>die</code>.</td></tr>
-  <tr><td><code>minmax.h</code></td><td><code>dmin</code> and <code>dmax</code>.</td></tr>
-  <tr><td><code>tests/test_overlay.zc</code></td><td>Eight tests with shapes that have known answers.</td></tr>
-  <tr><td><code>tests/test_geos.zc</code></td><td>Test <code>native_intersection_agrees_with_geos</code>: 3,000 random pairs.</td></tr>
+  <tr><td><code>bench.zc</code></td><td>Benchmark program for all operations.</td></tr>
+  <tr><td><code>records.zc</code></td><td>Record reader with <code>mmap</code>, timing loop, <code>die</code>.</td></tr>
+  <tr><td><code>minmax.h</code></td><td><code>dmin</code>, <code>dmax</code> and <code>orient</code>.</td></tr>
+  <tr><td><code>tests/test_overlay.zc</code></td><td>Tests with shapes that have known answers.</td></tr>
+  <tr><td><code>tests/test_geos.zc</code></td><td>Native results against GEOS: 3,000 random pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates.</td></tr>
+  <tr><td><code>tests/test_join.sh</code></td><td>The three join methods on 2,000 polygons, and a polygon outside the tiles.</td></tr>
 </table>
 <h3>11.2 Relation values</h3>
 <table>

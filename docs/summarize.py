@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Print README tables from results.csv: the median of the round medians (ms)
 for each operation and implementation, and ratios against rust-geo and rust-geos.
+With more than one file, print the ratio tables of README section 7: one value for each file.
 
 Usage: python3 docs/summarize.py results.csv
+       python3 docs/summarize.py results-{mac,xeon96,e5,xeon48}.csv
 """
 import csv
 import statistics
@@ -20,12 +22,28 @@ def fmt(v):
     return f"{v:.3g}" if v < 100 else f"{v:.0f}"
 
 
-def main(path):
+def load(path):
     med = defaultdict(list)
     with open(path) as f:
         for row in csv.DictReader(f):
             med[(row["n"], row["impl"], row["op"])].append(float(row["median_ms"]))
-    t = {k: statistics.median(v) for k, v in med.items()}
+    return {k: statistics.median(v) for k, v in med.items()}
+
+
+def compare(paths):
+    runs = [load(p) for p in paths]
+    sizes = sorted({k[0] for k in runs[0]}, key=int)
+    for a, b in [("zenc-geos", "rust-geos"), ("zenc-native", "rust-geo"), ("zenc-native", "rust-geos")]:
+        print(f"\n{a} ÷ {b}\n")
+        print("| Operation | " + " | ".join(f"N = {int(n):,}" for n in sizes) + " |")
+        print("|---|" + "---|" * len(sizes))
+        for op in OPS:
+            cells = [" / ".join(f"{t[n, a, op] / t[n, b, op]:.2f}" for t in runs) for n in sizes]
+            print(f"| {NAMES.get(op, op)} | " + " | ".join(cells) + " |")
+
+
+def main(path):
+    t = load(path)
     for n in sorted({k[0] for k in t}, key=int):
         print(f"\nN = {int(n):,}: time in ms for one pass\n")
         print("| Operation | " + " | ".join(IMPLS) + " |")
@@ -44,4 +62,7 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "results.csv")
+    if len(sys.argv) > 2:
+        compare(sys.argv[1:])
+    else:
+        main(sys.argv[1] if len(sys.argv) > 1 else "results.csv")

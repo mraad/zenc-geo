@@ -2,7 +2,6 @@
 // Prints CSV rows: impl,op,n,median_ms,min_ms,checksum (hare-geo's format).
 // The operations and checksums match hare-geo's cmd/bench/main.ha.
 
-import "std/sort.zc"
 import "geos.zc"
 import "native.zc"
 import "overlay.zc"
@@ -33,17 +32,11 @@ let g_bscratch: BufScratch;
 
 fn bench(imp: const char*, op: const char*, reps: int, f: fn*() -> f64) {
     for i in 0..WARMUP { f(); }
-    let t = (f64*)malloc((usize)reps * sizeof(f64));
-    let sum = 0.0;
-    for i in 0..reps {
-        let s = now_ms();
-        sum = f();
-        t[i] = now_ms() - s;
-    }
-    sort_double(t, (usize)reps);
-    printf("%s,%s,%zu,%.3f,%.3f,%.12e\n", imp, op, g_npolys, t[reps / 2], t[0], sum);
+    let med = 0.0;
+    let mn = 0.0;
+    let sum = time_runs(f, reps, &med, &mn);
+    printf("%s,%s,%zu,%.3f,%.3f,%.12e\n", imp, op, g_npolys, med, mn, sum);
     fflush(stdout);
-    free(t);
 }
 
 // ---- zenc-geos ----
