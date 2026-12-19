@@ -1,0 +1,14 @@
+include <math.h>
+
+fn half_abs(x: f64) -> f64 {
+    let d = fabs(x);
+    let tol = d / 2.0;
+    return tol;
+}
+
+fn other() -> int {
+    let d: char = (char)1;
+    return (int)d;
+}
+
+fn main() { println "{half_abs(-5.0)} (want 2.5) {other()}"; }

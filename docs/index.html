@@ -51,12 +51,12 @@
   <li>The area of the intersection of polygon <code>a</code> and polygon <code>b</code>.</li>
   <li>The relation of <code>a</code> to <code>b</code>: disjoint, touches, within, contains or overlaps.</li>
 </ul>
-<p>The buffer function <code>buffer_polygon(g, d)</code> gives the area and the rings of the buffer of polygon <code>g</code>. The distance <code>d</code> is positive. The buffer has round joins with 8 segments for each quarter circle, as GEOS does by default.</p>
+<p>The buffer function <code>buffer_polygon(g, d)</code> gives the area and the rings of the buffer of polygon <code>g</code>. If <code>d</code> is positive, the buffer is larger than the polygon. If <code>d</code> is negative, the buffer is smaller. The buffer has round joins with 8 segments for each quarter circle, as GEOS does by default.</p>
 <p>The results:</p>
 <ul>
   <li>On the Mac at 100,000 polygon pairs, native intersection takes 357 ms. Rust <code>geo</code> takes 2,424 ms. GEOS takes 6,552 ms.</li>
   <li>On xeon48 at 100,000 polygons, native buffer takes 2,862 ms. Rust <code>geo</code> takes 17,255 ms. GEOS takes 18,712 ms.</li>
-  <li>On 3,000 random polygons, the native buffer has the same area, number of rings and number of vertices as GEOS.</li>
+  <li>In 35,643 test cases with positive and negative distances, the native buffer agrees with GEOS. The area, the number of rings and the number of vertices are the same.</li>
   <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 7.2e-12. All relations agree.</li>
   <li>The native join is 32 times faster than the GEOS join on one thread (936 ms against 30,235 ms, 100,000 polygons).</li>
   <li>The raster filter does not decrease the time on this data.</li>
@@ -74,7 +74,7 @@
   <tr><td>Candidate</td><td>A pair whose envelopes meet. Only candidates get a relation and an area.</td></tr>
   <tr><td>Refinement</td><td>The exact intersection of one candidate pair with <code>intersect</code>.</td></tr>
   <tr><td>Shard</td><td>A contiguous range of polygons, <code>[lo, hi)</code>, that one machine processes.</td></tr>
-  <tr><td>Raw offset curve</td><td>The boundary of a polygon, moved outward by the buffer distance. Arcs connect the moved edges at convex corners. The curve can cross itself.</td></tr>
+  <tr><td>Raw offset curve</td><td>The boundary of a polygon, moved outward or inward by the buffer distance. Arcs connect the moved edges where they separate. The curve can cross itself.</td></tr>
   <tr><td>Winding number</td><td>The number of times that a curve goes around a point.</td></tr>
   <tr><td>Degenerate input</td><td>Two boundaries meet at a vertex or along an edge, and other edges also cross.</td></tr>
 </table>
@@ -83,7 +83,7 @@
 <table>
   <tr><th>File</th><th>Function</th></tr>
   <tr><td><code>overlay.zc</code></td><td>Exact intersection and relation of two simple polygons.</td></tr>
-  <tr><td><code>buffer.zc</code></td><td>Buffer of a simple polygon by a positive distance.</td></tr>
+  <tr><td><code>buffer.zc</code></td><td>Buffer of a simple polygon by a positive or negative distance.</td></tr>
   <tr><td><code>join.zc</code></td><td>Join program: tiles, grid index, raster filter, threads, shards, GEOS join.</td></tr>
   <tr><td><code>dist.sh</code></td><td>Runs one shard on each machine at the same time, then adds the results.</td></tr>
   <tr><td><code>join.sh</code></td><td>Runs the join benchmark on one machine.</td></tr>
@@ -108,14 +108,21 @@
 <p>The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 and GEOS use the same idea. These steps make the buffer:</p>
 <ol>
   <li>Remove repeated points from the ring.</li>
-  <li>Find the orientation of the ring. Select the outer side of each edge.</li>
-  <li>Remove small concave vertices. The tolerance is 1 % of the distance. GEOS uses the same rule.</li>
+  <li>Find the orientation of the ring. If the distance is positive, select the outer side of each edge. If it is negative, select the inner side.</li>
+  <li>Remove vertices that make only a small dent on the selected side. The tolerance is 1 % of the distance. GEOS uses the same rule.</li>
   <li>Make the raw offset curve with the GEOS rules for arcs, inside turns and snap distances.</li>
   <li>Find the points where the curve crosses itself.</li>
   <li>Find the winding number on the right side of each curve piece. Start at the leftmost vertex, where the outside has winding 0. Add +1 or −1 at each crossing.</li>
   <li>Keep the pieces that have winding 0 on the right side. They are the boundary of the buffer.</li>
   <li>Link the pieces into rings. Add the signed area of each ring.</li>
 </ol>
+<p>A negative distance can have these results:</p>
+<ul>
+  <li>One smaller polygon.</li>
+  <li>More than one polygon. This occurs if the polygon has a neck that is narrower than 2 times the distance.</li>
+  <li>An empty result, with area 0 and no rings. This occurs if the distance removes the full polygon.</li>
+</ul>
+<p>A small polygon can turn fully inside out and keep its orientation. The winding number does not find this case. Three tests from GEOS find it. They use the envelope, the inradius of a triangle, and the distance from the curve to the ring.</p>
 <p>The curve has the same vertices as the GEOS curve. If the curve touches itself without a crossing, the function gives an error.</p>
 
 <h3>2.5 Join data flow</h3>
@@ -359,6 +366,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 </table>
 <p>* Other programs used the Mac during the run.</p>
 <p>All GEOS and native runs give the checksum <code>2.737669721551e+05</code>. Rust <code>geo</code> uses different arcs, so its areas are different by approximately 1 part in 55,000.</p>
+<p>The time for negative distances was not measured.</p>
 <p>The native code has no robust predicates and makes no output geometry object. Thus this is not a like-for-like comparison.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
@@ -379,7 +387,8 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <li>The polygons must be simple, with one ring and no holes.</li>
   <li>The orientation tests use plain floating point, not robust predicates. Near-degenerate input can give an error.</li>
   <li><code>intersect</code> gives an area and the rings in a buffer. It does not make a geometry object.</li>
-  <li><code>buffer_polygon</code> accepts only a simple polygon without holes and a positive distance. It makes only round joins.</li>
+  <li><code>buffer_polygon</code> accepts only a simple polygon without holes. It makes only round joins.</li>
+  <li>If the distance is 0, NaN or infinity, <code>buffer_polygon</code> gives an error.</li>
   <li>If the raw offset curve touches itself without a crossing, <code>buffer_polygon</code> gives an error.</li>
   <li>The GEOS join uses one thread. GEOS supports one context per thread, but this was not measured.</li>
   <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>

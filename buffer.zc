@@ -1,5 +1,5 @@
-// zenc-geo/buffer: buffer of a simple polygon by a positive distance, with round joins
-// and 8 segments per quarter circle (the GEOS defaults).
+// zenc-geo/buffer: buffer of a simple polygon by a positive (outward) or negative (inward)
+// distance, with round joins and 8 segments per quarter circle (the GEOS defaults).
 //
 // 1. The raw offset curve is built as GEOS 3.15 builds it (OffsetCurveBuilder,
 //    OffsetSegmentGenerator, BufferInputLineSimplifier): the same vertex order, the
@@ -9,7 +9,11 @@
 //    offset uses the same rule). The winding is known at the leftmost vertex, and it
 //    changes by +1 or -1 at each crossing, so one walk along the curve labels every piece.
 // 3. The pieces with winding 0 on their right side are the boundary. They are linked
-//    into rings (shell, and holes where a bay closes).
+//    into rings (shells, and holes where a bay closes). A negative distance can give
+//    several shells, or none.
+//
+// Locals that take the result of a C function have an explicit type: without it, zc can use
+// the type of a variable with the same name in another function (README 11.2).
 //
 // Not robust: plain floating point, as overlay.zc. A contact without a crossing returns Err.
 
@@ -169,7 +173,7 @@ fn add_pt(s: BufScratch*, x: f64, y: f64) {
 fn offset_seg(s: BufScratch*, ax: f64, ay: f64, bx: f64, by: f64, o: f64*) {
     let dx = bx - ax;
     let dy = by - ay;
-    let len = sqrt(dx * dx + dy * dy);
+    let len: f64 = sqrt(dx * dx + dy * dy);
     let ux = (f64)s.side * s.d * dx / len;
     let uy = (f64)s.side * s.d * dy / len;
     o[0] = ax - uy; o[1] = ay + ux;
@@ -180,14 +184,14 @@ fn offset_seg(s: BufScratch*, ax: f64, ay: f64, bx: f64, by: f64, o: f64*) {
 fn fillet_arc(s: BufScratch*, x: f64, y: f64, a0: f64, a1: f64, dir: int) {
     let quantum = (BUF_PI / 2.0) / BUF_QUADSEGS;
     let factor = (dir == BUF_CW) ? -1.0 : 1.0;
-    let total = fabs(a0 - a1);
+    let total: f64 = fabs(a0 - a1);
     let n = (int)(total / quantum + 0.5);
     if (n < 1) { return; }
     let inc = total / (f64)n;
     for i in 0..n {
         let a = a0 + factor * (f64)i * inc;
-        let sn = sin(a);
-        let cs = cos(a);
+        let sn: f64 = sin(a);
+        let cs: f64 = cos(a);
         if (fabs(sn) < 5.0e-16) { sn = 0.0; }
         if (fabs(cs) < 5.0e-16) { cs = 0.0; }
         add_pt(s, x + s.d * cs, y + s.d * sn);
@@ -196,8 +200,8 @@ fn fillet_arc(s: BufScratch*, x: f64, y: f64, a0: f64, a1: f64, dir: int) {
 
 /// addDirectedFillet(p, p0, p1, direction, radius).
 fn fillet(s: BufScratch*, x: f64, y: f64, x0: f64, y0: f64, x1: f64, y1: f64, dir: int) {
-    let a0 = atan2(y0 - y, x0 - x);
-    let a1 = atan2(y1 - y, x1 - x);
+    let a0: f64 = atan2(y0 - y, x0 - x);
+    let a1: f64 = atan2(y1 - y, x1 - x);
     if (dir == BUF_CW) {
         if (a0 <= a1) { a0 += 2.0 * BUF_PI; }
     } else {
@@ -465,10 +469,59 @@ fn ring_area_closed(x: f64*, y: f64*, n: usize) -> f64 {
     return ring_area2(x, y, n) / 2.0;
 }
 
-/// Buffer of g by distance d > 0. The result rings are in s.rx/s.ry, ring r from
+// ---- Polygons that a negative distance removes (GEOS BufferCurveSetBuilder) ----
+
+/// isRingFullyEroded: the envelope is narrower than 2d, or d is more than the inradius of a
+/// triangle. px/py is the closed ring of m points.
+fn fully_eroded(s: BufScratch*, m: usize, d: f64) -> bool {
+    if (m == 4) {
+        let l0 = dist(s.px[1], s.py[1], s.px[2], s.py[2]);
+        let l1 = dist(s.px[0], s.py[0], s.px[2], s.py[2]);
+        let l2 = dist(s.px[0], s.py[0], s.px[1], s.py[1]);
+        let c = l0 + l1 + l2;
+        let x = (l0 * s.px[0] + l1 * s.px[1] + l2 * s.px[2]) / c;
+        let y = (l0 * s.py[0] + l1 * s.py[1] + l2 * s.py[2]) / c;
+        return point_seg_dist(x, y, s.px[0], s.py[0], s.px[1], s.py[1]) < d;
+    }
+    let x0 = s.px[0]; let x1 = s.px[0]; let y0 = s.py[0]; let y1 = s.py[0];
+    for i in 1..m {
+        x0 = dmin(x0, s.px[i]); x1 = dmax(x1, s.px[i]);
+        y0 = dmin(y0, s.py[i]); y1 = dmax(y1, s.py[i]);
+    }
+    return 2.0 * d > dmin(x1 - x0, y1 - y0);
+}
+
+/// Distance from a point to the input ring px/py of m points.
+fn ring_dist(s: BufScratch*, m: usize, x: f64, y: f64) -> f64 {
+    let best = point_seg_dist(x, y, s.px[0], s.py[0], s.px[1], s.py[1]);
+    for i in 2..m {
+        best = dmin(best, point_seg_dist(x, y, s.px[i - 1], s.py[i - 1], s.px[i], s.py[i]));
+    }
+    return best;
+}
+
+/// isRingCurveInverted: a small ring can turn inside out and keep its orientation. Then no
+/// point of its curve is at the buffer distance from the ring.
+fn curve_inverted(s: BufScratch*, m: usize) -> bool {
+    if (m >= 9 || s.cn > 4 * m) { return false; }
+    let tol = 0.99 * s.d;
+    for i in 0..s.cn {
+        let j = (i + 1 < s.cn) ? i + 1 : 0;
+        if (ring_dist(s, m, s.cx[i], s.cy[i]) > tol) { return false; }
+        if (ring_dist(s, m, (s.cx[i] + s.cx[j]) / 2.0, (s.cy[i] + s.cy[j]) / 2.0) > tol) { return false; }
+    }
+    return true;
+}
+
+/// Buffer of g by distance d. A negative d moves the boundary inward; the result can be
+/// empty (area 0, 0 rings) or have more than one shell. The result rings are in s.rx/s.ry, ring r from
 /// s.rs[r] to s.rs[r + 1] (open rings; s.rs has rings + 1 entries).
-fn buffer_polygon(g: Polygon, d: f64, s: BufScratch*) -> Result<Buf> {
-    if (!(d > 0.0)) { return Result<Buf>::Err("buffer distance must be positive"); }
+fn buffer_polygon(g: Polygon, distance: f64, s: BufScratch*) -> Result<Buf> {
+    if (distance == 0.0 || !isfinite(distance)) {
+        return Result<Buf>::Err("buffer distance must be finite and not zero");
+    }
+    let d: f64 = fabs(distance);
+    s.rn = 0;
     let nv = g.len / 2;
     buf_need_v(s, nv + 1);
     // RepeatedPointRemover
@@ -479,12 +532,13 @@ fn buffer_polygon(g: Polygon, d: f64, s: BufScratch*) -> Result<Buf> {
         if (m == 0 || x != s.px[m - 1] || y != s.py[m - 1]) { s.px[m] = x; s.py[m] = y; m += 1; }
     }
     if (m < 4) { return Result<Buf>::Err("buffer needs a ring of at least 3 distinct vertices"); }
-    // isCCWArea: a CCW shell is offset to its right, a CW shell to its left
+    if (distance < 0.0 && fully_eroded(s, m, d)) { return Result<Buf>::Ok(Buf { area: 0.0, rings: 0 }); }
+    // isCCWArea: outward is the right of a CCW shell and the left of a CW shell
     let ccw = ring_area2(s.px, s.py, m - 1) > 0.0;
-    s.side = ccw ? BUF_CW : BUF_CCW;
+    s.side = (ccw == (distance > 0.0)) ? BUF_CW : BUF_CCW;
     s.d = d;
     let tol = d / 100.0;
-    let q = simplify(s, m, tol, ccw ? BUF_CW : BUF_CCW);
+    let q = simplify(s, m, tol, s.side);
     // computeRingBufferCurve: start with the segment simp[n - 1] -> simp[0]
     buf_need_c(s, 40 * q + 8);
     s.cn = 0;
@@ -500,6 +554,7 @@ fn buffer_polygon(g: Polygon, d: f64, s: BufScratch*) -> Result<Buf> {
     if (s.cn < 1) { return Result<Buf>::Err("empty offset curve"); }
     if (s.cx[0] != s.cx[s.cn - 1] || s.cy[0] != s.cy[s.cn - 1]) { add_pt_closing(s); }
     if (s.cn < 4) { return Result<Buf>::Err("offset curve has too few vertices"); }
+    if (curve_inverted(s, m)) { return Result<Buf>::Ok(Buf { area: 0.0, rings: 0 }); }
     // A CW shell gives a CW curve. Reversed, its inside has winding +1 as for a CCW shell;
     // the points stay the GEOS points.
     if (!ccw) {
@@ -523,7 +578,6 @@ fn buffer_polygon(g: Polygon, d: f64, s: BufScratch*) -> Result<Buf> {
     let t = orient(s.cx[kp], s.cy[kp], s.cx[k0], s.cy[k0], s.cx[k0 + 1], s.cy[k0 + 1]);
     if (t == 0.0) { return Result<Buf>::Err("offset curve reverses at its leftmost vertex"); }
     let w_v = (t > 0.0) ? 0 : -1;
-    s.rn = 0;
     s.rs[0] = 0;
     let ne = 2 * s.nx;
     if (ne == 0) {

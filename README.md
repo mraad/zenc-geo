@@ -22,9 +22,9 @@ The main results:
 5. **Native Zen C is faster than GEOS** for all seven native operations on all four machines: 0.05× to 0.93× the GEOS time.
 6. **Native intersection is 5× to 7× faster than Rust `geo`** (0.15× to 0.21× the time) and 14× to 19× faster than GEOS, with the same checksum. It does less work: no robust predicates, no snapping and no output geometry (section 8.7).
 7. **An indexed native join is 27× to 36× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.94 s to 2.3 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.78 s, 26× faster than one thread. A raster filter (APRIL) makes the one-thread join 19 % to 22 % slower on this data (section 8.8).
-8. **Native buffer is 3× to 7× faster than GEOS, with the same result.** It takes 0.15× to 0.32× the GEOS time and 0.16× to 0.26× the Rust `geo` time. On 3,000 test polygons, the area, the number of rings and the number of vertices agree with GEOS (section 8.10).
+8. **Native buffer is 3× to 7× faster than GEOS, with the same result.** It takes 0.15× to 0.32× the GEOS time and 0.16× to 0.26× the Rust `geo` time. These times are for distance 0.1. In 35,643 test cases, with positive and negative distances, the area, the number of rings and the number of vertices agree with GEOS (section 8.10).
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
-10. **The compiler has problems.** The port found four `zc` bugs and one documentation error (section 11), filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround, and none changes a result.
+10. **The compiler has problems.** The port found four `zc` bugs and one documentation error (section 11), filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround. One of them can change a result without a message (section 11.2). It changes no result in this report.
 
 ## 2. Terms
 
@@ -58,7 +58,7 @@ zenc-geo uses the method, the data and the operations of hare-geo without change
 | intersection of polygon *i* and *i*+1 | sum of areas | ✔ | ✔ | ✔ | ✔ |
 | buffer 0.1 | sum of areas | ✔ | ✔ | ✔ | ✔ |
 
-The native intersection (`overlay.zc`, section 10.1) and the native buffer (`buffer.zc`, section 10.2) work for simple polygons without holes. They return an error for input where they cannot decide. The native buffer accepts only a positive distance, with round joins. The polygon and tile join (`join.zc`, section 8.8) is new in zenc-geo: hare-geo does not have it.
+The native intersection (`overlay.zc`, section 10.1) and the native buffer (`buffer.zc`, section 10.2) work for simple polygons without holes. They return an error for input where they cannot decide. The native buffer accepts positive and negative distances, with round joins. The polygon and tile join (`join.zc`, section 8.8) is new in zenc-geo: hare-geo does not have it.
 
 ## 4. Method
 
@@ -375,7 +375,9 @@ gcc 14.3 ran in a second run against gcc 11.4 (column `run` = `b`). Its ratios u
 
 - `zenc-native` buffer takes 0.15× to 0.32× the GEOS time and 0.16× to 0.26× the Rust `geo` time. One polygon takes approximately 23 µs (Mac), 29 µs (xeon48), 34 µs (xeon96) or 40 µs (e5).
 - The checksum is the same as the GEOS checksum in all 13 digits: `2.737669721551e+05` at N = 100,000.
-- A test compares 3,000 random star polygons, and a square with a slot that closes, with GEOS. The largest relative area error is 2.3e-15 (Mac) and 2.6e-15 (Linux). The number of rings and the number of vertices agree for each polygon. Each raw offset curve crosses itself, so the test uses the winding filter each time.
+- A test compares 35,643 cases with GEOS: random star polygons with 64, 12 and 5 vertices at 12 distances, and a square with a slot. The star radius is 0.5 to 1. The distances are 0.001 to 20 outward and 0.001 to 0.6 inward. The largest relative area error is 3.3e-15 (Mac) and 3.0e-15 (Linux). The number of rings and the number of vertices agree in each case.
+- In 20,585 cases the raw curve crosses itself, in 3,231 cases the result is empty, and in 137 cases it has more than one shell.
+- The benchmark uses only distance 0.1. The time for negative distances was not measured.
 - This agreement is by design: the raw offset curve follows the GEOS code step by step (section 10.2). The difference is in the next step. GEOS makes a general noded graph and polygons from it. `buffer.zc` walks along one curve.
 - The first version took 34 µs for each polygon on the Mac. The raw curve has approximately 405 edges, and most of the time went to the search for crossings. A bucket sort in place of a heap sort, and a scan without an unpredictable branch, decreased the time to 23 µs.
 - As with intersection, a part of the difference comes from less work: no robust predicates and no output geometry object. The rings stay in scratch buffers. A curve that touches itself without a crossing gives an error. This did not occur in the data.
@@ -385,7 +387,7 @@ gcc 14.3 ran in a second run against gcc 11.4 (column `run` = `b`). Its ratios u
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
 - Zen C has no bounds checks and no compile-time memory safety. Thus the speed comes with the risks of C. Rust `geo` has the same speed with full safety.
-- The Zen C compiler is new. The port found four bugs in a small program. Each bug gave an error or a warning at compile time, not a wrong result.
+- The Zen C compiler is new. The port found four bugs in a small program. Three give an error or a warning at compile time. One can also give a wrong result without a message (section 11.2).
 
 ## 9. How the binding works
 
@@ -441,15 +443,21 @@ The function returns the area and the relation. It uses one scratch buffer that 
 
 ### 10.2 Buffer
 
-`buffer.zc` makes the buffer of a simple polygon for a positive distance, with round joins and 8 segments for each quarter circle. These are the GEOS defaults. The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 (offset, then a union with the NonZero fill rule) and GEOS (depth labels) use the same idea.
+`buffer.zc` makes the buffer of a simple polygon for a positive (outward) or negative (inward) distance, with round joins and 8 segments for each quarter circle. These are the GEOS defaults. The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 (offset, then a union with the NonZero fill rule) and GEOS (depth labels) use the same idea.
 
-1. The raw offset curve is made exactly as in GEOS 3.15.1 (`OffsetCurveBuilder`, `OffsetSegmentGenerator`, `BufferInputLineSimplifier`): the same vertex order, side rule, simplification tolerance (1 % of the distance), arc steps and snap distances. Thus the curve has the same vertices as the GEOS curve.
-2. The raw curve crosses itself at concave corners and in narrow inlets. A sweep over the curve edges, sorted by minimum x, finds the crossings.
+1. The curve is on the outer side of the polygon for a positive distance, and on the inner side for a negative distance. The raw offset curve is made exactly as in GEOS 3.15.1 (`OffsetCurveBuilder`, `OffsetSegmentGenerator`, `BufferInputLineSimplifier`): the same vertex order, side rule, simplification tolerance (1 % of the distance), arc steps and snap distances. Thus the curve has the same vertices as the GEOS curve.
+2. The raw curve crosses itself at concave corners and in narrow inlets. On the inner side, it crosses itself at narrow necks. A sweep over the curve edges, sorted by minimum x, finds the crossings.
 3. The buffer is the region that the curve goes around at least once. At the leftmost vertex, the outside has winding 0. Each crossing changes the winding by +1 or −1. Thus one walk along the curve gives the winding on the right side of each piece.
-4. The pieces with winding 0 on the right side are the boundary. The program links them into rings: a shell, and a hole where a bay closes.
+4. The pieces with winding 0 on the right side are the boundary. The program links them into rings: shells, and a hole where a bay closes. A negative distance can divide a polygon into more than one shell.
 5. If the curve touches itself without a proper crossing, the function returns `Err`.
 
-The function returns the area and the number of rings. The rings are in the scratch buffers.
+A negative distance can remove the polygon. Then the result has area 0 and no rings. The winding filter finds most of these cases. Three tests from GEOS find the others, because a curve that turns fully inside out can keep its orientation:
+
+- The envelope is narrower than 2 times the distance.
+- The distance is larger than the inradius of a triangle.
+- The ring has fewer than 9 points, and no point of its curve is at the buffer distance from the ring.
+
+The function returns the area and the number of rings. The rings are in the scratch buffers. A distance of 0, NaN or infinity gives `Err`.
 
 ## 11. Zen C findings
 
@@ -468,8 +476,11 @@ The port found four problems in `zc` and one error in its documentation. Each ha
 - A local without a type, set from a C function that a header declares, can get the type of a `Result<T>` instance. This occurs when the program uses `Result<T>` anywhere.
 - Example: in the repro program, `let r = thing_flag(...)` gets the type `Result<int>`, not `int`. The comparison `r == 0` then calls `Result__int32_t__Eq__eq`, which does not exist, and the C compiler stops.
 - In `geos.zc`, the same problem occurred for `GEOSPreparedContains_r` and `GEOSGetCentroid_r`.
+- The cause is more general: the local gets the type of a variable with the same name in a different function. In the example above, a variable `r` exists elsewhere. If the local has a unique name, the program compiles and is correct.
+- **This can give a wrong result without a message.** In the second program, `let d = fabs(x)` gets its type from a `d: char` in a different function. Then `let tol = d / 2.0` is a `char`, and the program prints 2, not 2.5.
+- This occurred in a test program for the buffer: the simplification tolerance became 0. At distance 20, some areas were different from GEOS by more than 4 %. It did not occur in the benchmark programs. To examine this, the generated C of each program was compiled with `-Wfloat-conversion`. There were no warnings, and the second program gave one.
 - Workaround: give the type: `let r: char = GEOSPreparedContains_r(...)`.
-- Program: `docs/zc-findings/inferred_c_return_becomes_result.zc`.
+- Programs: `docs/zc-findings/inferred_c_return_becomes_result.zc` and `docs/zc-findings/inferred_type_from_other_function.zc`. The second program is not in the upstream issue.
 
 ### 11.3 A local drops `const` ([#556](https://github.com/Zuhaitz-dev/zenc-lang/issues/556))
 
@@ -600,15 +611,15 @@ To run one join on more than one machine, see `dist.sh` and `docs/index.html`, s
 | `geos.zc` | GEOS binding: `include <geos_c.h>` and checked wrappers. |
 | `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
 | `overlay.zc` | Native intersection and relation of two simple polygons (section 10.1). |
-| `buffer.zc` | Native buffer of a simple polygon by a positive distance (section 10.2). |
+| `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section 10.2). |
 | `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section 8.8). |
 | `records.zc` | Reads the data file with `mmap`. Used by `bench.zc` and `join.zc`. |
 | `minmax.h` | Minimum and maximum: a comparison on x86, `fmin` and `fmax` on arm64. |
 | `bench.zc` | Benchmark program for `zenc-geos` and `zenc-native`. |
 | `tests/test_native.zc` | Tests for the native port. |
-| `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 intersection pairs and 3,000 buffers). |
+| `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 intersection pairs and 35,643 buffers). |
 | `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
-| `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, bad input. |
+| `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
 | `tests.sh` | Runs the tests. |
 | `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
@@ -628,7 +639,7 @@ To run one join on more than one machine, see `dist.sh` and `docs/index.html`, s
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
 - **Not measured:** SIMD, and memory use of the benchmark. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
-- **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer accepts only a positive distance and round joins. It returns an error for some contacts at a vertex (section 8.7).
+- **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. It returns an error for some contacts at a vertex (section 8.7).
 - **Load numbers.** All load rows in section 6 use the `mmap` reader and include the test for NaN and infinity. The numbers in section 8.4 for the glibc trim threshold come from an earlier version without that test.
 - **Versions.** Zen C is before version 1.0. The language, the standard library and the compiler can change.
 
