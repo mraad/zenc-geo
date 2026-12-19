@@ -34,7 +34,7 @@ raw {
 
 /// Set when an operation fails as in GEOS, where it throws. The engine checks it after each
 /// step and then returns an error, so the value that the operation returned is not used.
-/// It is raw C because zc ignores `@thread_local` on a global without a message.
+/// It is raw C because zc ignores `@thread_local` on a global without a message (zenc-lang #559).
 /// tests/test_batch.zc fails if the threads share it.
 raw { static _Thread_local _Bool g_rel_fail; }
 extern let g_rel_fail: bool;

@@ -26,7 +26,7 @@ The main results:
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
 10. **The ten OGC predicates and the DE-9IM matrix are native too, with the GEOS results.** 98,000,000 random pairs and the GEOS and JTS test files give 0 mismatches (section 10.3). The calls usually take 0.3× to 0.5× the GEOS time (section 8.12), and they scale over threads (section 8.13).
 11. **Zen C is not faster than C++ or Rust by itself.** The same function in the three languages takes the same time within 9 %. The gains come from the algorithm and the data layout (section 8.12).
-12. **The compiler has problems.** The port found five `zc` bugs and one documentation error (section 11). Five of these six are filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround. Two of them can change a result without a message (sections 11.2 and 11.6). They change no result in this report.
+12. **The compiler has problems.** The port found five `zc` bugs and one documentation error (section 11). They are filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559). Each has a workaround. Two of them can change a result without a message (sections 11.2 and 11.6). They change no result in this report.
 
 ## 2. Terms
 
@@ -630,7 +630,7 @@ The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LI
 
 ## 11. Zen C findings
 
-The port found five problems in `zc` and one error in its documentation. Each has a workaround. All but the one in section 11.6 are filed in the upstream repository. Each still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
+The port found five problems in `zc` and one error in its documentation. Each has a workaround. Each is filed in the upstream repository, and still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
 
 ### 11.1 The generic sort cannot sort a struct ([#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554))
 
@@ -668,9 +668,9 @@ The port found five problems in `zc` and one error in its documentation. Each ha
 
 The Zen C README says that `ZC_ROOT` sets the location of the standard library. In the code, `ZC_ROOT` only locates `zenc.json`. `zc` finds `std/` from the location of its own executable. zenc-geo does not use `ZC_ROOT`.
 
-### 11.6 `@thread_local` on a global has no effect (not filed)
+### 11.6 `@thread_local` on a global has no effect ([#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559))
 
-- `zc` accepts `@thread_local static let g: int = 0;`, but the generated C has a normal variable. There is no message. All threads then share the variable.
+- `zc` accepts `@thread_local static let g: int = 0;`, but the generated C has a normal variable. There is no message. All threads then share the variable. A `static` local in a function is correct.
 - **This can give a wrong result without a message.** In `relate/`, one thread could see the error of a different thread. The thread sanitizer found it.
 - Workaround: `relate/robust.zc` declares the variable in a `raw` block with `_Thread_local`.
 - Program: `docs/zc-findings/thread_local_global_is_shared.zc`. It prints 2, and the correct result is 1.
