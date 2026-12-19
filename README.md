@@ -450,7 +450,7 @@ The polygons are stars with random radius. "Prepared" includes the time to prepa
 | polygon-small prepared | relate | 0.28 to 0.3 | 0.29 | 0.59 | 0.56 to 0.57 |
 
 - **`relate` is faster than GEOS in all groups on both machines**, usually 2 to 3 times, with the same results. The smallest difference is for prepared `contains` with 10 vertices on e5 (0.99).
-- **Rust `geo` is faster for one point in one polygon with up to 1,000 vertices** (Zen C takes 1.1 to 3.1 times as long), and for some `intersects` calls with 10 vertices (up to 1.8 times). It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
+- **Rust `geo` is faster for one point in one polygon** (Zen C takes 1.1 to 3.1 times as long with up to 1,000 vertices, and 0.88 to 1.3 times with 10,000), and for some `intersects` calls with 10 vertices (up to 1.8 times). It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
 - **Memory.** For the 48,000 polygons with 10 vertices and 24,000 lines, the peak is 71 MB for Zen C, 45 MB for GEOS and 33 MB for `geo`. Each small `Geom` has four allocations with spare room. For 10,000 vertices it is 59 MB, 74 MB and 29 MB.
 
 **Is Zen C itself faster than C++ or Rust? No.** `bench-relate/kernel/` has one function, the ray-crossing count with the orientation filter, written line by line in the three languages. This is the lowest time of 5 rounds, in ms for 2,000 points and a ring with 10,000 edges:
@@ -622,7 +622,7 @@ The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its 
 | Random pairs with NaN and infinity | 16,000,000 | 628,801,708 | 0 |
 | Large random pairs (30 to 179 vertices in each ring) | 2,000,000 | 83,999,004 | 0 |
 
-Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
+The table is from the code of phase 8. The changes after it have their own runs, also without a mismatch: 98,000,000 pairs for phase 9, 24,500,000 for phase 10, and 10,000,000 from a clean clone of the final code (seed 99). Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
 
 There is one planned difference, in 49,604 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`PLAN.md`](PLAN.md) has the design and the sources. [`tests/parity/known.md`](tests/parity/known.md) has the decisions.
 

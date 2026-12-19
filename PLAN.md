@@ -156,10 +156,12 @@ rel_intersects(a, b, scratch) -> int        // and the nine others
 rel_relate(a, b, out9, scratch) -> int      // 9-character matrix
 rel_relate_pattern(a, b, pattern, scratch) -> int
 rel_prepare(a) -> Prepared*                 // Phase 8
-rel_batch(op, as, bs, n, out, threads)      // Phase 10
-rel_error(scratch) -> text of the last error
+rel_prepared_op(op, p, b, pattern, scratch) -> int
+rel_batch(op, as, bs, n, pattern, out, matrices, threads)      // Phase 10
+rel_prepared_batch(op, p, bs, n, pattern, out, matrices, threads)
 ```
 
+- **No `rel_error`:** an error has no text. Only `geom_done` gives a cause, in `g.err`.
 - **Prepared geometry is justified:** one polygon against many points or tiles is the main use, and GEOS users expect it.
 - **Not included:** WKT/WKB parsing in the library, other boundary rules, and distance tolerance. Nobody asked for them.
 
