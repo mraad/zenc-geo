@@ -12,12 +12,15 @@ import "geom.zc"
 import "robust.zc"
 import "matrix.zc"
 import "locate.zc"
+import "node.zc"
+import "edges.zc"
 import "rectangle.zc"
 
 struct Scratch {
     p: Pred;
     a: Side;
     b: Side;
+    e: Edges;
 }
 
 fn rel_scratch() -> Scratch* {
@@ -29,6 +32,7 @@ fn rel_scratch() -> Scratch* {
 fn rel_scratch_free(s: Scratch*) {
     side_free(&s.a);
     side_free(&s.b);
+    edges_free(&s.e);
     free(s);
 }
 
@@ -76,10 +80,30 @@ fn raise_dims(s: Scratch*) {
     }
 }
 
+/// The same as points_on_points, in the order of GEOS.
+fn sets_on_sets(s: Scratch*) {
+    let a = &s.a.pset;
+    let b = &s.b.pset;
+    let common = 0;
+    let i = set_end(b, true);
+    while (i >= 0) {
+        if (set_find(a, b.a[i].key) >= 0) {
+            common += 1;
+            raise_cell(s, true, LOC_INTERIOR, LOC_INTERIOR, 0);
+        } else {
+            raise_cell(s, true, LOC_EXTERIOR, LOC_INTERIOR, 0);
+        }
+        if (s.p.known >= 0) { return; }
+        i = set_step(b, i, false);
+    }
+    if (common < a.n) { raise_cell(s, true, LOC_INTERIOR, LOC_EXTERIOR, 0); }
+}
+
 /// Both geometries are sets of points: compare the sorted lists.
 fn points_on_points(s: Scratch*) {
     let na = side_points(&s.a, true);
     let nb = side_points(&s.b, true);
+    if (!s.a.finite) { sets_on_sets(s); return; }
     let pa = s.a.pts;
     let pb = s.b.pts;
     let i: usize = 0;
@@ -95,11 +119,19 @@ fn points_on_points(s: Scratch*) {
     }
 }
 
-/// Every point of one geometry against the other. `is_a`: the points are from A.
-fn points_on_other(s: Scratch*, is_a: bool) {
+/// Every point of one geometry against the other. `is_a`: the points are from A. True if a
+/// point decided the answer.
+fn points_on_other(s: Scratch*, is_a: bool) -> bool {
     let me: Side* = is_a ? &s.a : &s.b;
     let other: Side* = is_a ? &s.b : &s.a;
-    if (!me.has_p) { return; }
+    if (!me.has_p) { return false; }
+    if (!me.g.finite && me.dim_real > 0) {
+        // GEOS locates all points first, so an error comes before any result.
+        for i in 0..me.g.nelems {
+            let e = &me.g.elems[i];
+            if (e.kind == G_POINT && !e.empty) { side_locate(me, geom_pt(me.g, me.g.rings[e.ring0].first), false, -1); }
+        }
+    }
     for i in 0..me.g.nelems {
         let e = &me.g.elems[i];
         if (e.kind != G_POINT || e.empty) { continue; }
@@ -112,8 +144,9 @@ fn points_on_other(s: Scratch*, is_a: bool) {
             raise_cell(s, is_a, LOC_EXTERIOR, LOC_INTERIOR, 2);
             raise_cell(s, is_a, LOC_EXTERIOR, LOC_BOUNDARY, 1);
         }
-        if (s.p.known >= 0) { return; }
+        if (s.p.known >= 0) { return true; }
     }
+    return false;
 }
 
 /// One line end against the other geometry. True if it lies outside.
@@ -169,8 +202,10 @@ fn ring_vertex(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool 
 fn vertices_on_other(s: Scratch*, is_a: bool) {
     let me: Side* = is_a ? &s.a : &s.b;
     let other: Side* = is_a ? &s.b : &s.a;
-    points_on_other(s, is_a);
-    if (s.p.known >= 0 || (!other.has_a && !pred_exterior(&s.p, is_a))) { return; }
+    // The dimensions alone can decide the answer. GEOS then still does the next step, and
+    // that step can fail if a coordinate is not finite.
+    if (s.p.known >= 0 && s.a.finite) { return; }
+    if (points_on_other(s, is_a) || (!other.has_a && !pred_exterior(&s.p, is_a))) { return; }
     let target = other.g.elems[0].box;
     // Lines first, then polygons. After one hit outside, an element that cannot meet the
     // other geometry tells nothing new.
@@ -199,6 +234,161 @@ fn vertices_on_other(s: Scratch*, is_a: bool) {
     }
 }
 
+/// The contact of two segments. Each contact point gives a section of both lines.
+fn meet_segments(s: Scratch*, u: SegRef, v: SegRef) {
+    let e = &s.e;
+    let h = seg_hit(e.pts[u.i], e.pts[u.i + 1], e.pts[v.i], e.pts[v.i + 1]);
+    for k in 0..h.n {
+        let p: Pt = k == 0 ? h.a : h.b;
+        if (!h.proper && !(owns_point(e, u, p) && owns_point(e, v, p))) { continue; }
+        let x = make_section(e, u, p);
+        let y = make_section(e, v, p);
+        e.secs = (Sec*)grow_to(e.secs, e.nsecs + 2, &e.csecs, sizeof(Sec));
+        e.secs[e.nsecs] = x;
+        e.secs[e.nsecs + 1] = y;
+        e.secs[e.nsecs + 1].seq += 1;
+        e.nsecs += 2;
+        if (x.side == y.side) { continue; }
+        if (x.area && y.area && ((!x.at_vertex && !y.at_vertex) || paths_cross(p, x.v0, x.v1, y.v0, y.v1))) {
+            raise_cell(s, true, LOC_INTERIOR, LOC_INTERIOR, 2);
+        }
+        let la = side_locate(&s.a, p, true, x.poly).loc;
+        let lb = side_locate(&s.b, p, true, y.poly).loc;
+        raise_cell(s, true, la, lb, 0);
+    }
+}
+
+/// The contacts of two chains, or of the parts a0 to a1 and b0 to b1 of them.
+fn meet_chains(s: Scratch*, u: Chain*, a0: usize, a1: usize, v: Chain*, b0: usize, b1: usize) {
+    if (a1 - a0 == 1 && b1 - b0 == 1) {
+        meet_segments(s, SegRef { str: u.str, i: a0 }, SegRef { str: v.str, i: b0 });
+        return;
+    }
+    let p = s.e.pts;
+    if (!boxes_meet(p[a0], p[a1], p[b0], p[b1])) { return; }
+    let am = (a0 + a1) / 2;
+    let bm = (b0 + b1) / 2;
+    if (a0 < am) {
+        if (b0 < bm) { meet_chains(s, u, a0, am, v, b0, bm); }
+        if (bm < b1) { meet_chains(s, u, a0, am, v, bm, b1); }
+    }
+    if (am == a1) { return; }
+    if (b0 < bm) { meet_chains(s, u, am, a1, v, b0, bm); }
+    if (bm < b1) { meet_chains(s, u, am, a1, v, bm, b1); }
+}
+
+/// Compares chain c with the chains in the tree below node n, but only with leaves from
+/// `from` on. False if the answer is known.
+fn query_chains(s: Scratch*, c: usize, from: usize, n: usize) -> bool {
+    let e = &s.e;
+    let t = &e.tree;
+    let u = &e.chains[c];
+    if (!box_meets(t.nodes[n].box, u.box)) { return true; }
+    if (t.nodes[n].end > 0) {
+        for k in t.nodes[n].first..t.nodes[n].end {
+            if (!query_chains(s, c, from, k)) { return false; }
+        }
+        return true;
+    }
+    if (n < from) { return true; }
+    let v = &e.chains[t.nodes[n].first];
+    // The edge of A comes first. In one geometry it is the order of GEOS.
+    if (e.strs[v.str].side == 0) { meet_chains(s, v, v.first, v.last, u, u.first, u.last); }
+    else { meet_chains(s, u, u.first, u.last, v, v.first, v.last); }
+    return s.p.known < 0;
+}
+
+/// The cells from the edges around one node.
+fn node_cells(s: Scratch*, sec: Sec*, n: int) {
+    let own: int[2] = [-1, -1];
+    let seen: bool[2] = [false, false];
+    for i in 0..n {
+        let side = sec[i].side;
+        seen[side] = true;
+        if (own[side] < 0) { own[side] = sec[i].poly; }
+    }
+    if (!seen[0] || !seen[1]) { return; }
+    let t = &s.e.star;
+    star_build(t, sec, n);
+    let p = sec.p;
+    let pa = side_locate(&s.a, p, true, own[0]);
+    let pb = side_locate(&s.b, p, true, own[1]);
+    star_finish(t, 0, pa.dim == 2 && pa.loc == LOC_INTERIOR);
+    star_finish(t, 1, pb.dim == 2 && pb.loc == LOC_INTERIOR);
+    if (g_rel_fail) { return; }
+    let areas = s.a.dim == 2 && s.b.dim == 2;
+    for i in 0..t.n {
+        let l = &t.dirs[i].loc[0];
+        if (areas) {
+            raise_cell(s, true, l[0], l[3], 2);
+            raise_cell(s, true, l[2], l[5], 2);
+        }
+        raise_cell(s, true, l[1], l[4], 1);
+    }
+}
+
+/// True if the edges of one geometry can meet each other. A polygon without holes is taken
+/// as valid, as in GEOS.
+fn needs_noding(s: Side*) -> bool {
+    if (!s.has_l && !s.has_a) { return false; }
+    let polys = 0;
+    for i in 0..s.g.nelems {
+        let e = &s.g.elems[i];
+        // A collection is one polygon if it has one member at each level.
+        if (e.kind == G_COLLECTION || e.kind == G_MULTIPOLYGON) {
+            if (i + 1 < s.g.nelems && s.g.elems[i + 1].end < e.end) { return true; }
+        } else if (e.kind == G_POLYGON) {
+            polys += 1;
+            if (e.nrings > 1) { return true; }
+        } else {
+            return true;
+        }
+    }
+    return polys > 1;
+}
+
+fn edges_on_edges(s: Scratch*) {
+    let ba = s.a.g.elems[0].box;
+    let bb = s.b.g.elems[0].box;
+    if (!box_meets(ba, bb)) { return; }
+    let box = Rect {
+        x0: ba.x0 > bb.x0 ? ba.x0 : bb.x0, y0: ba.y0 > bb.y0 ? ba.y0 : bb.y0,
+        x1: ba.x1 < bb.x1 ? ba.x1 : bb.x1, y1: ba.y1 < bb.y1 ? ba.y1 : bb.y1
+    };
+    let e = &s.e;
+    e.npts = 0;
+    e.nstrs = 0;
+    e.nsecs = 0;
+    e.nchains = 0;
+    edges_add(e, &s.a, 0, box);
+    let na = e.nchains;
+    edges_add(e, &s.b, 1, box);
+    let all = pred_self_noding(&s.p) && (needs_noding(&s.a) || needs_noding(&s.b));
+    let t = &e.tree;
+    tree_clear(t);
+    for i in 0..(all ? e.nchains : na) { tree_push(t, e.chains[i].box, i, 0); }
+    tree_build(t);
+    if (t.n == 0) { return; }
+    for i in (all ? 0 : na)..(all ? t.leaves : e.nchains) {
+        if (all) { query_chains(s, t.nodes[i].first, i + 1, t.n - 1); }
+        else { query_chains(s, i, 0, t.n - 1); }
+        // GEOS goes on with the next chain after a hit. An infinite point can then still
+        // give an error.
+        if (s.p.known >= 0 && s.a.finite) { return; }
+    }
+    if (s.p.known >= 0) { return; }
+    qsort(e.secs, e.nsecs, sizeof(Sec), s.a.finite ? sec_cmp_c : sec_found_c);
+    let i: usize = 0;
+    while (i < e.nsecs) {
+        let k = i + 1;
+        while (k < e.nsecs && pt_cmp(e.secs[k].p, e.secs[i].p) == 0) { k += 1; }
+        if (!s.a.finite) { sort_found(&e.star, &e.secs[i], (int)(k - i)); }
+        node_cells(s, &e.secs[i], (int)(k - i));
+        if (s.p.known >= 0) { return; }
+        i = k;
+    }
+}
+
 /// Runs the steps until the answer is known or nothing is left to do.
 fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     let p = &s.p;
@@ -213,8 +403,8 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
         return g_rel_fail ? REL_ERROR : (hit ? REL_TRUE : REL_FALSE);
     }
 
-    side_init(&s.a, a);
-    side_init(&s.b, b);
+    side_init(&s.a, a, a.finite && b.finite);
+    side_init(&s.b, b, a.finite && b.finite);
     let da = s.a.dim_real;
     let db = s.b.dim_real;
     p.dim_a = da;
@@ -239,9 +429,8 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     } else {
         vertices_on_other(s, false);
         if (p.known < 0) { vertices_on_other(s, true); }
-        if (p.known < 0 && (s.a.has_l || s.a.has_a) && (s.b.has_l || s.b.has_a)) { g_rel_todo = true; }
+        if (p.known < 0 && (s.a.has_l || s.a.has_a) && (s.b.has_l || s.b.has_a)) { edges_on_edges(s); }
     }
-    if (g_rel_todo) { return REL_UNSUPPORTED; }
     if (g_rel_fail) { return REL_ERROR; }
     if (p.known >= 0) { return p.known; }
     if (p.op == REL_INTERSECTS) { return REL_FALSE; }
@@ -250,14 +439,10 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     return v < 0 ? REL_ERROR : v;
 }
 
-// Geometries that this version does not handle yet (PLAN.md, phases 4 to 7).
-def REL_UNSUPPORTED: int = 3;
-
 /// Any operation by number. `pattern` is only for REL_PATTERN. After REL_RELATE the matrix
 /// is in s.p.m.
 fn rel_op(op: int, a: Geom*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
     g_rel_fail = false;
-    g_rel_todo = false;
     if (!pred_init(&s.p, op, pattern)) { return REL_ERROR; }
     return rel_run(s, a, b);
 }

@@ -66,7 +66,8 @@ fuzz() {
 		i=$1; logs=$4; bin=$5; seed=$6; base=$7; kind=$8; shift 8
 		"$bin" "$kind" "$left" --seed "$seed" --from "$((base + from))" "$@" > "$logs/$(printf %06d "$i")"' \
 		sh {} "$block" "$total" "$logs" "$P" "$s" "$base" "$mode_flag" "$@" || rc=1
-	cat "$logs"/* | grep -v '^cases ' | head -200 || true
+	# Only the mismatches. The summary counts the rest.
+	cat "$logs"/* | awk '/^[^ ]/{p=/^MISMATCH/} p' | head -400 || true
 	cat "$logs"/* | awk '/^cases /{for(i=1;i<NF;i+=2) if($i!="hash"){if(!($i in v))k[++m]=$i; v[$i]+=$(i+1)} else h=h $(i+1)}
 		END{for(i=1;i<=m;i++) printf "%s %d  ",k[i],v[k[i]]; print ""; print h > "'"$logs"'/hash"}'
 	cp "$logs/hash" target/fuzz.hash

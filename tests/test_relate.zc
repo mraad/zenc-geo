@@ -130,3 +130,112 @@ test "points_and_lines" {
     geom_free(line); geom_free(dot); geom_free(end); geom_free(bend);
     rel_scratch_free(s);
 }
+
+test "lines" {
+    let s = rel_scratch();
+    let d1: f64[4] = [0.0, 0.0, 4.0, 4.0];
+    let d2: f64[4] = [0.0, 4.0, 4.0, 0.0];
+    let part: f64[4] = [1.0, 1.0, 6.0, 6.0];
+    let more: f64[6] = [0.0, 0.0, 2.0, 2.0, 4.0, 4.0];
+    let next: f64[4] = [4.0, 4.0, 8.0, 0.0];
+    let a = shape(G_LINE, 2, &d1[0]);
+    let x = shape(G_LINE, 2, &d2[0]);
+    let p = shape(G_LINE, 2, &part[0]);
+    let m = shape(G_LINE, 3, &more[0]);
+    let n = shape(G_LINE, 2, &next[0]);
+    assert(matrix_is(a, x, "0F1FF0102", s) && rel_crosses(a, x, s) == 1, "two lines cross");
+    assert(matrix_is(a, p, "1010F0102", s) && rel_overlaps(a, p, s) == 1, "two lines share a part");
+    assert(matrix_is(a, m, "1FFF0FFF2", s) && rel_equals(a, m, s) == 1, "a vertex more is the same line");
+    assert(matrix_is(a, n, "FF1F00102", s) && rel_touches(a, n, s) == 1, "end to end");
+    geom_free(a); geom_free(x); geom_free(p); geom_free(m); geom_free(n);
+    rel_scratch_free(s);
+}
+
+test "polygons" {
+    let s = rel_scratch();
+    let o: f64[10] = [0.0, 0.0, 9.0, 1.0, 9.0, 9.0, 0.0, 9.0, 0.0, 0.0];
+    let i: f64[10] = [3.0, 3.0, 6.0, 3.0, 6.0, 6.0, 3.0, 6.0, 3.0, 3.0];
+    let far: f64[10] = [6.0, 6.0, 12.0, 6.0, 12.0, 12.0, 6.0, 12.0, 6.0, 6.0];
+    let cut: f64[4] = [1.0, 4.0, 8.0, 4.0];
+    let g = holed(&o[0], &i[0]);
+    let whole = shape(G_POLYGON, 5, &o[0]);
+    let plug = shape(G_POLYGON, 5, &i[0]);
+    let corner = shape(G_POLYGON, 5, &far[0]);
+    let line = shape(G_LINE, 2, &cut[0]);
+    assert(matrix_is(plug, whole, "2FF1FF212", s) && rel_within(plug, whole, s) == 1, "inside without contact");
+    assert(matrix_is(plug, g, "FF2F1F212", s) && rel_touches(plug, g, s) == 1, "the plug fills the hole");
+    assert(matrix_is(g, whole, "2FF11F2F2", s) && rel_covers(whole, g, s) == 1, "a hole takes away interior");
+    assert(matrix_is(plug, corner, "FF2F01212", s) && rel_touches(plug, corner, s) == 1, "contact in one corner");
+    assert(matrix_is(g, corner, "212101212", s) && rel_overlaps(g, corner, s) == 1, "overlap");
+    assert(matrix_is(line, g, "1010FF212", s) && rel_crosses(line, g, s) == 1, "a line through the hole crosses");
+    assert(rel_contains(whole, line, s) == 1 && rel_contains(g, line, s) == 0, "the hole is not in the polygon");
+    geom_free(g); geom_free(whole); geom_free(plug); geom_free(corner); geom_free(line);
+    rel_scratch_free(s);
+}
+
+fn add_line(g: Geom*, n: usize, xy: f64*) {
+    geom_begin(g, G_LINE);
+    geom_ring(g);
+    for i in 0..n { geom_xy(g, xy[2 * i], xy[2 * i + 1]); }
+    geom_end(g);
+}
+
+fn add_square(g: Geom*, x: f64, y: f64, w: f64) {
+    geom_begin(g, G_POLYGON);
+    geom_ring(g);
+    geom_xy(g, x, y);
+    geom_xy(g, x + w, y);
+    geom_xy(g, x + w, y + w);
+    geom_xy(g, x, y + w);
+    geom_xy(g, x, y);
+    geom_end(g);
+}
+
+test "collections" {
+    let s = rel_scratch();
+    // Two squares side by side: in a collection the shared edge is interior.
+    let two = geom_new();
+    geom_begin(two, G_COLLECTION);
+    add_square(two, 0.0, 0.0, 2.0);
+    add_square(two, 2.0, 0.0, 2.0);
+    geom_end(two);
+    assert(geom_done(two), "valid input");
+    let mid: f64[2] = [2.0, 1.0];
+    let p = shape(G_POINT, 1, &mid[0]);
+    assert(rel_contains(two, p, s) == 1, "a point on the shared edge is in the interior");
+    // Two lines from one point: mod-2 makes their common end interior.
+    let l1: f64[4] = [0.0, 0.0, 1.0, 1.0];
+    let l2: f64[4] = [1.0, 1.0, 2.0, 0.0];
+    let l3: f64[4] = [1.0, 1.0, 1.0, 5.0];
+    let end: f64[2] = [1.0, 1.0];
+    let q = shape(G_POINT, 1, &end[0]);
+    let m = geom_new();
+    geom_begin(m, G_MULTILINE);
+    add_line(m, 2, &l1[0]);
+    add_line(m, 2, &l2[0]);
+    geom_end(m);
+    let k = geom_new();
+    geom_begin(k, G_MULTILINE);
+    add_line(k, 2, &l1[0]);
+    add_line(k, 2, &l2[0]);
+    add_line(k, 2, &l3[0]);
+    geom_end(k);
+    assert(geom_done(m) && geom_done(k), "valid input");
+    assert(rel_contains(m, q, s) == 1, "two line ends: interior");
+    assert(rel_touches(k, q, s) == 1, "three line ends: boundary");
+    geom_free(two); geom_free(p); geom_free(q); geom_free(m); geom_free(k);
+    rel_scratch_free(s);
+}
+
+test "nan_and_infinity" {
+    let s = rel_scratch();
+    let a: f64[6] = [0.0, 1.0, 1.0, 2.0, (f64)INFINITY, 0.0];
+    let b: f64[4] = [0.0, 0.0, 3.0, 5.0];
+    let x = shape(G_LINE, 3, &a[0]);
+    let y = shape(G_LINE, 2, &b[0]);
+    let m: char[16];
+    assert(rel_relate(x, y, &m[0], s) == 2, "an infinite vertex at a contact is an error");
+    assert(rel_relate(y, y, &m[0], s) == 1, "the error does not stay in the scratch");
+    geom_free(x); geom_free(y);
+    rel_scratch_free(s);
+}

@@ -482,6 +482,40 @@ A negative distance can remove the polygon. Then the result has area 0 and no ri
 
 The function returns the area and the number of rings. The rings are in the scratch buffers. A distance of 0, NaN or infinity gives `Err`.
 
+### 10.3 Spatial predicates
+
+`relate/` has the ten OGC predicates (equals, disjoint, intersects, touches, crosses, within, contains, overlaps, covers, covered by), the DE-9IM matrix, and the matrix with a pattern. It accepts all 2D types, also empty, invalid and mixed input. It does not use GEOS.
+
+```zc
+import "relate/relate.zc"
+
+let g = geom_new();
+geom_begin(g, G_POINT);
+geom_ring(g);
+geom_xy(g, 1.0, 2.0);
+geom_end(g);
+if (!geom_done(g)) { /* g.err has the cause */ }
+
+let s = rel_scratch();               // one for each thread, for all calls
+let r = rel_intersects(g, other, s); // 1 true, 0 false, 2 error
+let m: char[16];
+rel_relate(g, other, &m[0], s);      // "0FFFFF212"
+```
+
+The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its errors. The tests compare each call in both argument orders:
+
+| Test | Pairs | Equal results | Mismatches |
+|---|--:|--:|--:|
+| GEOS and JTS test files, and hand-written cases | 4,735 | 197,858 | 0 |
+| Random pairs | 80,000,000 | 3,359,960,192 | 0 |
+| Random pairs with NaN and infinity | 40,000,000 | 1,572,026,850 | 0 |
+
+The random pairs ran on four Linux machines (`farm.sh 80000000 101` and `farm.sh 40000000 102 --nonfinite`). In 2,570,309 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
+
+There is one planned difference, in 59,980 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`PLAN.md`](PLAN.md) has the design and the sources. [`tests/parity/known.md`](tests/parity/known.md) has the decisions.
+
+The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LICENSE-JTS.txt`](relate/LICENSE-JTS.txt)).
+
 ## 11. Zen C findings
 
 The port found four problems in `zc` and one error in its documentation. Each has a workaround. Each is filed in the upstream repository, and still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
@@ -581,7 +615,7 @@ The Zen C README says that `ZC_ROOT` sets the location of the standard library. 
    ./tests.sh
    ```
 
-3. Make sure that each of the four test files ends with `0 test(s) failed`.
+3. Make sure that each test file ends with `0 test(s) failed`.
 4. Make sure that the last line starts with `join: geos, native and raster agree`. This test needs `python3`.
 
 ### 12.5 Run the benchmark
@@ -638,6 +672,9 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
 | `overlay.zc` | Native intersection and relation of two simple polygons (section 10.1). |
 | `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section 10.2). |
+| `relate/` | The spatial predicates (section 10.3). |
+| `tests/test_relate.zc`, `tests/test_robust.zc` | Tests for the spatial predicates and their arithmetic. |
+| `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, and `farm.sh` for more than one machine. |
 | `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section 8.8). |
 | `records.zc` | Reads the data file with `mmap`, and times the passes. Used by `bench.zc` and `join.zc`. |
 | `minmax.h` | Minimum and maximum: a comparison on x86, `fmin` and `fmax` on arm64. The orientation test, without fused multiply-add. |

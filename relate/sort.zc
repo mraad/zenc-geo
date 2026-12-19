@@ -1,0 +1,56 @@
+// The steps of std::sort in libstdc++ for an array of pointers. Where two items are equal,
+// the order depends on the sort, and in a few places the result of GEOS depends on that
+// order: polygon corners with the same direction, and the order of two edges. The reference
+// is GEOS on Linux, which uses libstdc++.
+
+include <string.h>
+
+alias Less = fn*(const void*, const void*) -> bool;
+
+fn swap_items(a: void**, i: usize, j: usize) {
+    let x = a[i];
+    a[i] = a[j];
+    a[j] = x;
+}
+
+// shortcut: no heap sort after 2 log2(n) levels, add it if an input with that many bad splits turns up.
+fn sort_split(a: void**, lo: usize, end: usize, less: Less) {
+    let hi = end;
+    while (hi - lo > 16) {
+        let x = lo + 1;
+        let y = lo + (hi - lo) / 2;
+        let z = hi - 1;
+        let m = x;
+        if (less(a[x], a[y])) { m = less(a[y], a[z]) ? y : (less(a[x], a[z]) ? z : x); }
+        else { m = less(a[x], a[z]) ? x : (less(a[y], a[z]) ? z : y); }
+        swap_items(a, lo, m);
+        let i = lo + 1;
+        let j = hi;
+        while (true) {
+            // The limits matter only if the comparison is not consistent (NaN).
+            while (i < hi && less(a[i], a[lo])) { i += 1; }
+            j -= 1;
+            while (j > lo && less(a[lo], a[j])) { j -= 1; }
+            if (i >= j) { break; }
+            swap_items(a, i, j);
+            i += 1;
+        }
+        sort_split(a, i, hi, less);
+        hi = i;
+    }
+}
+
+fn std_sort(a: void**, n: usize, less: Less) {
+    sort_split(a, 0, n, less);
+    for i in 1..n {
+        let x = a[i];
+        let j = i;
+        if (i < 16 && less(x, a[0])) {
+            memmove(&a[1], &a[0], i * sizeof(void*));
+            j = 0;
+        } else {
+            while (j > 0 && less(x, a[j - 1])) { a[j] = a[j - 1]; j -= 1; }
+        }
+        a[j] = x;
+    }
+}

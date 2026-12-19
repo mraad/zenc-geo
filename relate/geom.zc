@@ -97,6 +97,7 @@ struct Geom {
     elems: Elem*;
     nelems: int;
     celems: int;
+    finite: bool;          // no coordinate is NaN or infinite
     open: int;             // the element that geom_end closes, -1 if none
     err: const char*;      // the first construction error, or NULL
 }
@@ -105,6 +106,7 @@ fn geom_new() -> Geom* {
     let g = (Geom*)calloc(1, sizeof(Geom));
     if (g == NULL) { abort(); }
     g.open = -1;
+    g.finite = true;
     return g;
 }
 
@@ -170,6 +172,7 @@ fn geom_xy(g: Geom*, x: f64, y: f64) {
     g.xs[g.npts] = x;
     g.ys[g.npts] = y;
     g.npts += 1;
+    if (!isfinite(x) || !isfinite(y)) { g.finite = false; }
     g.rings[g.nrings - 1].n += 1;
 }
 

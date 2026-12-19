@@ -1,0 +1,96 @@
+// A static packed tree (STR, Leutenegger et al. 1997) over boxes, with 10 children per
+// node. The order of the nodes is that of GEOS, because two results depend on it: the
+// contact point of two edges of one geometry, and, with infinite coordinates, whether a
+// contact or an error comes first.
+
+import "geom.zc"
+import "sort.zc"
+include <math.h>
+
+def NODE_SIZE: usize = 10;
+
+struct Node {
+    box: Rect;
+    first: usize;    // the children first to end of Tree.nodes; a leaf has end 0
+    end: usize;      // and its item in first
+}
+
+struct Tree {
+    nodes: Node*;    // the leaves, then each level above, and the root last
+    n: usize;
+    cap: usize;
+    leaves: usize;
+    sorted: Node**;  // scratch
+    tmp: Node*;
+    csorted: usize;
+}
+
+fn tree_free(t: Tree*) {
+    free(t.nodes);
+    free(t.sorted);
+    free(t.tmp);
+}
+
+fn tree_clear(t: Tree*) {
+    t.n = 0;
+    t.leaves = 0;
+}
+
+fn tree_push(t: Tree*, box: Rect, first: usize, end: usize) {
+    if (t.n == t.cap) {
+        t.cap = t.cap == 0 ? 64 : 2 * t.cap;
+        t.nodes = (Node*)geom_grow(t.nodes, t.cap * sizeof(Node));
+    }
+    t.nodes[t.n] = Node { box: box, first: first, end: end };
+    t.n += 1;
+}
+
+fn node_less_x(a: const void*, b: const void*) -> bool {
+    let x = (Node*)a;
+    let y = (Node*)b;
+    return x.box.x0 + x.box.x1 < y.box.x0 + y.box.x1;
+}
+
+fn node_less_y(a: const void*, b: const void*) -> bool {
+    let x = (Node*)a;
+    let y = (Node*)b;
+    return x.box.y0 + x.box.y1 < y.box.y0 + y.box.y1;
+}
+
+fn sort_nodes(t: Tree*, from: usize, n: usize, less: Less) {
+    if (n > t.csorted) {
+        t.csorted = t.cap;
+        t.sorted = (Node**)geom_grow(t.sorted, t.csorted * sizeof(Node*));
+        t.tmp = (Node*)geom_grow(t.tmp, t.csorted * sizeof(Node));
+    }
+    for i in 0..n { t.sorted[i] = &t.nodes[from + i]; }
+    std_sort((void**)t.sorted, n, less);
+    for i in 0..n { t.tmp[i] = *t.sorted[i]; }
+    memcpy(&t.nodes[from], t.tmp, n * sizeof(Node));
+}
+
+/// Builds the levels above the leaves that tree_push added.
+fn tree_build(t: Tree*) {
+    t.leaves = t.n;
+    let from: usize = 0;
+    let n = t.n;
+    while (n > 1) {
+        let slices = (usize)ceil(sqrt((f64)((n + NODE_SIZE - 1) / NODE_SIZE)));
+        let size = (n + slices - 1) / slices;
+        sort_nodes(t, from, n, node_less_x);
+        let i = from;
+        while (i < from + n) {
+            let end = i + size < from + n ? i + size : from + n;
+            sort_nodes(t, i, end - i, node_less_y);
+            while (i < end) {
+                let last = i + NODE_SIZE < end ? i + NODE_SIZE : end;
+                let box = t.nodes[i].box;
+                for k in i + 1..last { box_join(&box, t.nodes[k].box); }
+                tree_push(t, box, i, last);
+                i = last;
+            }
+        }
+        from += n;
+        n = t.n - from;
+    }
+}

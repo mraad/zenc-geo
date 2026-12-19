@@ -1,0 +1,147 @@
+// Where the edges meet: finds the nodes and raises the cells that follow from them.
+// The rules are those of RelateSegmentString, EdgeSegmentIntersector and TopologyComputer
+// in JTS (relate/LICENSE-JTS.txt).
+
+import "geom.zc"
+import "robust.zc"
+import "node.zc"
+import "locate.zc"
+import "index.zc"
+
+// One line or ring, without repeated points. Shells turn clockwise and holes
+// counter-clockwise, so the interior is always on the right.
+struct Str {
+    first: usize;    // in Edges.pts
+    n: usize;
+    side: int;
+    area: bool;
+    id: int;
+    ring: int;
+    poly: int;
+    closed: bool;
+}
+
+struct SegRef {
+    str: int;
+    i: usize;        // the segment goes from point i to i + 1 of Edges.pts
+}
+
+// Consecutive segments that go into the same quadrant. They cannot meet each other, and the
+// box of any part of a chain is the box of its two ends.
+struct Chain {
+    str: int;
+    first: usize;    // the points first to last of Edges.pts
+    last: usize;
+    box: Rect;
+}
+
+struct Edges {
+    pts: Pt*;
+    npts: usize;
+    cpts: usize;
+    strs: Str*;
+    nstrs: usize;
+    cstrs: usize;
+    chains: Chain*;  // the chains of A, then those of B, that meet the common box
+    nchains: usize;
+    cchains: usize;
+    tree: Tree;      // over the chains; a leaf holds the index of its chain
+    secs: Sec*;
+    nsecs: usize;
+    csecs: usize;
+    star: Star;
+}
+
+fn edges_free(e: Edges*) {
+    free(e.pts);
+    free(e.strs);
+    free(e.chains);
+    tree_free(&e.tree);
+    free(e.secs);
+    star_free(&e.star);
+}
+
+fn grow_to(a: void*, n: usize, cap: usize*, size: usize) -> void* {
+    if (n < *cap) { return a; }
+    *cap = *cap == 0 ? 64 : 2 * *cap;
+    return geom_grow(a, *cap * size);
+}
+
+fn turn(a: Pt, b: Pt) -> int {
+    if (b.x >= a.x) { return b.y >= a.y ? 0 : 3; }
+    return b.y >= a.y ? 1 : 2;
+}
+
+/// Adds the lines and rings of one geometry that meet the box.
+fn edges_add(e: Edges*, s: Side*, side: int, box: Rect) {
+    let g = s.g;
+    for i in 0..g.nelems {
+        let el = &g.elems[i];
+        let area = el.kind == G_POLYGON;
+        if (el.empty || !(area || is_line(el.kind)) || !box_meets(box, el.box)) { continue; }
+        let poly = -1;
+        if (area) { poly = is_polygonal(g, i) ? i : el.parent; }
+        for r in el.ring0..el.ring0 + el.nrings {
+            let ring = g.rings[r];
+            if (ring.n == 0 || (area && !box_meets(box, ring.box))) { continue; }
+            let first = e.npts;
+            push_ring(&e.pts, &e.npts, &e.cpts, g, r, area, r == el.ring0);
+            let n = e.npts - first;
+            e.strs = (Str*)grow_to(e.strs, e.nstrs, &e.cstrs, sizeof(Str));
+            e.strs[e.nstrs] = Str {
+                first: first, n: n, side: side, area: area, id: i, ring: area ? r - el.ring0 : -1,
+                poly: poly, closed: pt_eq(e.pts[first], e.pts[first + n - 1])
+            };
+            let from = first;
+            // A line or ring with one distinct point has no segment, but it is a leaf too.
+            for k in (n == 1 ? first : first + 1)..first + n {
+                if (k + 1 < first + n && turn(e.pts[k - 1], e.pts[k]) == turn(e.pts[k], e.pts[k + 1])) { continue; }
+                let a = e.pts[from];
+                let b = e.pts[k];
+                let c = Rect {
+                    x0: a.x < b.x ? a.x : b.x, y0: a.y < b.y ? a.y : b.y,
+                    x1: a.x < b.x ? b.x : a.x, y1: a.y < b.y ? b.y : a.y
+                };
+                if (box_meets(box, c)) {
+                    e.chains = (Chain*)grow_to(e.chains, e.nchains, &e.cchains, sizeof(Chain));
+                    e.chains[e.nchains] = Chain { str: (int)e.nstrs, first: from, last: k, box: c };
+                    e.nchains += 1;
+                }
+                from = k;
+            }
+            e.nstrs += 1;
+        }
+    }
+}
+
+/// True if the point belongs to this segment and not to the next one.
+fn owns_point(e: Edges*, u: SegRef, p: Pt) -> bool {
+    if (pt_eq(p, e.pts[u.i])) { return true; }
+    if (!pt_eq(p, e.pts[u.i + 1])) { return true; }
+    let t = &e.strs[u.str];
+    return !t.closed && u.i + 2 == t.first + t.n;
+}
+
+fn make_section(e: Edges*, u: SegRef, p: Pt) -> Sec {
+    let t = &e.strs[u.str];
+    let last = t.first + t.n - 1;
+    let a = e.pts[u.i];
+    let b = e.pts[u.i + 1];
+    let on_a = pt_eq(a, p);
+    let on_b = pt_eq(b, p);
+    let s = Sec {
+        p: p, v0: a, v1: b, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: (int)e.nsecs, area: t.area,
+        at_vertex: on_a || on_b, has0: true, has1: true
+    };
+    if (on_a) {
+        if (u.i > t.first) { s.v0 = e.pts[u.i - 1]; }
+        else if (t.closed) { s.v0 = e.pts[last - 1]; }
+        else { s.has0 = false; }
+    }
+    if (on_b) {
+        if (u.i + 1 < last) { s.v1 = e.pts[u.i + 2]; }
+        else if (t.closed) { s.v1 = e.pts[t.first + 1]; }
+        else { s.has1 = false; }
+    }
+    return s;
+}

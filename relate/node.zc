@@ -1,0 +1,304 @@
+// The topology at one point. A "section" is the part of a line or ring that passes through
+// the point. All sections at the point give the edges around it, in angle order, with the
+// location of each geometry on the left, on the right and on the edge.
+//
+// The rules are those of NodeSection, PolygonNodeConverter, RelateNode, RelateEdge and
+// PolygonNodeTopology in JTS (relate/LICENSE-JTS.txt).
+
+import "robust.zc"
+import "sort.zc"
+import "nanset.zc"
+
+struct Sec {
+    p: Pt;
+    v0: Pt;          // the vertex before and after p on the line or ring
+    v1: Pt;
+    id: int;         // the element, the ring in it, and the polygonal element (-1 for lines)
+    ring: int;
+    poly: int;
+    side: int;       // 0 for A, 1 for B
+    seq: int;        // the order in which the sections were found
+    area: bool;
+    at_vertex: bool; // p is a vertex here, not a point inside a segment
+    has0: bool;      // false past the end of an open line
+    has1: bool;
+}
+
+// An edge direction at the node. loc holds left, on and right for A, then for B.
+struct Dir {
+    d: Pt;
+    loc: int[6];
+    dim: int[2];
+}
+
+struct Star {
+    p: Pt;
+    dirs: Dir*;
+    n: int;
+    cap: int;
+    sorted: Sec**;   // scratch for one polygon
+    csorted: int;
+    tmp: Sec*;
+    ctmp: int;
+}
+
+fn star_free(t: Star*) {
+    free(t.dirs);
+    free(t.sorted);
+    free(t.tmp);
+}
+
+/// The order of GEOS for the sections of one node: A before B, then dimension, element, ring
+/// and the two vertices.
+fn sec_cmp(a: Sec*, b: Sec*) -> int {
+    if (a.side != b.side) { return a.side - b.side; }
+    if (a.area != b.area) { return a.area ? 1 : -1; }
+    if (a.id != b.id) { return a.id < b.id ? -1 : 1; }
+    if (a.ring != b.ring) { return a.ring < b.ring ? -1 : 1; }
+    if (a.has0 != b.has0) { return a.has0 ? 1 : -1; }
+    let c = a.has0 ? pt_cmp(a.v0, b.v0) : 0;
+    if (c != 0) { return c; }
+    if (a.has1 != b.has1) { return a.has1 ? 1 : -1; }
+    return a.has1 ? pt_cmp(a.v1, b.v1) : 0;
+}
+
+/// All sections by point, and then in the order of sec_cmp.
+fn sec_cmp_c(x: const void*, y: const void*) -> int {
+    let a = (Sec*)x;
+    let b = (Sec*)y;
+    let c = pt_cmp(a.p, b.p);
+    return c != 0 ? c : sec_cmp(a, b);
+}
+
+fn sec_found_c(x: const void*, y: const void*) -> int {
+    let a = (Sec*)x;
+    let b = (Sec*)y;
+    let c = pt_cmp(a.p, b.p);
+    return c != 0 ? c : a.seq - b.seq;
+}
+
+fn sec_less(a: const void*, b: const void*) -> bool {
+    return sec_cmp((Sec*)a, (Sec*)b) < 0;
+}
+
+fn star_reserve(t: Star*, n: int) {
+    if (n <= t.csorted) { return; }
+    t.csorted = 2 * n;
+    t.sorted = (Sec**)realloc(t.sorted, (usize)t.csorted * sizeof(Sec*));
+    if (t.sorted == NULL) { abort(); }
+}
+
+/// Sorts the n sections of one node, which are in the order of `seq`. A NaN vertex is equal
+/// to every other one, so the order then depends on the sort, as in GEOS.
+fn sort_found(t: Star*, s: Sec*, n: int) {
+    star_reserve(t, n);
+    if (n > t.ctmp) {
+        t.ctmp = 2 * n;
+        t.tmp = (Sec*)realloc(t.tmp, (usize)t.ctmp * sizeof(Sec));
+        if (t.tmp == NULL) { abort(); }
+    }
+    for i in 0..n { t.sorted[i] = &s[i]; }
+    std_sort((void**)t.sorted, (usize)n, sec_less);
+    for i in 0..n { t.tmp[i] = *t.sorted[i]; }
+    memcpy(s, t.tmp, (usize)n * sizeof(Sec));
+}
+
+fn quadrant(o: Pt, p: Pt) -> int {
+    let dx: f64 = p.x - o.x;
+    let dy: f64 = p.y - o.y;
+    if (dx == 0.0 && dy == 0.0) { g_rel_fail = true; }
+    if (dx >= 0.0) { return dy >= 0.0 ? 0 : 3; }
+    return dy >= 0.0 ? 1 : 2;
+}
+
+/// Compares the angles of o->p and o->q, counter-clockwise from the positive x axis.
+fn angle_cmp(o: Pt, p: Pt, q: Pt) -> int {
+    let a = quadrant(o, p);
+    let b = quadrant(o, q);
+    if (a != b) { return a > b ? 1 : -1; }
+    return orient(o, q, p);
+}
+
+/// 1 if o->p is between the two directions, -1 if not, 0 if it is equal to one of them.
+fn between(o: Pt, p: Pt, lo: Pt, hi: Pt) -> int {
+    let a = angle_cmp(o, p, lo);
+    if (a == 0) { return 0; }
+    let b = angle_cmp(o, p, hi);
+    if (b == 0) { return 0; }
+    return a > 0 && b < 0 ? 1 : -1;
+}
+
+/// True if the paths a0-o-a1 and b0-o-b1 cross at o.
+fn paths_cross(o: Pt, a0: Pt, a1: Pt, b0: Pt, b1: Pt) -> bool {
+    let swap = angle_cmp(o, a0, a1) > 0;
+    let lo: Pt = swap ? a1 : a0;
+    let hi: Pt = swap ? a0 : a1;
+    let x = between(o, b0, lo, hi);
+    if (x == 0) { return false; }
+    let y = between(o, b1, lo, hi);
+    return y != 0 && x != y;
+}
+
+fn star_start(t: Star*, p: Pt) {
+    t.p = p;
+    t.n = 0;
+}
+
+fn dir_fill(e: Dir*, side: int, l: int, on: int, r: int) {
+    e.loc[3 * side] = l;
+    e.loc[3 * side + 1] = on;
+    e.loc[3 * side + 2] = r;
+}
+
+/// Adds one edge, or merges it with the edge in the same direction. `fwd` is for an area:
+/// the edge leaves the node along the ring, so the interior is on its right.
+/// Returns the index, with bit 30 set if the edge is new. -1 if there is no edge.
+fn star_edge(t: Star*, side: int, has: bool, d: Pt, area: bool, fwd: bool) -> int {
+    if (!has || pt_eq(t.p, d)) { return -1; }
+    let on = area ? LOC_BOUNDARY : LOC_INTERIOR;
+    let l = area && !fwd ? LOC_INTERIOR : LOC_EXTERIOR;
+    let r = area && fwd ? LOC_INTERIOR : LOC_EXTERIOR;
+    let dim = area ? 2 : 1;
+    let at = t.n;
+    for i in 0..t.n {
+        let e = &t.dirs[i];
+        let c = angle_cmp(t.p, e.d, d);
+        if (c == 0) {
+            if (e.dim[side] < 0) {
+                e.dim[side] = dim;
+                dir_fill(e, side, l, on, r);
+                return i;
+            }
+            if (area && e.dim[side] == 1) { e.dim[side] = 2; e.loc[3 * side + 1] = LOC_BOUNDARY; }
+            if (e.loc[3 * side] != LOC_INTERIOR) { e.loc[3 * side] = l; }
+            if (e.loc[3 * side + 2] != LOC_INTERIOR) { e.loc[3 * side + 2] = r; }
+            return i;
+        }
+        if (c == 1) { at = i; break; }
+    }
+    if (t.n == t.cap) {
+        t.cap = t.cap == 0 ? 16 : 2 * t.cap;
+        t.dirs = (Dir*)realloc(t.dirs, (usize)t.cap * sizeof(Dir));
+        if (t.dirs == NULL) { abort(); }
+    }
+    memmove(&t.dirs[at + 1], &t.dirs[at], (usize)(t.n - at) * sizeof(Dir));
+    t.n += 1;
+    let e = &t.dirs[at];
+    e.d = d;
+    e.dim[side] = dim;
+    e.dim[1 - side] = -1;
+    dir_fill(e, side, l, on, r);
+    dir_fill(e, 1 - side, -1, -1, -1);
+    return at | NEW_EDGE;
+}
+
+def NEW_EDGE: int = 1073741824;
+
+fn star_inside(t: Star*, i: int, side: int) {
+    dir_fill(&t.dirs[i], side, LOC_INTERIOR, LOC_INTERIOR, LOC_INTERIOR);
+}
+
+/// Adds the two edges of a section. The edges between them lie inside the area.
+fn star_section(t: Star*, side: int, area: bool, has0: bool, v0: Pt, has1: bool, v1: Pt) {
+    let a = star_edge(t, side, has0, v0, area, false);
+    let b = star_edge(t, side, has1, v1, area, true);
+    if (!area) { return; }
+    if (a < 0 || b < 0) { g_rel_fail = true; return; }
+    a = a & (NEW_EDGE - 1);
+    if (b >= NEW_EDGE) {
+        b = b - NEW_EDGE;
+        if (b <= a) { a += 1; }
+    }
+    let i = (a + 1) % t.n;
+    while (i != b) {
+        star_inside(t, i, side);
+        i = (i + 1) % t.n;
+    }
+    let prev = (a + t.n - 1) % t.n;
+    if (t.dirs[prev].loc[3 * side] == LOC_INTERIOR) { star_inside(t, a, side); }
+    let next = (b + 1) % t.n;
+    if (t.dirs[next].loc[3 * side + 2] == LOC_INTERIOR) { star_inside(t, b, side); }
+}
+
+fn corner_less(a: const void*, b: const void*) -> bool {
+    let x = (Sec*)a;
+    let y = (Sec*)b;
+    return angle_cmp(x.p, x.v0, y.v0) < 0;
+}
+
+/// Adds n sections of one polygon. Rings that meet at the node are joined, so that each
+/// added section encloses a part of the interior.
+fn star_polygon(t: Star*, s: Sec*, n: int) {
+    star_reserve(t, n);
+    let a = t.sorted;
+    for i in 0..n { a[i] = &s[i]; }
+    // On invalid input two corners can have the same angle, and then the order matters.
+    std_sort((void**)a, (usize)n, corner_less);
+    let m = 1;
+    for i in 1..n {
+        if (sec_cmp(a[m - 1], a[i]) != 0) { a[m] = a[i]; m += 1; }
+    }
+    let side = s.side;
+    if (m == 1) {
+        star_section(t, side, true, a[0].has0, a[0].v0, a[0].has1, a[0].v1);
+        return;
+    }
+    let shell = 0;
+    while (shell < m && a[shell].ring != 0) { shell += 1; }
+    if (shell == m) {
+        // Only holes: the interior is between each hole and the next one.
+        for i in 0..m {
+            let k = (i + 1) % m;
+            star_section(t, side, true, a[i].has0, a[i].v0, a[k].has1, a[k].v1);
+        }
+        return;
+    }
+    let i = shell;
+    while (true) {
+        let from = a[i];
+        let in = a[i];
+        i = (i + 1) % m;
+        while (a[i].ring != 0) {
+            star_section(t, side, true, in.has0, in.v0, a[i].has1, a[i].v1);
+            in = a[i];
+            i = (i + 1) % m;
+        }
+        star_section(t, side, true, in.has0, in.v0, from.has1, from.v1);
+        if (i == shell) { break; }
+    }
+}
+
+/// All edges around a node from its n sections, which are sorted by sec_cmp.
+fn star_build(t: Star*, s: Sec*, n: int) {
+    star_start(t, s.p);
+    let i = 0;
+    while (i < n) {
+        let k = i + 1;
+        if (s[i].area) {
+            while (k < n && s[k].side == s[i].side && s[k].id == s[i].id) { k += 1; }
+        }
+        if (k - i > 1) { star_polygon(t, &s[i], k - i); }
+        else { star_section(t, s[i].side, s[i].area, s[i].has0, s[i].v0, s[i].has1, s[i].v1); }
+        i = k;
+    }
+}
+
+/// Fills the locations that are still unknown for one geometry. `inside`: the node lies in
+/// the interior of its area.
+fn star_finish(t: Star*, side: int, inside: bool) {
+    if (inside) {
+        for i in 0..t.n { star_inside(t, i, side); }
+        return;
+    }
+    let first = 0;
+    while (first < t.n && t.dirs[first].dim[side] < 0) { first += 1; }
+    if (first == t.n) { g_rel_fail = true; return; }
+    let cur = t.dirs[first].loc[3 * side];
+    for k in 1..t.n {
+        let e = &t.dirs[(first + k) % t.n];
+        for c in 3 * side..3 * side + 3 {
+            if (e.loc[c] < 0) { e.loc[c] = cur; }
+        }
+        cur = e.loc[3 * side];
+    }
+}
