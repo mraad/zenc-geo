@@ -1,0 +1,512 @@
+// Compares the relate engine with GEOS, call by call (PLAN.md, section 5).
+//
+//     parity [--as native|geos|planted] [--show N] <cases file>
+//     parity [--as ...] --fuzz N --seed S [--from I] [--nonfinite] [--dump FILE]
+//
+// Each case runs in a child process. If a call crashes, the parent records CRASH for that
+// call and starts a new child, which continues with the next call. A call that takes too
+// long is a HANG, which is always a mismatch.
+// The exit code is 0 only if there is no mismatch.
+
+import "oracle.zc"
+import "fuzz.zc"
+
+include <unistd.h>
+include <signal.h>
+include <sys/mman.h>
+include <sys/wait.h>
+
+def GEOS_PINNED: const char* = "3.15.1";
+def HANG_SECONDS: int = 20;   // for one GEOS call and one of ours
+
+def AS_NATIVE: int = 0;
+def AS_GEOS: int = 1;      // GEOS on both sides; the second side goes through Geom
+def AS_PLANTED: int = 2;   // as AS_GEOS, with one wrong predicate and one crash
+
+// What the child is doing, for the parent to read after a crash.
+def AT_BUILD: int = 0;
+def AT_GEOS: int = 1;
+def AT_NATIVE: int = 2;
+def AT_TALLY: int = 3;
+
+struct Case {
+    name: char*;
+    a: char*;
+    b: char*;
+    want: char*;     // results that the XML file states: "op dir arg3 bool;..."
+}
+
+// Shared by the parent and its children.
+struct Run {
+    i: usize;
+    at: int;
+    k: int;                 // call index: op, plus NOPS for (B, A)
+    geos: int[42];
+    ours: int[42];
+    match_: u64;
+    mismatch: u64;
+    explained: u64;
+    unsupported: u64;
+    geos_self: u64;
+    xml_diff: u64;
+    skipped: u64;
+    shown: int;
+    hash: u64;              // of every GEOS result, to compare two runs
+}
+
+let g_run: Run*;
+let g_cases: Case*;
+let g_ncases: usize;
+let g_as: int;
+let g_show: int = 20;
+let g_seed: u64;
+let g_from: u64;
+let g_nonfinite: bool;
+let g_dump: FILE*;      // --dump: every GEOS result, to compare two machines
+
+// The relate engine under test. PLAN.md phase 3 replaces this stub.
+fn native_call(_op: int, _a: Geom*, _b: Geom*) -> int {
+    return R_UNSUPPORTED;
+}
+
+fn ours_call(ctx: GEOSContextHandle_t, op: int, a: Geom*, b: Geom*) -> int {
+    if (g_as == AS_NATIVE) { return native_call(op, a, b); }
+    let ga = geos_from_geom(ctx, a);
+    let gb = geos_from_geom(ctx, b);
+    let o = op;
+    if (g_as == AS_PLANTED) {
+        if (op == OP_WITHIN) { o = OP_COVEREDBY; }
+        if (op == OP_CROSSES && g_run.i == 3) { abort(); }
+    }
+    let r = geos_call(ctx, o, ga, gb);
+    GEOSGeom_destroy_r(ctx, ga);
+    GEOSGeom_destroy_r(ctx, gb);
+    return r;
+}
+
+fn load(ctx: GEOSContextHandle_t, text: const char*) -> GEOSGeometry* {
+    if (text[0] == '0') { return GEOSGeomFromHEX_buf_r(ctx, (u8*)text, strlen(text)); }
+    return geos_from_wkt(ctx, text);
+}
+
+fn pattern_ok(code: int, pat: const char*) -> bool {
+    let m: char[16];
+    result_text(code, &m[0]);
+    for i in 0..9 {
+        let p = pat[i];
+        if (p == '*' || p == m[i] || (p == 'T' && m[i] != 'F')) { continue; }
+        return false;
+    }
+    return true;
+}
+
+fn print_case(a: Geom*, b: Geom*) {
+    printf("    A: ");
+    wkt_elem(stdout, a, 0, true);
+    printf("\n    B: ");
+    wkt_elem(stdout, b, 0, true);
+    printf("\n");
+}
+
+fn show_header(what: const char*, a: Geom*, b: Geom*) -> bool {
+    g_run.shown += 1;
+    if (g_run.shown > g_show) { return false; }
+    if (g_cases != NULL) { printf("%s %s\n", what, g_cases[g_run.i].name); }
+    else { printf("%s fuzz --seed %lu --from %lu\n", what, (c_ulong)g_seed, (c_ulong)(g_from + (u64)g_run.i)); }
+    print_case(a, b);
+    return true;
+}
+
+/// True if both results are decided and the two GEOS calls must agree but do not.
+fn clash(x: int, y: int) -> bool {
+    return x < R_ERROR && y < R_ERROR && x != y;
+}
+
+/// The name of a rule that the GEOS results break among themselves, or NULL.
+fn self_check(g: int*) -> const char* {
+    let ab = g[OP_RELATE];
+    let ba = g[NOPS + OP_RELATE];
+    if (ab >= R_MATRIX && ba >= R_MATRIX) {
+        let m: char[16];
+        let t: char[16];
+        result_text(ab, &m[0]);
+        result_text(ba, &t[0]);
+        for i in 0..9 { if (m[i] != t[(i % 3) * 3 + i / 3]) { return "the matrix of (B, A) is not the transpose"; } }
+    }
+    if (g[OP_INTERSECTS] < R_ERROR && g[OP_DISJOINT] < R_ERROR && g[OP_INTERSECTS] == g[OP_DISJOINT]) { return "intersects and disjoint are equal"; }
+    if (clash(g[OP_WITHIN], g[NOPS + OP_CONTAINS]) || clash(g[OP_CONTAINS], g[NOPS + OP_WITHIN])) { return "within is not contains of (B, A)"; }
+    if (clash(g[OP_COVEREDBY], g[NOPS + OP_COVERS]) || clash(g[OP_COVERS], g[NOPS + OP_COVEREDBY])) { return "coveredBy is not covers of (B, A)"; }
+    let sym: int[6] = [OP_INTERSECTS, OP_DISJOINT, OP_EQUALS, OP_TOUCHES, OP_CROSSES, OP_OVERLAPS];
+    for s in 0..6 { if (clash(g[sym[s]], g[NOPS + sym[s]])) { return "a symmetric predicate depends on the order"; } }
+    for d in 0..2 {
+        let r = g + d * NOPS;
+        let m = r[OP_RELATE];
+        if (m < R_MATRIX) { continue; }
+        if (clash(r[OP_DISJOINT], pattern_ok(m, "FF*FF****") ? 1 : 0)) { return "disjoint is not the matrix"; }
+        let within = pattern_ok(m, "T*F**F***");
+        let contains = pattern_ok(m, "T*****FF*");
+        if (clash(r[OP_WITHIN], within ? 1 : 0)) { return "within is not the matrix"; }
+        if (clash(r[OP_CONTAINS], contains ? 1 : 0)) { return "contains is not the matrix"; }
+        let cb = within || pattern_ok(m, "*TF**F***") || pattern_ok(m, "**FT*F***") || pattern_ok(m, "**F*TF***");
+        let cv = contains || pattern_ok(m, "*T****FF*") || pattern_ok(m, "***T**FF*") || pattern_ok(m, "****T*FF*");
+        if (clash(r[OP_COVEREDBY], cb ? 1 : 0)) { return "coveredBy is not the matrix"; }
+        if (clash(r[OP_COVERS], cv ? 1 : 0)) { return "covers is not the matrix"; }
+        let touches = pattern_ok(m, "FT*******") || pattern_ok(m, "F**T*****") || pattern_ok(m, "F***T****");
+        if (clash(r[OP_TOUCHES], touches ? 1 : 0)) { return "touches is not the matrix"; }
+        if (!pattern_ok(m, "FFFFFFFF2") && clash(r[OP_EQUALS], pattern_ok(m, "T*F**FFF*") ? 1 : 0)) { return "equals is not the matrix"; }
+        for p in 0..7 { if (clash(r[OP_PATTERN + p], pattern_ok(m, g_patterns[p]) ? 1 : 0)) { return "a pattern is not the matrix"; } }
+    }
+    return NULL;
+}
+
+/// Counts the results that the XML file states and GEOS does not give.
+fn xml_check(want: char*, g: int*, a: Geom*, b: Geom*) {
+    let op: char[32];
+    let arg: char[32];
+    let dir = 0;
+    let val = 0;
+    let used: int = 0;
+    let p = want;
+    while (sscanf(p, "%31s %d %31s %d;%n", &op[0], &dir, &arg[0], &val, &used) == 4) {
+        p = p + used;
+        let r = -1;
+        for o in 0..11 { if (strcmp(&op[0], g_op_names[o]) == 0) { r = g[dir * NOPS + o]; } }
+        if (strcmp(&op[0], "relate") == 0 && r >= R_MATRIX) { r = pattern_ok(r, &arg[0]) ? 1 : 0; }
+        if (r == val) { continue; }
+        g_run.xml_diff += 1;
+        let t: char[16];
+        result_text(r, &t[0]);
+        if (show_header("XML-DIFF", a, b)) {
+            printf("    %s%s %s: the file says %s, GEOS says %s\n", &op[0], dir == 1 ? " (B, A)" : "", &arg[0], val == 1 ? "true" : "false", &t[0]);
+        }
+    }
+}
+
+/// `g` without element `se`, ring `sr` or vertex `sp` (-1 keeps all), and with coordinates
+/// rounded if `round_xy` is set. NULL if that is not a valid geometry.
+fn reduced(g: Geom*, se: int, sr: int, sp: isize, round_xy: bool) -> Geom* {
+    let out = geom_new();
+    let open: int[64];
+    let depth = 0;
+    let e = 0;
+    while (e < g.nelems) {
+        while (depth > 0 && g.elems[open[depth - 1]].end <= e) { geom_end(out); depth -= 1; }
+        if (e == se || depth == 64) { e = g.elems[e].end; continue; }
+        let el = g.elems[e];
+        geom_begin(out, el.kind);
+        for r in el.ring0..el.ring0 + el.nrings {
+            if (r == sr) { continue; }
+            geom_ring(out);
+            let ring = g.rings[r];
+            for i in ring.first..ring.first + ring.n {
+                if ((isize)i == sp) { continue; }
+                geom_xy(out, round_xy ? rint(g.xs[i]) : g.xs[i], round_xy ? rint(g.ys[i]) : g.ys[i]);
+            }
+        }
+        open[depth] = e;
+        depth += 1;
+        e += 1;
+    }
+    while (depth > 0) { geom_end(out); depth -= 1; }
+    if (geom_done(out)) { return out; }
+    geom_free(out);
+    return NULL;
+}
+
+/// True if call `k` still differs for (a, b). It runs in its own process: it may crash.
+fn differs(k: int, a: Geom*, b: Geom*) -> bool {
+    fflush(stdout);
+    let pid: int = fork();
+    if (pid == 0) {
+        alarm(2);
+        let ctx = geos_init();
+        let op = k % NOPS;
+        let p = k >= NOPS ? b : a;
+        let q = k >= NOPS ? a : b;
+        let y = ours_call(ctx, op, p, q);
+        _exit(geos_call(ctx, op, geos_from_geom(ctx, p), geos_from_geom(ctx, q)) != y ? 10 : 0);
+    }
+    let st: int = 0;
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) && WEXITSTATUS(st) == 10;
+}
+
+/// Removes parts of both geometries while call `k` still differs, then prints the result
+/// as a line for cases/regress.txt.
+fn shrink(k: int, a0: Geom*, b0: Geom*) {
+    let gs: Geom*[2] = [a0, b0];
+    if (!differs(k, a0, b0)) { return; }
+    let again = true;
+    while (again) {
+        again = false;
+        for s in 0..2 {
+            let step = 0;
+            while (true) {
+                let g = gs[s];
+                let i = step;
+                let t: Geom* = NULL;
+                if (i < g.nelems - 1) { t = reduced(g, i + 1, -1, -1, false); }
+                else {
+                    i -= g.nelems - 1;
+                    if (i < g.nrings) { t = reduced(g, -1, i, -1, false); }
+                    else {
+                        i -= g.nrings;
+                        if (i < (int)g.npts) { t = reduced(g, -1, -1, (isize)i, false); }
+                        else if (i == (int)g.npts) { t = reduced(g, -1, -1, -1, true); }
+                        else { break; }
+                    }
+                }
+                step += 1;
+                if (t == NULL) { continue; }
+                let smaller = t.nelems < g.nelems || t.nrings < g.nrings || t.npts < g.npts
+                    || memcmp(t.xs, g.xs, g.npts * sizeof(f64)) != 0 || memcmp(t.ys, g.ys, g.npts * sizeof(f64)) != 0;
+                if (smaller && differs(k, s == 0 ? t : gs[0], s == 1 ? t : gs[1])) {
+                    gs[s] = t;
+                    again = true;
+                    step -= 1;
+                } else {
+                    geom_free(t);
+                }
+            }
+        }
+    }
+    printf("    smaller: %s\t", op_name(k % NOPS));
+    wkt_elem(stdout, gs[0], 0, true);
+    printf("\t");
+    wkt_elem(stdout, gs[1], 0, true);
+    printf("\n");
+}
+
+fn tally(a: Geom*, b: Geom*) {
+    let first = -1;
+    let shown = false;
+    for k in 0..2 * NOPS {
+        let x = g_run.geos[k];
+        let y = g_run.ours[k];
+        g_run.hash = (g_run.hash ^ (u64)(x + 1)) * 0x100000001B3;
+        if (y == R_UNSUPPORTED) { g_run.unsupported += 1; continue; }
+        if (x == y && x != R_CRASH && x != R_HANG) { g_run.match_ += 1; continue; }
+        // Decision in known.md: where GEOS crashes, an error is the correct answer.
+        if (x == R_CRASH && (y == R_ERROR || g_as != AS_NATIVE)) { g_run.explained += 1; continue; }
+        g_run.mismatch += 1;
+        if (!shown) { shown = show_header("MISMATCH", a, b); }
+        if (first < 0 && x != R_CRASH && y != R_CRASH) { first = k; }
+        if (shown) {
+            let tx: char[16];
+            let ty: char[16];
+            result_text(x, &tx[0]);
+            result_text(y, &ty[0]);
+            printf("    %s%s: GEOS %s, ours %s\n", op_name(k % NOPS), k >= NOPS ? " (B, A)" : "", &tx[0], &ty[0]);
+        }
+    }
+    if (g_dump != NULL) {
+        fprintf(g_dump, "%zu", g_run.i + (usize)g_from);
+        for k in 0..2 * NOPS {
+            let t: char[16];
+            result_text(g_run.geos[k], &t[0]);
+            fprintf(g_dump, " %s", &t[0]);
+        }
+        fprintf(g_dump, "\t");
+        wkt_elem(g_dump, a, 0, true);
+        fprintf(g_dump, "\t");
+        wkt_elem(g_dump, b, 0, true);
+        fprintf(g_dump, "\n");
+        fflush(g_dump);
+    }
+    alarm(0);
+    if (shown && first >= 0) { shrink(first, a, b); }
+    let why = self_check(&g_run.geos[0]);
+    if (why != NULL) {
+        g_run.geos_self += 1;
+        if (show_header("GEOS-SELF", a, b)) { printf("    %s\n", why); }
+    }
+    if (g_cases != NULL) { xml_check(g_cases[g_run.i].want, &g_run.geos[0], a, b); }
+}
+
+/// True if the copy that went through Geom is the same geometry, bit for bit.
+fn same_copy(ctx: GEOSContextHandle_t, g: Geom*, want: const GEOSGeometry*) -> bool {
+    // Geom is 2D, and GEOS also compares the dimensions.
+    if (GEOSHasZ_r(ctx, want) == (char)1 || GEOSHasM_r(ctx, want) == (char)1) { return true; }
+    let c = geos_from_geom(ctx, g);
+    let same = GEOSEqualsIdentical_r(ctx, c, want) == (char)1;
+    GEOSGeom_destroy_r(ctx, c);
+    return same;
+}
+
+/// Both geometries of the current case. False if GEOS refuses one of them.
+fn build(ctx: GEOSContextHandle_t, a: Geom**, b: Geom**, ga: GEOSGeometry**, gb: GEOSGeometry**) -> bool {
+    if (g_cases == NULL) {
+        fuzz_pair(g_seed, g_from + (u64)g_run.i, g_nonfinite, a, b);
+        *ga = geos_from_geom(ctx, *a);
+        *gb = geos_from_geom(ctx, *b);
+        let refused = *ga == NULL || *gb == NULL;
+        if (refused != !(geom_done(*a) && geom_done(*b))) {
+            g_run.mismatch += 1;
+            show_header("MISMATCH (construction)", *a, *b);
+        }
+        return !refused;
+    }
+    let c = g_cases[g_run.i];
+    *ga = load(ctx, c.a);
+    *gb = load(ctx, c.b);
+    if (*ga == NULL || *gb == NULL) {
+        printf("REFUSED %s: %s\n", c.name, geos_lasterr());
+        return false;
+    }
+    if (GEOSGeomTypeId_r(ctx, *ga) > G_COLLECTION || GEOSGeomTypeId_r(ctx, *gb) > G_COLLECTION) { return false; }
+    *a = geom_from_geos(ctx, *ga);
+    *b = geom_from_geos(ctx, *gb);
+    if (!geom_done(*a) || !geom_done(*b)) {
+        g_run.mismatch += 1;
+        printf("MISMATCH %s: GEOS accepts the input, Geom says %s\n", c.name, (*a).err != NULL ? (*a).err : (*b).err);
+        return false;
+    }
+    if (g_as != AS_NATIVE) {
+        if (!same_copy(ctx, *a, *ga) || !same_copy(ctx, *b, *gb)) {
+            g_run.mismatch += 1;
+            show_header("MISMATCH (copy)", *a, *b);
+        }
+    }
+    return true;
+}
+
+/// The child: runs cases until the end. `resume` keeps the results of the current case.
+fn child(n: usize, resume: bool) {
+    let ctx = geos_init();
+    let keep = resume;
+    while (g_run.i < n) {
+        alarm((c_uint)HANG_SECONDS);
+        if (!keep) { for k in 0..2 * NOPS { g_run.geos[k] = R_PENDING; g_run.ours[k] = R_PENDING; } }
+        keep = false;
+        let a: Geom* = NULL;
+        let b: Geom* = NULL;
+        let ga: GEOSGeometry* = NULL;
+        let gb: GEOSGeometry* = NULL;
+        g_run.at = AT_BUILD;
+        if (build(ctx, &a, &b, &ga, &gb)) {
+            for k in 0..2 * NOPS {
+                let op = k % NOPS;
+                let ba = k >= NOPS;
+                g_run.k = k;
+                alarm((c_uint)HANG_SECONDS);
+                if (g_run.geos[k] == R_PENDING) {
+                    g_run.at = AT_GEOS;
+                    g_run.geos[k] = geos_call(ctx, op, ba ? gb : ga, ba ? ga : gb);
+                }
+                if (g_run.ours[k] == R_PENDING) {
+                    g_run.at = AT_NATIVE;
+                    g_run.ours[k] = ours_call(ctx, op, ba ? b : a, ba ? a : b);
+                }
+            }
+            g_run.at = AT_TALLY;
+            tally(a, b);
+        } else {
+            g_run.skipped += 1;
+        }
+        fflush(stdout);
+        if (ga != NULL) { GEOSGeom_destroy_r(ctx, ga); }
+        if (gb != NULL) { GEOSGeom_destroy_r(ctx, gb); }
+        geom_free(a);
+        geom_free(b);
+        g_run.i += 1;
+    }
+    geos_finish(ctx);
+    _exit(0);
+}
+
+fn run_all(n: usize) {
+    let resume = false;
+    while (g_run.i < n) {
+        fflush(stdout);
+        let pid: int = fork();
+        if (pid < 0) { perror("fork"); exit(3); }
+        if (pid == 0) { child(n, resume); }
+        let st: int = 0;
+        waitpid(pid, &st, 0);
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) { return; }
+        let hang = WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM;
+        let r = hang ? R_HANG : R_CRASH;
+        if (g_run.at == AT_GEOS) { g_run.geos[g_run.k] = r; resume = true; }
+        else if (g_run.at == AT_NATIVE) { g_run.ours[g_run.k] = r; resume = true; }
+        else {
+            printf("MISMATCH case %zu: the harness stopped outside a compared call\n", g_run.i);
+            g_run.mismatch += 1;
+            g_run.i += 1;
+            resume = false;
+            continue;
+        }
+        printf("%s in %s: case %zu, %s%s, signal %d\n", hang ? "HANG" : "CRASH", g_run.at == AT_GEOS ? "GEOS" : "ours",
+            g_run.i + (usize)g_from, op_name(g_run.k % NOPS), g_run.k >= NOPS ? " (B, A)" : "",
+            WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    }
+}
+
+/// Reads "name <tab> a <tab> b <tab> want" lines; # starts a comment line.
+fn read_cases(path: const char*) {
+    let f: FILE* = fopen(path, "r");
+    if (f == NULL) { perror(path); exit(3); }
+    let cap: usize = 0;
+    let line: char* = NULL;
+    let lcap: usize = 0;
+    while (getline(&line, &lcap, f) > 0) {
+        if (line[0] == '#' || line[0] == '\n') { continue; }
+        if (g_ncases == cap) {
+            cap = cap == 0 ? 256 : 2 * cap;
+            g_cases = (Case*)geom_grow(g_cases, cap * sizeof(Case));
+        }
+        let p: char* = strdup(line);
+        p[strcspn(p, "\n")] = (char)0;
+        let c = Case { name: strsep(&p, "\t"), a: strsep(&p, "\t"), b: strsep(&p, "\t"), want: strsep(&p, "\t") };
+        if (c.b == NULL) { fprintf(stderr, "%s: a case needs a name, A and B\n", path); exit(3); }
+        if (c.want == NULL) { c.want = ""; }
+        g_cases[g_ncases] = c;
+        g_ncases += 1;
+    }
+    free(line);
+    fclose(f);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    let version: const char* = GEOSversion();
+    if (strncmp(version, GEOS_PINNED, strlen(GEOS_PINNED)) != 0) {
+        fprintf(stderr, "parity: GEOS is %s, the reference is %s\n", version, GEOS_PINNED);
+        return 3;
+    }
+    let file: char* = NULL;
+    let n: usize = 0;
+    let i = 1;
+    while (i < argc) {
+        let arg = argv[i];
+        let val: char* = i + 1 < argc ? argv[i + 1] : NULL;
+        if (strcmp(arg, "--nonfinite") == 0) { g_nonfinite = true; i += 1; continue; }
+        if (arg[0] != '-') { file = arg; i += 1; continue; }
+        if (val == NULL) { fprintf(stderr, "parity: %s needs a value\n", arg); return 3; }
+        if (strcmp(arg, "--as") == 0) {
+            if (strcmp(val, "geos") == 0) { g_as = AS_GEOS; }
+            else if (strcmp(val, "planted") == 0) { g_as = AS_PLANTED; }
+            else if (strcmp(val, "native") != 0) { fprintf(stderr, "parity: unknown --as %s\n", val); return 3; }
+        }
+        else if (strcmp(arg, "--fuzz") == 0) { n = (usize)strtoull(val, NULL, 10); }
+        else if (strcmp(arg, "--seed") == 0) { g_seed = (u64)strtoull(val, NULL, 10); }
+        else if (strcmp(arg, "--from") == 0) { g_from = (u64)strtoull(val, NULL, 10); }
+        else if (strcmp(arg, "--dump") == 0) {
+            g_dump = fopen(val, "w");
+            if (g_dump == NULL) { perror(val); return 3; }
+        }
+        else if (strcmp(arg, "--show") == 0) { g_show = atoi(val); }
+        else { fprintf(stderr, "parity: unknown option %s\n", arg); return 3; }
+        i += 2;
+    }
+    if (file != NULL) { read_cases(file); n = g_ncases; }
+    if (n == 0) { fprintf(stderr, "parity: give a cases file or --fuzz N\n"); return 3; }
+
+    let m: void* = mmap(NULL, sizeof(Run), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED) { perror("mmap"); return 3; }
+    g_run = (Run*)m;
+    run_all(n);
+    printf("cases %zu  match %lu  mismatch %lu  explained %lu  unsupported %lu  geos-self %lu  xml-diff %lu  skipped %lu  hash %016lx\n",
+        n, (c_ulong)g_run.match_, (c_ulong)g_run.mismatch, (c_ulong)g_run.explained,
+        (c_ulong)g_run.unsupported, (c_ulong)g_run.geos_self, (c_ulong)g_run.xml_diff,
+        (c_ulong)g_run.skipped, (c_ulong)g_run.hash);
+    return g_run.mismatch == 0 ? 0 : 1;
+}

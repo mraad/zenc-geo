@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ZC=${ZC:-../zenc-lang/zc}
 mkdir -p target
-for t in tests/test_*.zc; do
+for t in tests/probe.zc tests/test_*.zc; do
 	"$ZC" run "$t" --release -q -o "target/$(basename "$t" .zc)" -I. $(geos-config --cflags) $(geos-config --clibs)
 done
 tests/test_join.sh

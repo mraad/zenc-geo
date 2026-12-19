@@ -1,0 +1,15 @@
+// Imported by probe.zc. zc ignores `//> cflags:` in an imported file, so the module turns
+// fused multiply-add off with pragmas: the first is for clang, the second for gcc.
+//> cflags: -DPROBE_IMPORTED_CFLAGS=1
+
+raw {
+    #if defined(__clang__)
+    #pragma STDC FP_CONTRACT OFF
+    #elif defined(__GNUC__)
+    #pragma GCC optimize("fp-contract=off")
+    #endif
+}
+
+fn probe_cross(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    return a * b - c * d;
+}

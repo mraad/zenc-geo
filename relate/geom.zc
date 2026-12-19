@@ -1,0 +1,156 @@
+// The input geometry of the relate engine: flat arrays, read-only once it is built.
+//
+// `elems` holds the nested structure in document order: a container comes before its
+// members, and `end` is the index after its last descendant. Points, lines and polygons
+// own a run of `rings` (a point or a line has exactly one), and each ring owns a run of
+// coordinates. x and y are in separate arrays, so one vector load gives several vertices.
+//
+//     let g = geom_new();
+//     geom_begin(g, G_POLYGON);
+//     geom_ring(g);  geom_xy(g, 0.0, 0.0);  ...
+//     geom_end(g);
+//     if (!geom_done(g)) { /* g.err says why */ }
+
+import "std/core.zc"
+import "std/mem.zc"
+
+include <stdlib.h>
+include <string.h>
+
+// The type numbers of the GEOS C API.
+def G_POINT: int = 0;
+def G_LINE: int = 1;
+def G_LINEARRING: int = 2;
+def G_POLYGON: int = 3;
+def G_MULTIPOINT: int = 4;
+def G_MULTILINE: int = 5;
+def G_MULTIPOLYGON: int = 6;
+def G_COLLECTION: int = 7;
+
+struct Ring {
+    first: usize;
+    n: usize;
+}
+
+struct Elem {
+    kind: int;
+    parent: int;     // index of the container, -1 at the top
+    end: int;        // index after the last descendant
+    ring0: int;      // first ring of a point, line or polygon
+    nrings: int;
+}
+
+struct Geom {
+    xs: f64*;
+    ys: f64*;
+    npts: usize;
+    cpts: usize;
+    rings: Ring*;
+    nrings: int;
+    crings: int;
+    elems: Elem*;
+    nelems: int;
+    celems: int;
+    open: int;             // the element that geom_end closes, -1 if none
+    err: const char*;      // the first construction error, or NULL
+}
+
+fn geom_new() -> Geom* {
+    let g = (Geom*)calloc(1, sizeof(Geom));
+    if (g == NULL) { abort(); }
+    g.open = -1;
+    return g;
+}
+
+fn geom_free(g: Geom*) {
+    if (g == NULL) { return; }
+    free(g.xs);
+    free(g.ys);
+    free(g.rings);
+    free(g.elems);
+    free(g);
+}
+
+fn geom_fail(g: Geom*, why: const char*) {
+    if (g.err == NULL) { g.err = why; }
+}
+
+fn geom_grow(p: void*, bytes: usize) -> void* {
+    let q: void* = realloc(p, bytes);
+    if (q == NULL) { abort(); }
+    return q;
+}
+
+fn geom_begin(g: Geom*, kind: int) {
+    if (g.open < 0 && g.nelems > 0) { geom_fail(g, "more than one top geometry"); }
+    if (g.open >= 0) {
+        let pk = g.elems[g.open].kind;
+        let ok = pk == G_COLLECTION || (pk == G_MULTIPOINT && kind == G_POINT)
+            || (pk == G_MULTILINE && (kind == G_LINE || kind == G_LINEARRING))
+            || (pk == G_MULTIPOLYGON && kind == G_POLYGON);
+        if (!ok) { geom_fail(g, "wrong member type"); }
+    }
+    if (kind < G_POINT || kind > G_COLLECTION) { geom_fail(g, "unknown geometry type"); }
+    if (g.nelems == g.celems) {
+        g.celems = g.celems == 0 ? 4 : 2 * g.celems;
+        g.elems = (Elem*)geom_grow(g.elems, (usize)g.celems * sizeof(Elem));
+    }
+    g.elems[g.nelems] = Elem { kind: kind, parent: g.open, end: g.nelems + 1, ring0: g.nrings, nrings: 0 };
+    g.open = g.nelems;
+    g.nelems += 1;
+}
+
+/// Starts the coordinates of a point, a line, or the next ring of a polygon (shell first).
+fn geom_ring(g: Geom*) {
+    if (g.open < 0) { geom_fail(g, "a ring outside a geometry"); return; }
+    let e = &g.elems[g.open];
+    if (e.kind > G_POLYGON || (e.kind != G_POLYGON && e.nrings > 0)) { geom_fail(g, "a ring in the wrong place"); }
+    if (g.nrings == g.crings) {
+        g.crings = g.crings == 0 ? 4 : 2 * g.crings;
+        g.rings = (Ring*)geom_grow(g.rings, (usize)g.crings * sizeof(Ring));
+    }
+    g.rings[g.nrings] = Ring { first: g.npts, n: 0 };
+    g.nrings += 1;
+    e.nrings += 1;
+}
+
+fn geom_xy(g: Geom*, x: f64, y: f64) {
+    if (g.open < 0 || g.elems[g.open].nrings == 0) { geom_fail(g, "a coordinate outside a ring"); return; }
+    if (g.npts == g.cpts) {
+        g.cpts = g.cpts == 0 ? 16 : 2 * g.cpts;
+        g.xs = (f64*)geom_grow(g.xs, g.cpts * sizeof(f64));
+        g.ys = (f64*)geom_grow(g.ys, g.cpts * sizeof(f64));
+    }
+    g.xs[g.npts] = x;
+    g.ys[g.npts] = y;
+    g.npts += 1;
+    g.rings[g.nrings - 1].n += 1;
+}
+
+/// Closes the open element and applies the same construction rules as GEOS.
+fn geom_end(g: Geom*) {
+    if (g.open < 0) { geom_fail(g, "nothing to close"); return; }
+    let e = &g.elems[g.open];
+    if (e.kind <= G_POLYGON && e.nrings == 0) { geom_ring(g); }
+    for r in e.ring0..e.ring0 + e.nrings {
+        let first = g.rings[r].first;
+        let n = g.rings[r].n;
+        if (e.kind == G_POINT && n > 1) { geom_fail(g, "a point has one coordinate"); }
+        if (e.kind == G_LINE && n == 1) { geom_fail(g, "a line has 0 or more than 1 coordinates"); }
+        if ((e.kind == G_POLYGON || e.kind == G_LINEARRING) && n > 0) {
+            let last = first + n - 1;
+            // A NaN coordinate is not equal to itself, so such a ring is not closed.
+            if (!(g.xs[first] == g.xs[last] && g.ys[first] == g.ys[last])) { geom_fail(g, "a ring is not closed"); }
+            if (n < 3) { geom_fail(g, "a ring has 0 or more than 2 coordinates"); }
+            if (g.rings[e.ring0].n == 0) { geom_fail(g, "the shell is empty but a hole is not"); }
+        }
+    }
+    e.end = g.nelems;
+    g.open = e.parent;
+}
+
+/// True if one complete geometry was built without an error.
+fn geom_done(g: Geom*) -> bool {
+    if (g.open >= 0 || g.nelems == 0) { geom_fail(g, "the geometry is not complete"); }
+    return g.err == NULL;
+}

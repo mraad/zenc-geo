@@ -1,0 +1,124 @@
+// Compiler probes for PLAN.md section 2. Each test answers one "unconfirmed" row.
+
+import "std/core.zc"
+import "std/mem.zc"
+import "std/simd.zc"
+import "std/thread.zc"
+import "std/arena.zc"
+import "probe_flags.zc"
+
+include <string.h>
+include <stdint.h>
+include <time.h>
+
+raw {
+    #ifdef PROBE_IMPORTED_CFLAGS
+    static int probe_flag_seen(void) { return 1; }
+    #else
+    static int probe_flag_seen(void) { return 0; }
+    #endif
+}
+extern fn probe_flag_seen() -> c_int;
+
+comptime {
+    code("let g_table: int[4] = [");
+    for let i = 0; i < 4; i += 1 {
+        code(i * i);
+        if (i < 3) code(", ");
+    }
+    code("];\n");
+}
+
+@thread_local static let g_tls: int = 5;
+
+struct Pair<T> {
+    a: T;
+    b: T;
+}
+
+trait Area {
+    fn area(self) -> f64;
+}
+
+struct Sq {
+    s: f64;
+}
+
+impl Area for Sq {
+    fn area(self) -> f64 { return self.s * self.s; }
+}
+
+test "cflags in an imported file are ignored" {
+    let seen: int = (int)probe_flag_seen();
+    assert(seen == 0, "zc now applies them: the pragmas in probe_flags.zc can go");
+}
+
+test "pragmas in an imported file stop fused multiply-add" {
+    // A fused multiply-add gives the rounding error of one product here, not 0.
+    let x: f64 = (f64)time(NULL) / 3.0;
+    let y: f64 = x / 7.0;
+    assert(probe_cross(x, y, x, y) == 0.0, "no fused multiply-add");
+}
+
+test "comptime table" {
+    assert(g_table[3] == 9, "the table holds squares");
+}
+
+test "generics and traits" {
+    let p = Pair<f64> { a: 1.5, b: 2.5 };
+    assert(p.a + p.b == 4.0, "generic struct");
+    let q = Sq { s: 3.0 };
+    assert(q.area() == 9.0, "trait method");
+}
+
+test "f64x2 arithmetic" {
+    let a = f64x2 { 1.0, 2.0 };
+    let b = f64x2 { v: 10.0 };
+    let c = a * b - a;
+    assert(c[0] == 9.0 && c[1] == 18.0, "two lanes");
+}
+
+test "f64x4 arithmetic" {
+    let a = f64x4 { 1.0, 2.0, 3.0, 4.0 };
+    let c = a + a;
+    assert(c[0] == 2.0 && c[3] == 8.0, "four lanes");
+}
+
+test "f64x2 unaligned load" {
+    let xs: f64[4] = [1.0, 2.0, 3.0, 4.0];
+    let v: f64x2;
+    memcpy(&v, &xs[1], 16);
+    assert(v[0] == 2.0 && v[1] == 3.0, "load from an odd index");
+}
+
+test "f64x2 comparison mask" {
+    let a = f64x2 { 1.0, 5.0 };
+    let b = f64x2 { v: 3.0 };
+    // An untyped local gets the type int, and the C compiler then stops with an error.
+    let m: i64x2 = a < b;
+    let bits: u64[2];
+    memcpy(&bits[0], &m, 16);
+    assert(bits[0] == 0xFFFFFFFFFFFFFFFF && bits[1] == 0, "all ones or all zeros");
+}
+
+test "thread closure" {
+    let n = (int*)malloc(sizeof(int));
+    *n = 0;
+    let r = Thread::spawn(fn() { *n = 7; });
+    let t = r.unwrap();
+    t.join();
+    assert(*n == 7, "the closure ran");
+    free(n);
+}
+
+test "thread-local variable" {
+    g_tls += 1;
+    assert(g_tls == 6, "thread-local global");
+}
+
+test "arena" {
+    let a = Arena::new(1024);
+    let p = a.alloc_n<f64>(8);
+    p[7] = 1.0;
+    assert(a.bytes_used() == 64, "bump allocation");
+}

@@ -1,0 +1,207 @@
+// GEOS as the test oracle: conversion between Geom and GEOS geometries, and one entry
+// point for every compared call. Only the tests import this file.
+
+import "../../geos.zc"
+import "../../relate/geom.zc"
+
+include <stdio.h>
+include <string.h>
+
+// Compared calls. OP_PATTERN + k is relate with g_patterns[k].
+def OP_INTERSECTS: int = 0;
+def OP_DISJOINT: int = 1;
+def OP_EQUALS: int = 2;
+def OP_TOUCHES: int = 3;
+def OP_CROSSES: int = 4;
+def OP_WITHIN: int = 5;
+def OP_CONTAINS: int = 6;
+def OP_OVERLAPS: int = 7;
+def OP_COVERS: int = 8;
+def OP_COVEREDBY: int = 9;
+def OP_RELATE: int = 10;
+def OP_PATTERN: int = 11;
+def NPATTERNS: int = 10;
+def NOPS: int = 21;
+
+// Results: 0 and 1 are false and true. A matrix is R_MATRIX plus its base-4 code.
+def R_PENDING: int = -1;
+def R_ERROR: int = 2;
+def R_UNSUPPORTED: int = 3;
+def R_CRASH: int = 4;
+def R_HANG: int = 5;
+def R_MATRIX: int = 16;
+
+let g_op_names: const char*[11] = ["intersects", "disjoint", "equals", "touches", "crosses",
+    "within", "contains", "overlaps", "covers", "coveredBy", "relate"];
+// The last three are a short pattern, a bad symbol, and lower-case symbols.
+let g_patterns: const char*[10] = ["T*F**F***", "FF*FF****", "T********", "0********", "212101212",
+    "T*T***T**", "F***T****", "T*F", "T*F**F**X", "t*f**f***"];
+
+fn op_name(op: int) -> const char* {
+    return op < OP_PATTERN ? g_op_names[op] : g_patterns[op - OP_PATTERN];
+}
+
+fn matrix_code(m: const char*) -> int {
+    let code = 0;
+    for i in 0..9 { code = 4 * code + (m[i] == 'F' ? 0 : (int)m[i] - '0' + 1); }
+    return R_MATRIX + code;
+}
+
+/// Writes a result as text; `out` has room for 16 characters.
+fn result_text(r: int, out: char*) {
+    if (r >= R_MATRIX) {
+        let c = r - R_MATRIX;
+        for i in 0..9 {
+            let d = c & 3;
+            out[8 - i] = d == 0 ? 'F' : (char)('0' + d - 1);
+            c = c >> 2;
+        }
+        out[9] = (char)0;
+        return;
+    }
+    let t: const char* = r == 0 ? "false" : (r == 1 ? "true" : (r == R_ERROR ? "ERROR"
+        : (r == R_UNSUPPORTED ? "unsupported" : (r == R_CRASH ? "CRASH" : (r == R_HANG ? "HANG" : "?")))));
+    snprintf(out, 16, "%s", t);
+}
+
+fn geos_call(ctx: GEOSContextHandle_t, op: int, a: const GEOSGeometry*, b: const GEOSGeometry*) -> int {
+    if (op == OP_RELATE) {
+        let m: char* = GEOSRelate_r(ctx, a, b);
+        if (m == NULL) { return R_ERROR; }
+        let code = matrix_code(m);
+        GEOSFree_r(ctx, m);
+        return code;
+    }
+    if (op >= OP_PATTERN) { return (int)GEOSRelatePattern_r(ctx, a, b, g_patterns[op - OP_PATTERN]); }
+    if (op == OP_INTERSECTS) { return (int)GEOSIntersects_r(ctx, a, b); }
+    if (op == OP_DISJOINT) { return (int)GEOSDisjoint_r(ctx, a, b); }
+    if (op == OP_EQUALS) { return (int)GEOSEquals_r(ctx, a, b); }
+    if (op == OP_TOUCHES) { return (int)GEOSTouches_r(ctx, a, b); }
+    if (op == OP_CROSSES) { return (int)GEOSCrosses_r(ctx, a, b); }
+    if (op == OP_WITHIN) { return (int)GEOSWithin_r(ctx, a, b); }
+    if (op == OP_CONTAINS) { return (int)GEOSContains_r(ctx, a, b); }
+    if (op == OP_OVERLAPS) { return (int)GEOSOverlaps_r(ctx, a, b); }
+    if (op == OP_COVERS) { return (int)GEOSCovers_r(ctx, a, b); }
+    return (int)GEOSCoveredBy_r(ctx, a, b);
+}
+
+fn geom_add_ring(ctx: GEOSContextHandle_t, out: Geom*, g: const GEOSGeometry*) {
+    let cs: const GEOSCoordSequence* = GEOSGeom_getCoordSeq_r(ctx, g);
+    let n: c_uint = 0;
+    GEOSCoordSeq_getSize_r(ctx, cs, &n);
+    geom_ring(out);
+    for i in 0..n {
+        let x = 0.0;
+        let y = 0.0;
+        GEOSCoordSeq_getXY_r(ctx, cs, i, &x, &y);
+        geom_xy(out, x, y);
+    }
+}
+
+fn geom_add_geos(ctx: GEOSContextHandle_t, out: Geom*, g: const GEOSGeometry*) {
+    let kind: int = GEOSGeomTypeId_r(ctx, g);
+    geom_begin(out, kind);
+    if (kind <= G_LINEARRING) {
+        geom_add_ring(ctx, out, g);
+    } else if (kind == G_POLYGON) {
+        geom_add_ring(ctx, out, GEOSGetExteriorRing_r(ctx, g));
+        let nh: int = GEOSGetNumInteriorRings_r(ctx, g);
+        for i in 0..nh { geom_add_ring(ctx, out, GEOSGetInteriorRingN_r(ctx, g, i)); }
+    } else if (kind <= G_COLLECTION) {
+        let n: int = GEOSGetNumGeometries_r(ctx, g);
+        for i in 0..n { geom_add_geos(ctx, out, GEOSGetGeometryN_r(ctx, g, i)); }
+    }
+    geom_end(out);
+}
+
+/// Copies a GEOS geometry through the C API, so every coordinate keeps its bits.
+fn geom_from_geos(ctx: GEOSContextHandle_t, g: const GEOSGeometry*) -> Geom* {
+    let out = geom_new();
+    geom_add_geos(ctx, out, g);
+    return out;
+}
+
+fn geos_seq(ctx: GEOSContextHandle_t, g: Geom*, r: int) -> GEOSCoordSequence* {
+    let ring = g.rings[r];
+    let cs: GEOSCoordSequence* = GEOSCoordSeq_create_r(ctx, (c_uint)ring.n, 2);
+    for i in 0..ring.n { GEOSCoordSeq_setXY_r(ctx, cs, (c_uint)i, g.xs[ring.first + i], g.ys[ring.first + i]); }
+    return cs;
+}
+
+/// Element `e` of `g` as a GEOS geometry, or NULL if GEOS does not accept it.
+fn geos_from_elem(ctx: GEOSContextHandle_t, g: Geom*, e: int) -> GEOSGeometry* {
+    let el = g.elems[e];
+    if (el.kind == G_POINT) { return GEOSGeom_createPoint_r(ctx, geos_seq(ctx, g, el.ring0)); }
+    if (el.kind == G_LINE) { return GEOSGeom_createLineString_r(ctx, geos_seq(ctx, g, el.ring0)); }
+    if (el.kind == G_LINEARRING) { return GEOSGeom_createLinearRing_r(ctx, geos_seq(ctx, g, el.ring0)); }
+    let parts = (GEOSGeometry**)calloc((usize)(g.nelems + g.nrings + 1), sizeof(void*));
+    let n = 0;
+    let ok = true;
+    let out: GEOSGeometry* = NULL;
+    if (el.kind == G_POLYGON) {
+        for r in el.ring0..el.ring0 + el.nrings {
+            parts[n] = GEOSGeom_createLinearRing_r(ctx, geos_seq(ctx, g, r));
+            if (parts[n] == NULL) { ok = false; } else { n += 1; }
+        }
+        if (ok) {
+            out = GEOSGeom_createPolygon_r(ctx, parts[0], &parts[1], (c_uint)(n - 1));
+            free(parts);
+            return out;
+        }
+    } else {
+        let c = e + 1;
+        while (c < el.end) {
+            parts[n] = geos_from_elem(ctx, g, c);
+            if (parts[n] == NULL) { ok = false; } else { n += 1; }
+            c = g.elems[c].end;
+        }
+        if (ok) {
+            out = GEOSGeom_createCollection_r(ctx, el.kind, parts, (c_uint)n);
+            free(parts);
+            return out;
+        }
+    }
+    for i in 0..n { GEOSGeom_destroy_r(ctx, parts[i]); }
+    free(parts);
+    return NULL;
+}
+
+fn geos_from_geom(ctx: GEOSContextHandle_t, g: Geom*) -> GEOSGeometry* {
+    return geos_from_elem(ctx, g, 0);
+}
+
+let g_wkt_names: const char*[8] = ["POINT", "LINESTRING", "LINEARRING", "POLYGON", "MULTIPOINT",
+    "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION"];
+
+fn wkt_ring(f: FILE*, g: Geom*, r: int) {
+    let ring = g.rings[r];
+    if (ring.n == 0) { fprintf(f, "EMPTY"); return; }
+    for i in 0..ring.n {
+        fprintf(f, "%s%.17g %.17g", i == 0 ? "(" : ", ", g.xs[ring.first + i], g.ys[ring.first + i]);
+    }
+    fprintf(f, ")");
+}
+
+/// Writes WKT that GEOS reads back to the same bits. `named` is false inside a Multi type.
+fn wkt_elem(f: FILE*, g: Geom*, e: int, named: bool) {
+    let el = g.elems[e];
+    if (named) { fprintf(f, "%s ", g_wkt_names[el.kind]); }
+    if (el.kind <= G_LINEARRING) { wkt_ring(f, g, el.ring0); return; }
+    if (el.kind == G_POLYGON) {
+        if (g.rings[el.ring0].n == 0) { fprintf(f, "EMPTY"); return; }
+        for r in el.ring0..el.ring0 + el.nrings {
+            fprintf(f, "%s", r == el.ring0 ? "(" : ", ");
+            wkt_ring(f, g, r);
+        }
+        fprintf(f, ")");
+        return;
+    }
+    if (el.end == e + 1) { fprintf(f, "EMPTY"); return; }
+    let c = e + 1;
+    while (c < el.end) {
+        fprintf(f, "%s", c == e + 1 ? "(" : ", ");
+        wkt_elem(f, g, c, el.kind == G_COLLECTION);
+        c = g.elems[c].end;
+    }
+    fprintf(f, ")");
+}
