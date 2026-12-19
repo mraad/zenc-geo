@@ -1,0 +1,169 @@
+// The DE-9IM matrix and the rules of each predicate.
+//
+// The cells only rise while the engine runs. Each predicate therefore has one test for
+// "decided": once it is true, later updates cannot change the answer and the engine stops.
+// The rules are those of RelateNG in JTS and GEOS 3.15.1 (relate/LICENSE-JTS.txt).
+
+include <string.h>
+
+// Operations. REL_PATTERN is relate with a pattern.
+def REL_INTERSECTS: int = 0;
+def REL_DISJOINT: int = 1;
+def REL_EQUALS: int = 2;
+def REL_TOUCHES: int = 3;
+def REL_CROSSES: int = 4;
+def REL_WITHIN: int = 5;
+def REL_CONTAINS: int = 6;
+def REL_OVERLAPS: int = 7;
+def REL_COVERS: int = 8;
+def REL_COVEREDBY: int = 9;
+def REL_RELATE: int = 10;
+def REL_PATTERN: int = 11;
+
+// Results.
+def REL_FALSE: int = 0;
+def REL_TRUE: int = 1;
+def REL_ERROR: int = 2;
+
+// Cells: the row is the location in A, the column is the location in B, each in the order
+// interior, boundary, exterior. A value is a dimension, or -1 for F.
+def II: int = 0;
+def IB: int = 1;
+def IE: int = 2;
+def BI: int = 3;
+def BB: int = 4;
+def BE: int = 5;
+def EI: int = 6;
+def EB: int = 7;
+def EE: int = 8;
+
+// Pattern entries that are not a dimension.
+def PAT_TRUE: int = -2;
+def PAT_ANY: int = -3;
+
+struct Pred {
+    op: int;
+    known: int;          // -1 until the answer is decided
+    dim_a: int;
+    dim_b: int;
+    m: int[9];
+    pattern: const char*;
+    pat: int[9];
+}
+
+/// False if the pattern has an unknown symbol. A wrong length is an error only when the
+/// pattern is used, as in GEOS.
+fn pred_init(p: Pred*, op: int, pattern: const char*) -> bool {
+    p.op = op;
+    p.known = -1;
+    p.dim_a = -1;
+    p.dim_b = -1;
+    for i in 0..9 { p.m[i] = -1; p.pat[i] = -1; }
+    p.m[EE] = 2;
+    p.pattern = pattern;
+    if (op != REL_PATTERN) { return true; }
+    for i in 0..9 {
+        let c = pattern[i];
+        if (c == (char)0) { break; }
+        if (c == 'F' || c == 'f') { p.pat[i] = -1; }
+        else if (c == 'T' || c == 't') { p.pat[i] = PAT_TRUE; }
+        else if (c == '*') { p.pat[i] = PAT_ANY; }
+        else if (c >= '0' && c <= '2') { p.pat[i] = (int)c - (int)'0'; }
+        else { return false; }
+    }
+    return true;
+}
+
+fn pred_set(p: Pred*, value: bool) {
+    if (p.known < 0) { p.known = value ? 1 : 0; }
+}
+
+fn pred_self_noding(p: Pred*) -> bool {
+    return p.op != REL_INTERSECTS && p.op != REL_DISJOINT;
+}
+
+/// True if the answer is false for geometries that do not meet.
+fn pred_needs_contact(p: Pred*) -> bool {
+    if (p.op == REL_PATTERN) {
+        for c in 0..5 {
+            if (c != IE && (p.pat[c] == PAT_TRUE || p.pat[c] >= 0)) { return true; }
+        }
+        return false;
+    }
+    return p.op != REL_DISJOINT && p.op != REL_EQUALS && p.op != REL_RELATE;
+}
+
+/// True if A (or B) must cover the other geometry.
+fn pred_covers_by(p: Pred*, a: bool) -> bool {
+    return a ? p.op == REL_CONTAINS || p.op == REL_COVERS : p.op == REL_WITHIN || p.op == REL_COVEREDBY;
+}
+
+/// True if parts of A (or B) that lie outside the other geometry matter.
+fn pred_exterior(p: Pred*, a: bool) -> bool {
+    if (p.op == REL_INTERSECTS || p.op == REL_DISJOINT) { return false; }
+    return !pred_covers_by(p, a);
+}
+
+fn pred_decided(p: Pred*) -> bool {
+    let m = &p.m[0];
+    if (p.op == REL_EQUALS) { return m[IE] >= 0 || m[BE] >= 0 || m[EI] >= 0 || m[EB] >= 0; }
+    if (p.op == REL_TOUCHES) { return m[II] >= 0; }
+    if (p.op == REL_CROSSES) {
+        if (p.dim_a == 1 && p.dim_b == 1) { return m[II] > 0; }
+        if (p.dim_a < p.dim_b) { return m[II] >= 0 && m[IE] >= 0; }
+        if (p.dim_a > p.dim_b) { return m[II] >= 0 && m[EI] >= 0; }
+        return false;
+    }
+    if (p.op == REL_WITHIN || p.op == REL_COVEREDBY) { return m[IE] >= 0 || m[BE] >= 0; }
+    if (p.op == REL_CONTAINS || p.op == REL_COVERS) { return m[EI] >= 0 || m[EB] >= 0; }
+    if (p.op == REL_OVERLAPS) {
+        if (m[IE] < 0 || m[EI] < 0) { return false; }
+        return p.dim_a == 1 ? m[II] == 1 : m[II] >= 0;
+    }
+    if (p.op == REL_PATTERN) {
+        for i in 0..9 {
+            if (p.pat[i] == PAT_ANY) { continue; }
+            if (p.pat[i] == PAT_TRUE) {
+                if (m[i] < 0) { return false; }
+            } else if (m[i] > p.pat[i]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// The answer for the matrix as it is now. -1 if the pattern does not have 9 symbols.
+fn pred_value(p: Pred*) -> int {
+    let m = &p.m[0];
+    let da = p.dim_a;
+    let db = p.dim_b;
+    let v = false;
+    let meet = m[II] >= 0 || m[IB] >= 0 || m[BI] >= 0 || m[BB] >= 0;
+    if (p.op == REL_EQUALS) { v = da == db && m[II] >= 0 && m[EI] < 0 && m[IE] < 0 && m[EB] < 0 && m[BE] < 0; }
+    else if (p.op == REL_TOUCHES) { v = da >= 0 && db >= 0 && (da > 0 || db > 0) && m[II] < 0 && meet; }
+    else if (p.op == REL_CROSSES) {
+        if (da == 1 && db == 1) { v = m[II] == 0; }
+        else if (da >= 0 && da < db) { v = m[II] >= 0 && m[IE] >= 0; }
+        else if (db >= 0 && da > db) { v = m[II] >= 0 && m[EI] >= 0; }
+    }
+    else if (p.op == REL_WITHIN) { v = m[II] >= 0 && m[IE] < 0 && m[BE] < 0; }
+    else if (p.op == REL_CONTAINS) { v = m[II] >= 0 && m[EI] < 0 && m[EB] < 0; }
+    else if (p.op == REL_COVEREDBY) { v = meet && m[IE] < 0 && m[BE] < 0; }
+    else if (p.op == REL_COVERS) { v = meet && m[EI] < 0 && m[EB] < 0; }
+    else if (p.op == REL_OVERLAPS) {
+        v = da == db && da >= 0 && (da == 1 ? m[II] == 1 : m[II] >= 0) && m[IE] >= 0 && m[EI] >= 0;
+    }
+    else if (p.op == REL_PATTERN) {
+        if (strlen(p.pattern) != 9) { return -1; }
+        v = true;
+        for i in 0..9 {
+            let c = p.pattern[i];
+            // Lower-case symbols pass the parser and then match nothing, as in GEOS.
+            let ok = c == '*' || (c == 'T' && m[i] >= 0) || (c == 'F' && m[i] < 0)
+                || (c >= '0' && c <= '2' && m[i] == (int)c - (int)'0');
+            if (!ok) { v = false; }
+        }
+    }
+    return v ? 1 : 0;
+}

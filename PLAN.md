@@ -218,7 +218,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Risk → fallback:** a compiler still reorders → add the asm barrier already used in `minmax.h`.
 - **Commit:** `relate: add robust orientation and segment intersection`
 
-### [ ] Phase 3: matrix, predicate rules, points and empties
+### [x] Phase 3: matrix, predicate rules, points and empties
 - **Goal:** all ten predicates, `relate` and patterns for Point, MultiPoint and empty geometry of every type.
 - **Files:** `relate/geom.zc`, `relate/matrix.zc`, `relate/relate.zc`, `tests/test_relate.zc`.
 - **Algorithm:** [RelatePredicate rules](https://github.com/libgeos/geos/blob/3.15.1/include/geos/operation/relateng/RelatePredicate.h); sorted point sets.
@@ -298,6 +298,11 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Exit:** keep it only if it is at least 2× faster on 8 threads for a realistic size, with identical output. Otherwise publish the numbers and delete the experiment.
 - **Risk → fallback:** no gain → no code.
 - **Commit:** `relate: report threads inside one pair`
+
+**Language question (asked by the user, 2026-12-19).** Is geometry work in Zen C more efficient than in Rust or C++? This is a hypothesis, and it can be wrong. Phases 8 to 10 test it:
+- Compare ours with GEOS 3.15.1 (C++) and the Rust `geo` crate (`relate`, plain and prepared), on the same machine and data, with the same thread count and equal result checksums. List each pair where `geo` gives a different answer.
+- Separate the language from the algorithm: port one small kernel (orientation filter and ray crossing) line by line to C++ and Rust, and compile all three with the same LLVM version where possible. Only this kernel test can support a claim about the language.
+- Report time and peak memory. Publish the result also if Zen C is equal or slower.
 
 **Benchmark method (phases 8 to 11).** Same machine, same data, GEOS 3.15.1. Two warm-up passes and ten timed passes, in three rounds, with the programs taking turns. Report the median, the machine load and the compiler. Compare checksums of all results before any time is published. Data: the existing star polygons and tiles, plus the four vertex sizes.
 

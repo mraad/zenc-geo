@@ -1,0 +1,82 @@
+// relate: known answers for the predicates and the matrix.
+// tests/parity/run.sh compares the same calls with GEOS.
+
+import "../relate/relate.zc"
+
+/// A one-element geometry of the given kind from n points.
+fn shape(kind: int, n: usize, xy: f64*) -> Geom* {
+    let g = geom_new();
+    geom_begin(g, kind);
+    if (kind == G_MULTIPOINT) {
+        for i in 0..n {
+            geom_begin(g, G_POINT);
+            geom_ring(g);
+            geom_xy(g, xy[2 * i], xy[2 * i + 1]);
+            geom_end(g);
+        }
+    } else {
+        geom_ring(g);
+        for i in 0..n { geom_xy(g, xy[2 * i], xy[2 * i + 1]); }
+    }
+    geom_end(g);
+    assert(geom_done(g), "the geometry is valid input");
+    return g;
+}
+
+fn matrix_is(a: Geom*, b: Geom*, want: const char*, s: Scratch*) -> bool {
+    let m: char[16];
+    return rel_relate(a, b, &m[0], s) == REL_TRUE && strcmp(&m[0], want) == 0;
+}
+
+test "point_sets" {
+    let s = rel_scratch();
+    let two: f64[4] = [1.0, 1.0, 2.0, 2.0];
+    let dup: f64[6] = [2.0, 2.0, 1.0, 1.0, 2.0, 2.0];
+    let far: f64[4] = [2.0, 2.0, 3.0, 3.0];
+    let a = shape(G_MULTIPOINT, 2, &two[0]);
+    let b = shape(G_MULTIPOINT, 3, &dup[0]);
+    let c = shape(G_MULTIPOINT, 2, &far[0]);
+    let p = shape(G_POINT, 1, &two[0]);
+    assert(matrix_is(a, b, "0FFFFFFF2", s), "equal sets, in another order and with a repeat");
+    assert(rel_equals(a, b, s) == 1, "equal sets are equal");
+    assert(matrix_is(a, c, "0F0FFF0F2", s), "one point in common");
+    assert(rel_overlaps(a, c, s) == 1, "sets that share a part overlap");
+    assert(rel_overlaps(a, b, s) == 0, "equal sets do not overlap");
+    assert(rel_contains(a, p, s) == 1 && rel_within(p, a, s) == 1, "a set contains its point");
+    assert(rel_covers(a, p, s) == 1 && rel_covered_by(p, a, s) == 1, "a set covers its point");
+    assert(rel_contains(p, a, s) == 0, "a point does not contain the set");
+    assert(rel_touches(a, c, s) == 0 && rel_crosses(a, c, s) == 0, "points never touch or cross");
+    assert(rel_intersects(p, c, s) == 0 && rel_disjoint(p, c, s) == 1, "no point in common");
+    geom_free(a); geom_free(b); geom_free(c); geom_free(p);
+    rel_scratch_free(s);
+}
+
+test "empty_geometries" {
+    let s = rel_scratch();
+    let sq: f64[10] = [0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.0, 0.0];
+    let none = shape(G_POLYGON, 0, &sq[0]);
+    let poly = shape(G_POLYGON, 5, &sq[0]);
+    let open = shape(G_LINE, 3, &sq[0]);
+    let closed = shape(G_LINE, 5, &sq[0]);
+    assert(matrix_is(none, none, "FFFFFFFF2", s), "two empties");
+    assert(rel_equals(none, none, s) == 1 && rel_disjoint(none, none, s) == 1, "empties are equal and disjoint");
+    assert(rel_covers(none, none, s) == 0 && rel_contains(poly, none, s) == 0, "nothing covers an empty");
+    assert(matrix_is(poly, none, "FF2FF1FF2", s), "polygon and empty");
+    assert(matrix_is(none, open, "FFFFFF102", s), "empty and a line with ends");
+    assert(matrix_is(none, closed, "FFFFFF1F2", s), "a closed line has no boundary");
+    geom_free(none); geom_free(poly); geom_free(open); geom_free(closed);
+    rel_scratch_free(s);
+}
+
+test "patterns" {
+    let s = rel_scratch();
+    let xy: f64[2] = [1.0, 1.0];
+    let p = shape(G_POINT, 1, &xy[0]);
+    assert(rel_relate_pattern(p, p, "T*F**FFF*", s) == 1, "the equals pattern");
+    assert(rel_relate_pattern(p, p, "1********", s) == 0, "the dimension is 0, not 1");
+    assert(rel_relate_pattern(p, p, "t********", s) == 0, "a lower-case symbol matches nothing");
+    assert(rel_relate_pattern(p, p, "T*F", s) == 2, "too short is an error");
+    assert(rel_relate_pattern(p, p, "X********", s) == 2, "an unknown symbol is an error");
+    geom_free(p);
+    rel_scratch_free(s);
+}

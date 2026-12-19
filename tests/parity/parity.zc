@@ -12,6 +12,7 @@
 import "oracle.zc"
 import "fuzz.zc"
 import "primitives.zc"
+import "../../relate/relate.zc"
 
 include <unistd.h>
 include <signal.h>
@@ -66,9 +67,16 @@ let g_from: u64;
 let g_nonfinite: bool;
 let g_dump: FILE*;      // --dump: every GEOS result, to compare two machines
 
-// The relate engine under test. PLAN.md phase 3 replaces this stub.
-fn native_call(_op: int, _a: Geom*, _b: Geom*) -> int {
-    return R_UNSUPPORTED;
+let g_scratch: Scratch*;
+
+fn native_call(op: int, a: Geom*, b: Geom*) -> int {
+    if (op == REL_RELATE) {
+        let m: char[16];
+        let r = rel_relate(a, b, &m[0], g_scratch);
+        return r == REL_TRUE ? matrix_code(&m[0]) : r;
+    }
+    if (op >= REL_PATTERN) { return rel_relate_pattern(a, b, g_patterns[op - REL_PATTERN], g_scratch); }
+    return rel_op(op, a, b, NULL, g_scratch);
 }
 
 fn ours_call(ctx: GEOSContextHandle_t, op: int, a: Geom*, b: Geom*) -> int {
@@ -77,8 +85,8 @@ fn ours_call(ctx: GEOSContextHandle_t, op: int, a: Geom*, b: Geom*) -> int {
     let gb = geos_from_geom(ctx, b);
     let o = op;
     if (g_as == AS_PLANTED) {
-        if (op == OP_WITHIN) { o = OP_COVEREDBY; }
-        if (op == OP_CROSSES && g_run.i == 3) { abort(); }
+        if (op == REL_WITHIN) { o = REL_COVEREDBY; }
+        if (op == REL_CROSSES && g_run.i == 3) { abort(); }
     }
     let r = geos_call(ctx, o, ga, gb);
     GEOSGeom_destroy_r(ctx, ga);
@@ -126,8 +134,8 @@ fn clash(x: int, y: int) -> bool {
 
 /// The name of a rule that the GEOS results break among themselves, or NULL.
 fn self_check(g: int*) -> const char* {
-    let ab = g[OP_RELATE];
-    let ba = g[NOPS + OP_RELATE];
+    let ab = g[REL_RELATE];
+    let ba = g[NOPS + REL_RELATE];
     if (ab >= R_MATRIX && ba >= R_MATRIX) {
         let m: char[16];
         let t: char[16];
@@ -135,28 +143,28 @@ fn self_check(g: int*) -> const char* {
         result_text(ba, &t[0]);
         for i in 0..9 { if (m[i] != t[(i % 3) * 3 + i / 3]) { return "the matrix of (B, A) is not the transpose"; } }
     }
-    if (g[OP_INTERSECTS] < R_ERROR && g[OP_DISJOINT] < R_ERROR && g[OP_INTERSECTS] == g[OP_DISJOINT]) { return "intersects and disjoint are equal"; }
-    if (clash(g[OP_WITHIN], g[NOPS + OP_CONTAINS]) || clash(g[OP_CONTAINS], g[NOPS + OP_WITHIN])) { return "within is not contains of (B, A)"; }
-    if (clash(g[OP_COVEREDBY], g[NOPS + OP_COVERS]) || clash(g[OP_COVERS], g[NOPS + OP_COVEREDBY])) { return "coveredBy is not covers of (B, A)"; }
-    let sym: int[6] = [OP_INTERSECTS, OP_DISJOINT, OP_EQUALS, OP_TOUCHES, OP_CROSSES, OP_OVERLAPS];
+    if (g[REL_INTERSECTS] < R_ERROR && g[REL_DISJOINT] < R_ERROR && g[REL_INTERSECTS] == g[REL_DISJOINT]) { return "intersects and disjoint are equal"; }
+    if (clash(g[REL_WITHIN], g[NOPS + REL_CONTAINS]) || clash(g[REL_CONTAINS], g[NOPS + REL_WITHIN])) { return "within is not contains of (B, A)"; }
+    if (clash(g[REL_COVEREDBY], g[NOPS + REL_COVERS]) || clash(g[REL_COVERS], g[NOPS + REL_COVEREDBY])) { return "coveredBy is not covers of (B, A)"; }
+    let sym: int[6] = [REL_INTERSECTS, REL_DISJOINT, REL_EQUALS, REL_TOUCHES, REL_CROSSES, REL_OVERLAPS];
     for s in 0..6 { if (clash(g[sym[s]], g[NOPS + sym[s]])) { return "a symmetric predicate depends on the order"; } }
     for d in 0..2 {
         let r = g + d * NOPS;
-        let m = r[OP_RELATE];
+        let m = r[REL_RELATE];
         if (m < R_MATRIX) { continue; }
-        if (clash(r[OP_DISJOINT], pattern_ok(m, "FF*FF****") ? 1 : 0)) { return "disjoint is not the matrix"; }
+        if (clash(r[REL_DISJOINT], pattern_ok(m, "FF*FF****") ? 1 : 0)) { return "disjoint is not the matrix"; }
         let within = pattern_ok(m, "T*F**F***");
         let contains = pattern_ok(m, "T*****FF*");
-        if (clash(r[OP_WITHIN], within ? 1 : 0)) { return "within is not the matrix"; }
-        if (clash(r[OP_CONTAINS], contains ? 1 : 0)) { return "contains is not the matrix"; }
+        if (clash(r[REL_WITHIN], within ? 1 : 0)) { return "within is not the matrix"; }
+        if (clash(r[REL_CONTAINS], contains ? 1 : 0)) { return "contains is not the matrix"; }
         let cb = within || pattern_ok(m, "*TF**F***") || pattern_ok(m, "**FT*F***") || pattern_ok(m, "**F*TF***");
         let cv = contains || pattern_ok(m, "*T****FF*") || pattern_ok(m, "***T**FF*") || pattern_ok(m, "****T*FF*");
-        if (clash(r[OP_COVEREDBY], cb ? 1 : 0)) { return "coveredBy is not the matrix"; }
-        if (clash(r[OP_COVERS], cv ? 1 : 0)) { return "covers is not the matrix"; }
+        if (clash(r[REL_COVEREDBY], cb ? 1 : 0)) { return "coveredBy is not the matrix"; }
+        if (clash(r[REL_COVERS], cv ? 1 : 0)) { return "covers is not the matrix"; }
         let touches = pattern_ok(m, "FT*******") || pattern_ok(m, "F**T*****") || pattern_ok(m, "F***T****");
-        if (clash(r[OP_TOUCHES], touches ? 1 : 0)) { return "touches is not the matrix"; }
-        if (!pattern_ok(m, "FFFFFFFF2") && clash(r[OP_EQUALS], pattern_ok(m, "T*F**FFF*") ? 1 : 0)) { return "equals is not the matrix"; }
-        for p in 0..7 { if (clash(r[OP_PATTERN + p], pattern_ok(m, g_patterns[p]) ? 1 : 0)) { return "a pattern is not the matrix"; } }
+        if (clash(r[REL_TOUCHES], touches ? 1 : 0)) { return "touches is not the matrix"; }
+        if (!pattern_ok(m, "FFFFFFFF2") && clash(r[REL_EQUALS], pattern_ok(m, "T*F**FFF*") ? 1 : 0)) { return "equals is not the matrix"; }
+        for p in 0..7 { if (clash(r[REL_PATTERN + p], pattern_ok(m, g_patterns[p]) ? 1 : 0)) { return "a pattern is not the matrix"; } }
     }
     return NULL;
 }
@@ -375,6 +383,7 @@ fn build(ctx: GEOSContextHandle_t, a: Geom**, b: Geom**, ga: GEOSGeometry**, gb:
 /// The child: runs cases until the end. `resume` keeps the results of the current case.
 fn child(n: usize, resume: bool) {
     let ctx = geos_init();
+    g_scratch = rel_scratch();
     let keep = resume;
     while (g_run.i < n) {
         alarm((c_uint)HANG_SECONDS);
@@ -508,6 +517,7 @@ fn main(argc: int, argv: char**) -> int {
     let m: void* = mmap(NULL, sizeof(Run), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (m == MAP_FAILED) { perror("mmap"); return 3; }
     g_run = (Run*)m;
+    g_scratch = rel_scratch();
     run_all(n);
     printf("cases %zu  match %lu  mismatch %lu  explained %lu  unsupported %lu  geos-self %lu  xml-diff %lu  skipped %lu  hash %016lx\n",
         n, (c_ulong)g_run.match_, (c_ulong)g_run.mismatch, (c_ulong)g_run.explained,

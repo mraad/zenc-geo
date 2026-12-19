@@ -3,23 +3,12 @@
 
 import "../../geos.zc"
 import "../../relate/geom.zc"
+import "../../relate/matrix.zc"
 
 include <stdio.h>
 include <string.h>
 
-// Compared calls. OP_PATTERN + k is relate with g_patterns[k].
-def OP_INTERSECTS: int = 0;
-def OP_DISJOINT: int = 1;
-def OP_EQUALS: int = 2;
-def OP_TOUCHES: int = 3;
-def OP_CROSSES: int = 4;
-def OP_WITHIN: int = 5;
-def OP_CONTAINS: int = 6;
-def OP_OVERLAPS: int = 7;
-def OP_COVERS: int = 8;
-def OP_COVEREDBY: int = 9;
-def OP_RELATE: int = 10;
-def OP_PATTERN: int = 11;
+// Compared calls: the operations of relate/matrix.zc. REL_PATTERN + k is relate with g_patterns[k].
 def NPATTERNS: int = 10;
 def NOPS: int = 21;
 
@@ -38,7 +27,7 @@ let g_patterns: const char*[10] = ["T*F**F***", "FF*FF****", "T********", "0****
     "T*T***T**", "F***T****", "T*F", "T*F**F**X", "t*f**f***"];
 
 fn op_name(op: int) -> const char* {
-    return op < OP_PATTERN ? g_op_names[op] : g_patterns[op - OP_PATTERN];
+    return op < REL_PATTERN ? g_op_names[op] : g_patterns[op - REL_PATTERN];
 }
 
 fn matrix_code(m: const char*) -> int {
@@ -65,23 +54,23 @@ fn result_text(r: int, out: char*) {
 }
 
 fn geos_call(ctx: GEOSContextHandle_t, op: int, a: const GEOSGeometry*, b: const GEOSGeometry*) -> int {
-    if (op == OP_RELATE) {
+    if (op == REL_RELATE) {
         let m: char* = GEOSRelate_r(ctx, a, b);
         if (m == NULL) { return R_ERROR; }
         let code = matrix_code(m);
         GEOSFree_r(ctx, m);
         return code;
     }
-    if (op >= OP_PATTERN) { return (int)GEOSRelatePattern_r(ctx, a, b, g_patterns[op - OP_PATTERN]); }
-    if (op == OP_INTERSECTS) { return (int)GEOSIntersects_r(ctx, a, b); }
-    if (op == OP_DISJOINT) { return (int)GEOSDisjoint_r(ctx, a, b); }
-    if (op == OP_EQUALS) { return (int)GEOSEquals_r(ctx, a, b); }
-    if (op == OP_TOUCHES) { return (int)GEOSTouches_r(ctx, a, b); }
-    if (op == OP_CROSSES) { return (int)GEOSCrosses_r(ctx, a, b); }
-    if (op == OP_WITHIN) { return (int)GEOSWithin_r(ctx, a, b); }
-    if (op == OP_CONTAINS) { return (int)GEOSContains_r(ctx, a, b); }
-    if (op == OP_OVERLAPS) { return (int)GEOSOverlaps_r(ctx, a, b); }
-    if (op == OP_COVERS) { return (int)GEOSCovers_r(ctx, a, b); }
+    if (op >= REL_PATTERN) { return (int)GEOSRelatePattern_r(ctx, a, b, g_patterns[op - REL_PATTERN]); }
+    if (op == REL_INTERSECTS) { return (int)GEOSIntersects_r(ctx, a, b); }
+    if (op == REL_DISJOINT) { return (int)GEOSDisjoint_r(ctx, a, b); }
+    if (op == REL_EQUALS) { return (int)GEOSEquals_r(ctx, a, b); }
+    if (op == REL_TOUCHES) { return (int)GEOSTouches_r(ctx, a, b); }
+    if (op == REL_CROSSES) { return (int)GEOSCrosses_r(ctx, a, b); }
+    if (op == REL_WITHIN) { return (int)GEOSWithin_r(ctx, a, b); }
+    if (op == REL_CONTAINS) { return (int)GEOSContains_r(ctx, a, b); }
+    if (op == REL_OVERLAPS) { return (int)GEOSOverlaps_r(ctx, a, b); }
+    if (op == REL_COVERS) { return (int)GEOSCovers_r(ctx, a, b); }
     return (int)GEOSCoveredBy_r(ctx, a, b);
 }
 

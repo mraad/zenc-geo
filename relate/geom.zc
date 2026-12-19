@@ -16,6 +16,7 @@ import "std/mem.zc"
 
 include <stdlib.h>
 include <string.h>
+include <math.h>
 
 // The type numbers of the GEOS C API.
 def G_POINT: int = 0;
@@ -27,9 +28,52 @@ def G_MULTILINE: int = 5;
 def G_MULTIPOLYGON: int = 6;
 def G_COLLECTION: int = 7;
 
+/// A box. The box of an empty geometry holds NaN, so every comparison with it is false.
+struct Rect {
+    x0: f64;
+    y0: f64;
+    x1: f64;
+    y1: f64;
+}
+
+fn box_empty() -> Rect {
+    let nan: f64 = (f64)NAN;
+    return Rect { x0: nan, y0: nan, x1: nan, y1: nan };
+}
+
+fn box_is_empty(b: Rect) -> bool {
+    return isnan(b.x1);
+}
+
+fn box_meets(a: Rect, b: Rect) -> bool {
+    return b.x0 <= a.x1 && b.x1 >= a.x0 && b.y0 <= a.y1 && b.y1 >= a.y0;
+}
+
+fn box_covers(a: Rect, b: Rect) -> bool {
+    return b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1;
+}
+
+fn box_equals(a: Rect, b: Rect) -> bool {
+    if (box_is_empty(a)) { return box_is_empty(b); }
+    return a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y0 && a.y1 == b.y1;
+}
+
+fn box_has(b: Rect, x: f64, y: f64) -> bool {
+    return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
+}
+
+fn box_join(a: Rect*, b: Rect) {
+    if (box_is_empty(*a)) { *a = b; return; }
+    if (b.x0 < a.x0) { a.x0 = b.x0; }
+    if (b.x1 > a.x1) { a.x1 = b.x1; }
+    if (b.y0 < a.y0) { a.y0 = b.y0; }
+    if (b.y1 > a.y1) { a.y1 = b.y1; }
+}
+
 struct Ring {
     first: usize;
     n: usize;
+    box: Rect;
 }
 
 struct Elem {
@@ -38,6 +82,8 @@ struct Elem {
     end: int;        // index after the last descendant
     ring0: int;      // first ring of a point, line or polygon
     nrings: int;
+    empty: bool;
+    box: Rect;
 }
 
 struct Geom {
@@ -95,7 +141,7 @@ fn geom_begin(g: Geom*, kind: int) {
         g.celems = g.celems == 0 ? 4 : 2 * g.celems;
         g.elems = (Elem*)geom_grow(g.elems, (usize)g.celems * sizeof(Elem));
     }
-    g.elems[g.nelems] = Elem { kind: kind, parent: g.open, end: g.nelems + 1, ring0: g.nrings, nrings: 0 };
+    g.elems[g.nelems] = Elem { kind: kind, parent: g.open, end: g.nelems + 1, ring0: g.nrings, nrings: 0, empty: true, box: box_empty() };
     g.open = g.nelems;
     g.nelems += 1;
 }
@@ -109,7 +155,7 @@ fn geom_ring(g: Geom*) {
         g.crings = g.crings == 0 ? 4 : 2 * g.crings;
         g.rings = (Ring*)geom_grow(g.rings, (usize)g.crings * sizeof(Ring));
     }
-    g.rings[g.nrings] = Ring { first: g.npts, n: 0 };
+    g.rings[g.nrings] = Ring { first: g.npts, n: 0, box: box_empty() };
     g.nrings += 1;
     e.nrings += 1;
 }
@@ -125,6 +171,30 @@ fn geom_xy(g: Geom*, x: f64, y: f64) {
     g.ys[g.npts] = y;
     g.npts += 1;
     g.rings[g.nrings - 1].n += 1;
+}
+
+/// The box of a ring, with the same result as GEOS for NaN coordinates.
+fn ring_box(g: Geom*, r: int, point: bool) -> Rect {
+    let ring = g.rings[r];
+    if (ring.n == 0) { return box_empty(); }
+    if (point) {
+        let x: f64 = g.xs[ring.first];
+        let y: f64 = g.ys[ring.first];
+        return Rect { x0: x, y0: y, x1: x, y1: y };
+    }
+    let b = Rect { x0: (f64)INFINITY, y0: (f64)INFINITY, x1: -(f64)INFINITY, y1: -(f64)INFINITY };
+    for i in ring.first..ring.first + ring.n {
+        let x: f64 = g.xs[i];
+        let y: f64 = g.ys[i];
+        if (x < b.x0) { b.x0 = x; }
+        if (x > b.x1) { b.x1 = x; }
+        if (y < b.y0) { b.y0 = y; }
+        if (y > b.y1) { b.y1 = y; }
+    }
+    // Only NaN values: GEOS swaps the two limits, and the box is then infinite.
+    if (b.x0 > b.x1) { b.x0 = -(f64)INFINITY; b.x1 = (f64)INFINITY; }
+    if (b.y0 > b.y1) { b.y0 = -(f64)INFINITY; b.y1 = (f64)INFINITY; }
+    return b;
 }
 
 /// Closes the open element and applies the same construction rules as GEOS.
@@ -145,8 +215,18 @@ fn geom_end(g: Geom*) {
             if (g.rings[e.ring0].n == 0) { geom_fail(g, "the shell is empty but a hole is not"); }
         }
     }
+    for r in e.ring0..e.ring0 + e.nrings { g.rings[r].box = ring_box(g, r, e.kind == G_POINT); }
+    if (e.kind <= G_POLYGON) {
+        e.empty = g.rings[e.ring0].n == 0;
+        e.box = g.rings[e.ring0].box;
+    }
     e.end = g.nelems;
     g.open = e.parent;
+    if (e.parent >= 0) {
+        let up = &g.elems[e.parent];
+        up.empty = up.empty && e.empty;
+        box_join(&up.box, e.box);
+    }
 }
 
 /// True if one complete geometry was built without an error.

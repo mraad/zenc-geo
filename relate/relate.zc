@@ -1,0 +1,175 @@
+// The relate engine: the DE-9IM matrix and the predicates of two geometries.
+//
+//     let s = rel_scratch();              // one per thread, reused for every call
+//     let r = rel_intersects(a, b, s);    // 1 true, 0 false, 2 error
+//
+// The results are those of the unprepared C API of GEOS 3.15.1. The method is RelateNG
+// (Martin Davis, JTS; relate/LICENSE-JTS.txt): the matrix is built from points where the
+// geometries meet and from end points and vertices. There is no topology graph, so invalid
+// geometries are no problem.
+
+import "geom.zc"
+import "robust.zc"
+import "matrix.zc"
+import "locate.zc"
+
+struct Scratch {
+    p: Pred;
+    a: Side;
+    b: Side;
+}
+
+fn rel_scratch() -> Scratch* {
+    let s = (Scratch*)calloc(1, sizeof(Scratch));
+    if (s == NULL) { abort(); }
+    return s;
+}
+
+fn rel_scratch_free(s: Scratch*) {
+    side_free(&s.a);
+    side_free(&s.b);
+    free(s);
+}
+
+/// Raises one cell. `a_first` is false if loc1 is a location in B.
+fn raise_cell(s: Scratch*, a_first: bool, loc1: int, loc2: int, dim: int) {
+    let c = a_first ? 3 * loc1 + loc2 : 3 * loc2 + loc1;
+    let p = &s.p;
+    if (p.op == REL_INTERSECTS || p.op == REL_DISJOINT) {
+        if (loc1 != LOC_EXTERIOR && loc2 != LOC_EXTERIOR) { pred_set(p, p.op == REL_INTERSECTS); }
+        return;
+    }
+    if (dim <= p.m[c]) { return; }
+    p.m[c] = dim;
+    if (p.known < 0 && pred_decided(p)) {
+        let v = pred_value(p);
+        if (v < 0) { g_rel_fail = true; }
+        pred_set(p, v == 1);
+    }
+}
+
+/// The cells that follow from the dimensions alone.
+fn raise_dims(s: Scratch*) {
+    let da = s.a.dim_real;
+    let db = s.b.dim_real;
+    if (da >= 0 && db >= 0) {
+        if (da == db) { return; }
+        // The geometry of higher dimension always has a part outside the other.
+        let a_low = da < db;
+        let hi = a_low ? db : da;
+        raise_cell(s, a_low, LOC_EXTERIOR, LOC_INTERIOR, hi);
+        if (hi == 2 && (a_low ? da : db) == 0) { raise_cell(s, a_low, LOC_EXTERIOR, LOC_BOUNDARY, 1); }
+        return;
+    }
+    for side in 0..2 {
+        let g = side == 0 ? &s.a : &s.b;
+        if (g.dim_real < 0) { continue; }
+        let is_a = side == 0;
+        if (g.dim == 1) {
+            // GEOS stops here if the only line is empty (known.md, decision 1).
+            if (!g.has_l) { g_rel_fail = true; return; }
+            if (side_has_boundary(g)) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 0); }
+        }
+        if (g.dim == 2) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, g.dim);
+    }
+}
+
+/// Both geometries are sets of points: compare the sorted lists.
+fn points_on_points(s: Scratch*) {
+    let na = side_vertices(&s.a);
+    let nb = side_vertices(&s.b);
+    let pa = s.a.pts;
+    let pb = s.b.pts;
+    let i: usize = 0;
+    let j: usize = 0;
+    while (i < na || j < nb) {
+        let c = i == na ? 1 : (j == nb ? -1 : pt_cmp(pa[i], pb[j]));
+        if (c == 0) { raise_cell(s, true, LOC_INTERIOR, LOC_INTERIOR, 0); }
+        else if (c < 0) { raise_cell(s, true, LOC_INTERIOR, LOC_EXTERIOR, 0); }
+        else { raise_cell(s, true, LOC_EXTERIOR, LOC_INTERIOR, 0); }
+        if (c <= 0) { i += 1; }
+        if (c >= 0) { j += 1; }
+        if (s.p.known >= 0) { return; }
+    }
+}
+
+/// Runs the steps until the answer is known or nothing is left to do.
+fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
+    let p = &s.p;
+    let ba = a.elems[0].box;
+    let bb = b.elems[0].box;
+    if (pred_covers_by(p, true)) { if (!box_covers(ba, bb)) { return REL_FALSE; } }
+    else if (pred_covers_by(p, false)) { if (!box_covers(bb, ba)) { return REL_FALSE; } }
+    else if (pred_needs_contact(p) && !box_meets(ba, bb)) { return REL_FALSE; }
+
+    side_init(&s.a, a);
+    side_init(&s.b, b);
+    let da = s.a.dim_real;
+    let db = s.b.dim_real;
+    p.dim_a = da;
+    p.dim_b = db;
+    // A geometry covers one of higher dimension only if that is a zero-length line.
+    if (pred_covers_by(p, true) && da < db && !(da == 0 && db == 1)) { return REL_FALSE; }
+    if (pred_covers_by(p, false) && db < da && !(db == 0 && da == 1)) { return REL_FALSE; }
+    if (p.op == REL_CROSSES && da == db && (da == 0 || da == 2)) { return REL_FALSE; }
+    if (p.op == REL_OVERLAPS && da != db) { return REL_FALSE; }
+    if (p.op == REL_TOUCHES && da == 0 && db == 0) { return REL_FALSE; }
+
+    if (p.op == REL_DISJOINT && !box_meets(ba, bb)) { return REL_TRUE; }
+    if (p.op == REL_EQUALS) {
+        if (box_is_empty(ba) && box_is_empty(bb)) { return REL_TRUE; }
+        if (!box_equals(ba, bb)) { return REL_FALSE; }
+    }
+
+    raise_dims(s);
+    if (g_rel_fail) { return REL_ERROR; }
+    if (da == 0 && db == 0) {
+        points_on_points(s);
+    } else if (da >= 0 && db >= 0) {
+        return REL_UNSUPPORTED;
+    }
+    if (g_rel_fail) { return REL_ERROR; }
+    if (p.known >= 0) { return p.known; }
+    if (p.op == REL_INTERSECTS) { return REL_FALSE; }
+    if (p.op == REL_DISJOINT || p.op == REL_RELATE) { return REL_TRUE; }
+    let v = pred_value(p);
+    return v < 0 ? REL_ERROR : v;
+}
+
+// Geometries that this version does not handle yet (PLAN.md, phases 4 to 7).
+def REL_UNSUPPORTED: int = 3;
+
+/// Any operation by number. `pattern` is only for REL_PATTERN. After REL_RELATE the matrix
+/// is in s.p.m.
+fn rel_op(op: int, a: Geom*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
+    g_rel_fail = false;
+    if (!pred_init(&s.p, op, pattern)) { return REL_ERROR; }
+    return rel_run(s, a, b);
+}
+
+fn rel_intersects(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_INTERSECTS, a, b, NULL, s); }
+fn rel_disjoint(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_DISJOINT, a, b, NULL, s); }
+/// Topological equality: the same set of points.
+fn rel_equals(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_EQUALS, a, b, NULL, s); }
+fn rel_touches(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_TOUCHES, a, b, NULL, s); }
+fn rel_crosses(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_CROSSES, a, b, NULL, s); }
+fn rel_within(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_WITHIN, a, b, NULL, s); }
+fn rel_contains(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_CONTAINS, a, b, NULL, s); }
+fn rel_overlaps(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_OVERLAPS, a, b, NULL, s); }
+fn rel_covers(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_COVERS, a, b, NULL, s); }
+fn rel_covered_by(a: Geom*, b: Geom*, s: Scratch*) -> int { return rel_op(REL_COVEREDBY, a, b, NULL, s); }
+
+/// 1 if the matrix matches the pattern of 9 symbols from "TF*012".
+fn rel_relate_pattern(a: Geom*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
+    return rel_op(REL_PATTERN, a, b, pattern, s);
+}
+
+/// Writes the matrix as 9 characters and a zero byte. Returns 1, or 2 on an error.
+fn rel_relate(a: Geom*, b: Geom*, out: char*, s: Scratch*) -> int {
+    let r = rel_op(REL_RELATE, a, b, NULL, s);
+    if (r != REL_TRUE) { return r; }
+    for i in 0..9 { out[i] = s.p.m[i] < 0 ? 'F' : (char)((int)'0' + s.p.m[i]); }
+    out[9] = (char)0;
+    return REL_TRUE;
+}
