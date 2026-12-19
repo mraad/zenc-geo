@@ -18,6 +18,13 @@ raw {
     #elif defined(__GNUC__)
     #pragma GCC optimize("fp-contract=off")
     #endif
+    // A function with the attribute relate_wide exists twice on x86-64: with and without
+    // AVX2. The first call chooses. AVX2 has no fused multiply-add, so the bits are the same.
+    #if defined(__x86_64__) && defined(__linux__)
+    #define relate_wide target_clones("avx2", "default")
+    #else
+    #define relate_wide unused
+    #endif
     #if defined(__FAST_MATH__)
     #error "relate needs strict floating-point arithmetic"
     #endif
@@ -309,6 +316,32 @@ fn ray_step(q: Pt, a: Pt, b: Pt) -> int {
     return 0;
 }
 
+def RAY_BLOCK: usize = 16;
+
+/// ray_step for RAY_BLOCK edges from (ax, ay) to (bx, by), all finite, without branches, so
+/// that the compiler uses vector instructions. Returns the number of crossings, or -1 if an
+/// edge needs ray_step: q is on it, or the filter of orient_sign is not sure.
+@inline
+fn ray_block(q: Pt, ax: const f64*, ay: const f64*, bx: const f64*, by: const f64*) -> i64 {
+    let count: i64 = 0;
+    let unsure: i64 = 0;
+    for i in 0..RAY_BLOCK {
+        let l: f64 = (ax[i] - q.x) * (by[i] - q.y);
+        let r: f64 = (ay[i] - q.y) * (bx[i] - q.x);
+        let det: f64 = l - r;
+        let sure: i64 = (i64)(fabs(det) > fabs(l + r) * 3.3306690621773724e-16);
+        let span: i64 = (i64)(ay[i] > q.y) ^ (i64)(by[i] > q.y);
+        let near: i64 = (i64)(ax[i] >= q.x) | (i64)(bx[i] >= q.x);
+        let left: i64 = (i64)(det > 0.0) ^ (i64)(by[i] < ay[i]);
+        // An end point at the height of q can be q, or belong to a horizontal edge with q.
+        let level: i64 = (i64)(by[i] == q.y) & ((i64)(ay[i] == q.y) | (i64)(bx[i] == q.x));
+        count += span & near & left;
+        unsure |= near & ((span & (sure ^ 1)) | level);
+    }
+    let none: i64 = -1;
+    return unsure != 0 ? none : count;
+}
+
 /// Location of q relative to the area inside a closed ring of n points.
 fn locate_in_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
     let odd = 0;
@@ -318,4 +351,31 @@ fn locate_in_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
         odd = odd ^ s;
     }
     return odd == 1 ? LOC_INTERIOR : LOC_EXTERIOR;
+}
+
+/// From this number of edges on, ray_count is faster than a plain loop over ray_step.
+def RAY_LONG: usize = 64;
+
+/// The sum of ray_step for n edges with finite coordinates, or -1 if q is on one of them.
+@noinline
+@relate_wide
+fn ray_count(q: Pt, ax: const f64*, ay: const f64*, bx: const f64*, by: const f64*, n: usize) -> i64 {
+    let sum: i64 = 0;
+    let i: usize = 0;
+    while (i < n) {
+        let m = i + RAY_BLOCK <= n ? RAY_BLOCK : n - i;
+        let c: i64 = -1;
+        if (m == RAY_BLOCK) { c = ray_block(q, ax + i, ay + i, bx + i, by + i); }
+        if (c < 0) {
+            c = 0;
+            for k in i..i + m {
+                let s = ray_step(q, Pt { x: ax[k], y: ay[k] }, Pt { x: bx[k], y: by[k] });
+                if (s < 0) { return -1; }
+                c += s;
+            }
+        }
+        sum += c;
+        i += m;
+    }
+    return sum;
 }

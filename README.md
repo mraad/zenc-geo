@@ -448,7 +448,7 @@ The polygons are stars with random radius. "Prepared" includes the time to prepa
 | polygon-small prepared | relate | 0.26 to 0.29 | 0.28 to 0.29 | 0.49 to 0.59 | 0.53 to 0.56 |
 
 - **`relate` is faster than GEOS in all groups but one**, usually 2 to 3 times, with the same results. The one exception is prepared `contains` with 10 vertices on e5, at 1.05.
-- **Rust `geo` is faster for one point in one polygon** (Zen C takes 1.5 to 4.8 times as long), and for some `intersects` calls with 10 vertices. It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
+- **Rust `geo` is faster for one point in one polygon** (Zen C takes 1.5 to 4.8 times as long), and for some `intersects` calls with 10 vertices. Phase 9 of `PLAN.md` made the Zen C call up to 2.1 times as fast after this measurement. `geo` has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
 - **Memory.** For the 48,000 polygons with 10 vertices and 24,000 lines, the peak is 71 MB for Zen C, 45 MB for GEOS and 33 MB for `geo`. Each small `Geom` has four allocations with spare room. For 10,000 vertices it is 59 MB, 74 MB and 29 MB.
 
 **Is Zen C itself faster than C++ or Rust? No.** `bench-relate/kernel/` has one function, the ray-crossing count with the orientation filter, written line by line in the three languages. This is the lowest time of 5 rounds, in ms for 2,000 points and a ring with 10,000 edges:

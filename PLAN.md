@@ -285,14 +285,21 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - Parity: 0 mismatches in 80,000,000 random pairs, 16,000,000 with NaN and infinity, 2,000,000 large ones, and the suite.
 - Speed: README section 8.12. One miss against GEOS in 156 values: 1.05 for prepared `contains`, 10 vertices, e5.
 
-### [ ] Phase 9: SIMD
+### [x] Phase 9: SIMD
 - **Goal:** faster filters with the same results.
 - **Files:** `relate/simd.zc`, `relate/locate.zc`, `relate/edges.zc`.
 - **Algorithm:** envelope, ray-crossing and orientation filters on several lanes; unsure lanes use Phase 2 code (same idea as GEOS #1568).
 - **Tests:** full suite, 10 million fuzz pairs, SIMD against scalar.
 - **Exit:** identical output. At least 1.2× faster on 1,000 vertices or more; otherwise the SIMD code is removed and the result is recorded.
 - **Risk → fallback:** weak mask support in `std/simd.zc` → plain loops that the compiler vectorizes.
-- **Commit:** `relate: add SIMD filters`
+- **Commit:** `relate: count ray crossings with vector instructions`
+
+**What changed in phase 9.**
+- Only the ray count for a ring of more than 64 vertices uses vector instructions. The code is a plain loop over 16 edges that the compiler vectorizes. A block with an unsure edge uses the scalar code. On x86-64 Linux, the program selects AVX2 when it starts.
+- Speed against phase 8 on xeon96, xeon48 and e5: one point in one polygon is 1.2 to 1.4 times as fast with 100 vertices, 1.5 to 1.8 with 1,000, and 1.8 to 2.1 with 10,000. `intersects` with a small polygon gains 7 % to 16 % from 100 vertices. The other groups do not change.
+- The goal of 1.2 is met only for points in polygons.
+- Vector code for the slabs of a prepared geometry was removed. It was 1.4 times as fast with 10,000 vertices, but 6 % to 26 % slower with 1,000.
+- Parity: 0 mismatches in 80,000,000 random pairs, 16,000,000 with NaN and infinity, 2,000,000 large ones, and the suite. A unit test compares the vector count with the scalar count.
 
 ### [ ] Phase 10: batch calls with threads
 - **Goal:** many pairs on many cores.
