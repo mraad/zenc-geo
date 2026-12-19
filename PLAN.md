@@ -1,6 +1,6 @@
 # PLAN: OGC spatial predicates in Zen C, with GEOS parity
 
-Status: approved on 2026-12-19. Section 6 tracks progress.
+Status: all phases are done (2026-12-19).
 
 ## 1. Summary and recommended approach
 
@@ -284,7 +284,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - For a ray, horizontal slabs are faster than the tree.
 - Every fuzz call now runs twice, with and without preparation. `--big` makes geometries of 30 to 179 vertices for each ring.
 - Parity: 0 mismatches in 80,000,000 random pairs, 16,000,000 with NaN and infinity, 2,000,000 large ones, and the suite.
-- Speed: README section 8.12. One miss against GEOS in 156 values: 1.05 for prepared `contains`, 10 vertices, e5.
+- Speed: README section 8.12. The code of phase 8 had one miss against GEOS in 156 values: 1.05 for prepared `contains`, 10 vertices, e5. The final code has none on xeon96 and e5.
 
 ### [x] Phase 9: SIMD
 - **Goal:** faster filters with the same results.
@@ -318,7 +318,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - Serial limit on xeon96: with 20,000 units, 2 threads are 1.4 to 1.8 times as fast as 1. With 5,000 units they are slower.
 - The batch gives the same bytes as single calls for 1, 2, 3, 8, 64 and 200 threads, also with errors (100,000 pairs on e5). The thread sanitizers of clang and gcc report nothing.
 - Parity: 0 mismatches in 20,000,000 random pairs, 4,000,000 with NaN and infinity, 500,000 large ones, and the suite.
-- Speed: README section 8.13.
+- Speed: README sections 8.12 and 8.13.
 
 ### [x] Phase 11: decide on threads inside one pair
 - **Goal:** a measured yes or no.

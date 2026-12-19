@@ -391,7 +391,7 @@ r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
 <h3 id="perf-relate">7.8 Spatial predicates</h3>
 <p><code>README.md</code> has the full tables, in sections 8.12 and 8.13.</p>
 <ul>
-  <li>On xeon96, xeon48 and e5, the predicates usually take 0.3 to 0.5 times the GEOS time.</li>
+  <li>On xeon96 and e5, the predicates usually take 0.3 to 0.5 times the GEOS time.</li>
   <li>Rust <code>geo</code> is faster for one point in one polygon and for <code>intersects</code> with 10 vertices. It is slower in the other groups.</li>
   <li>On xeon96, 400,000 <code>relate</code> calls with 10 vertices take 545 ms on 1 thread and 11.4 ms on 96 threads. GEOS takes 1,394 ms and 27.4 ms.</li>
   <li>One function was written in Zen C, C++ and Rust. The three times are within 9 %. The language does not make the difference.</li>

@@ -409,48 +409,48 @@ The code changed after the join runs of section 8.8 and the compiler runs of sec
 
 ### 8.12 Spatial predicates: the algorithm makes the difference, not the language
 
-`bench-relate.sh` compares `relate/` (section 10.3) with GEOS 3.15.1 and with the Rust crate `geo` 0.33.1. All three programs read the same file, and give the same checksum for every row. They take turns: 3 rounds, with 2 warm-up passes and 10 timed passes each. A value is the median. The machines are xeon96, xeon48 and e5, with gcc. Other jobs ran on e5. The Mac is not here: other work used all its processors.
+`bench-relate.sh` compares `relate/` (section 10.3) with GEOS 3.15.1 and with the Rust crate `geo` 0.33.1. All three programs read the same file, and give the same checksum for every row. They take turns: 3 rounds, with 2 warm-up passes and 10 timed passes each. A value is the median. The machines are xeon96 and e5, with gcc. Other jobs ran on e5 for a part of the time. xeon48 was in use for other work; `results-relate-xeon48.csv` has an earlier run of the code of phase 8 there. The Mac is not here: other work used all its processors.
 
 The polygons are stars with random radius. "Prepared" includes the time to prepare: 1,000 calls for each prepared polygon. For `geo`, each row uses the fastest public function: the `Intersects` and `Contains` traits, or else `relate`.
 
-**Time of Zen C ÷ time of GEOS.** Lowest and highest value of the three machines; less than 1 is faster than GEOS.
+**Time of Zen C ÷ time of GEOS.** Lowest and highest value of the two machines; less than 1 is faster than GEOS.
 
 | Workload | Operation | 10 vertices | 100 vertices | 1,000 vertices | 10,000 vertices |
 |---|---|--:|--:|--:|--:|
-| polygon-polygon | intersects | 0.29 | 0.44 to 0.47 | 0.42 to 0.52 | 0.42 to 0.5 |
-| polygon-polygon | contains | 0.46 to 0.48 | 0.41 to 0.49 | 0.38 to 0.49 | 0.31 to 0.4 |
-| polygon-polygon | touches | 0.28 to 0.29 | 0.24 to 0.47 | 0.41 to 0.51 | 0.45 to 0.5 |
-| polygon-polygon | relate | 0.34 to 0.41 | 0.4 to 0.47 | 0.36 to 0.4 | 0.35 to 0.36 |
-| line-polygon | intersects | 0.31 to 0.34 | 0.49 to 0.54 | 0.44 to 0.54 | 0.38 to 0.62 |
-| line-polygon | crosses | 0.44 to 0.5 | 0.36 to 0.39 | 0.43 to 0.5 | 0.35 to 0.55 |
-| line-polygon | relate | 0.34 to 0.47 | 0.39 to 0.46 | 0.44 to 0.51 | 0.28 to 0.46 |
-| polygon-points | contains | 0.23 to 0.29 | 0.32 to 0.39 | 0.43 to 0.44 | 0.27 to 0.47 |
-| polygon-points prepared | contains | 0.74 to 0.91 | 0.58 to 0.76 | 0.4 to 0.54 | 0.33 to 0.37 |
-| polygon-small | intersects | 0.31 to 0.32 | 0.37 to 0.38 | 0.49 to 0.53 | 0.37 to 0.69 |
-| polygon-small prepared | intersects | 0.72 to 0.74 | 0.57 to 0.72 | 0.36 to 0.42 | 0.19 to 0.23 |
-| polygon-small prepared | contains | 0.91 to 1.1 | 0.77 to 0.86 | 0.66 to 0.67 | 0.39 to 0.62 |
-| polygon-small prepared | relate | 0.4 to 0.44 | 0.44 | 0.43 to 0.49 | 0.28 to 0.47 |
+| polygon-polygon | intersects | 0.29 to 0.34 | 0.43 to 0.46 | 0.42 to 0.51 | 0.44 to 0.49 |
+| polygon-polygon | contains | 0.45 to 0.57 | 0.38 to 0.49 | 0.36 to 0.48 | 0.32 to 0.39 |
+| polygon-polygon | touches | 0.28 to 0.34 | 0.45 to 0.46 | 0.43 to 0.5 | 0.46 to 0.49 |
+| polygon-polygon | relate | 0.41 to 0.43 | 0.44 to 0.47 | 0.4 to 0.43 | 0.36 to 0.37 |
+| line-polygon | intersects | 0.31 to 0.43 | 0.47 to 0.49 | 0.46 to 0.52 | 0.59 |
+| line-polygon | crosses | 0.49 to 0.56 | 0.38 to 0.39 | 0.5 | 0.54 to 0.56 |
+| line-polygon | relate | 0.46 to 0.5 | 0.45 to 0.46 | 0.51 to 0.52 | 0.46 |
+| polygon-points | contains | 0.22 to 0.26 | 0.27 to 0.31 | 0.28 to 0.34 | 0.26 to 0.31 |
+| polygon-points prepared | contains | 0.74 to 0.88 | 0.6 to 0.67 | 0.41 to 0.47 | 0.37 to 0.46 |
+| polygon-small | intersects | 0.31 to 0.35 | 0.36 | 0.44 to 0.47 | 0.55 to 0.58 |
+| polygon-small prepared | intersects | 0.73 to 0.79 | 0.57 to 0.6 | 0.36 to 0.42 | 0.23 to 0.28 |
+| polygon-small prepared | contains | 0.91 to 0.99 | 0.78 to 0.8 | 0.67 | 0.62 to 0.64 |
+| polygon-small prepared | relate | 0.44 to 0.47 | 0.44 to 0.47 | 0.49 to 0.51 | 0.47 to 0.51 |
 
 **Time of Zen C ÷ time of Rust `geo`.**
 
 | Workload | Operation | 10 vertices | 100 vertices | 1,000 vertices | 10,000 vertices |
 |---|---|--:|--:|--:|--:|
-| polygon-polygon | intersects | 0.95 to 1.1 | 0.074 to 0.11 | 0.0059 to 0.011 | 0.0011 to 0.003 |
-| polygon-polygon | contains | 0.076 to 0.078 | 0.017 to 0.02 | 0.0065 to 0.0072 | 0.0018 |
-| polygon-polygon | touches | 0.065 to 0.074 | 0.031 to 0.039 | 0.011 to 0.013 | 0.0044 to 0.0047 |
-| polygon-polygon | relate | 0.23 to 0.27 | 0.1 to 0.13 | 0.2 to 0.21 | 0.51 to 0.61 |
-| line-polygon | intersects | 0.91 to 1.9 | 0.14 to 0.15 | 0.013 to 0.025 | 0.0011 to 0.0016 |
-| line-polygon | crosses | 0.23 to 0.27 | 0.082 to 0.097 | 0.088 to 0.1 | 0.13 to 0.15 |
-| line-polygon | relate | 0.34 to 0.4 | 0.14 to 0.17 | 0.21 to 0.23 | 0.58 to 0.71 |
-| polygon-points | contains | 2.3 to 4.8 | 1.7 to 2.9 | 1.5 to 2.1 | 1.5 to 2.1 |
-| polygon-points prepared | contains | 0.093 to 0.097 | 0.1 | 0.13 to 0.14 | 0.081 to 0.086 |
-| polygon-small | intersects | 1.3 to 1.4 | 0.34 to 0.36 | 0.28 to 0.3 | 0.34 to 0.44 |
-| polygon-small prepared | intersects | 0.094 to 0.1 | 0.1 to 0.11 | 0.08 to 0.089 | 0.05 to 0.055 |
-| polygon-small prepared | contains | 0.16 to 0.17 | 0.15 | 0.22 to 0.27 | 0.25 to 0.26 |
-| polygon-small prepared | relate | 0.26 to 0.29 | 0.28 to 0.29 | 0.49 to 0.59 | 0.53 to 0.56 |
+| polygon-polygon | intersects | 1 to 1.1 | 0.081 to 0.11 | 0.0074 to 0.011 | 0.002 to 0.003 |
+| polygon-polygon | contains | 0.077 to 0.093 | 0.018 to 0.02 | 0.007 to 0.0072 | 0.0018 |
+| polygon-polygon | touches | 0.074 to 0.082 | 0.037 to 0.038 | 0.013 | 0.0045 to 0.0046 |
+| polygon-polygon | relate | 0.26 to 0.27 | 0.12 to 0.13 | 0.2 to 0.23 | 0.51 to 0.6 |
+| line-polygon | intersects | 1.4 to 1.8 | 0.11 to 0.15 | 0.016 to 0.024 | 0.001 to 0.0015 |
+| line-polygon | crosses | 0.27 | 0.087 to 0.097 | 0.099 to 0.1 | 0.13 to 0.14 |
+| line-polygon | relate | 0.37 to 0.4 | 0.16 to 0.17 | 0.23 to 0.24 | 0.59 to 0.69 |
+| polygon-points | contains | 2.4 to 3.1 | 1.5 to 2.1 | 1.1 to 1.5 | 0.88 to 1.3 |
+| polygon-points prepared | contains | 0.086 to 0.093 | 0.1 to 0.11 | 0.15 | 0.084 to 0.086 |
+| polygon-small | intersects | 1.3 to 1.4 | 0.29 to 0.32 | 0.26 to 0.28 | 0.32 to 0.36 |
+| polygon-small prepared | intersects | 0.1 to 0.11 | 0.1 | 0.088 to 0.094 | 0.053 to 0.054 |
+| polygon-small prepared | contains | 0.15 to 0.16 | 0.15 | 0.26 to 0.27 | 0.26 |
+| polygon-small prepared | relate | 0.28 to 0.3 | 0.29 | 0.59 | 0.56 to 0.57 |
 
-- **`relate` is faster than GEOS in all groups but one**, usually 2 to 3 times, with the same results. The one exception is prepared `contains` with 10 vertices on e5, at 1.05.
-- **Rust `geo` is faster for one point in one polygon** (Zen C takes 1.5 to 4.8 times as long), and for some `intersects` calls with 10 vertices. Phase 9 of `PLAN.md` made the Zen C call up to 2.1 times as fast after this measurement. `geo` has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
+- **`relate` is faster than GEOS in all groups on both machines**, usually 2 to 3 times, with the same results. The smallest difference is for prepared `contains` with 10 vertices on e5 (0.99).
+- **Rust `geo` is faster for one point in one polygon with up to 1,000 vertices** (Zen C takes 1.1 to 3.1 times as long), and for some `intersects` calls with 10 vertices (up to 1.8 times). It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
 - **Memory.** For the 48,000 polygons with 10 vertices and 24,000 lines, the peak is 71 MB for Zen C, 45 MB for GEOS and 33 MB for `geo`. Each small `Geom` has four allocations with spare room. For 10,000 vertices it is 59 MB, 74 MB and 29 MB.
 
 **Is Zen C itself faster than C++ or Rust? No.** `bench-relate/kernel/` has one function, the ray-crossing count with the orientation filter, written line by line in the three languages. This is the lowest time of 5 rounds, in ms for 2,000 points and a ring with 10,000 edges:
