@@ -272,18 +272,18 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 
 <h2 id="performance">7. Measured performance</h2>
 <p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
-<p class="caution">The code changed after these measurements, to correct wrong results for contacts and for large coordinates. On the Mac, the current code has the same checksums. At N = 10,000, buffer is 6 % slower and intersection has the same speed. At N = 100,000, the two are not slower. The current code was not measured on Linux. See <code>README.md</code>, section 8.11.</p>
+<p class="caution">The code changed on 2026-12-19, to correct wrong results for contacts and for large coordinates. In 7.1 and 7.7, the <code>zenc-native</code> values of xeon96 and e5 show the current code. All other values in this section show the earlier code. On xeon96 and e5, the change of the time is 2 % or less for intersection, buffer and the join. See <code>README.md</code>, section 8.11. xeon48 is no longer in use.</p>
 
 <h3>7.1 Pairwise intersection</h3>
 <p>Polygon <i>i</i> and polygon <i>i</i>+1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms. The Rust and GEOS values come from the full runs in <code>results-*.csv</code>.</p>
 <table>
   <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ geo</th></tr>
   <tr><td>Mac</td><td class="n">6,552</td><td class="n">6,680</td><td class="n">2,424</td><td class="n">357</td><td class="n">0.15</td></tr>
-  <tr><td>xeon96</td><td class="n">13,610</td><td class="n">13,569</td><td class="n">4,673</td><td class="n">963</td><td class="n">0.21</td></tr>
-  <tr><td>e5</td><td class="n">14,164</td><td class="n">14,148</td><td class="n">4,746</td><td class="n">755</td><td class="n">0.16</td></tr>
+  <tr><td>xeon96</td><td class="n">13,610</td><td class="n">13,569</td><td class="n">4,673</td><td class="n">975</td><td class="n">0.21</td></tr>
+  <tr><td>e5</td><td class="n">14,164</td><td class="n">14,148</td><td class="n">4,746</td><td class="n">760</td><td class="n">0.16</td></tr>
   <tr><td>xeon48</td><td class="n">11,053</td><td class="n">11,030</td><td class="n">3,792</td><td class="n">782</td><td class="n">0.21</td></tr>
 </table>
-<p>At N = 10,000, native intersection takes 37 ms (Mac), 96 ms (xeon96), 75 ms (e5) and 78 ms (xeon48). That is 0.16 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
+<p>At N = 10,000, native intersection takes 37 ms (Mac), 97 ms (xeon96), 76 ms (e5) and 78 ms (xeon48). That is 0.16 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
 <figure>
 <svg width="600" viewBox="0 0 600 190" role="img" aria-labelledby="bar-title" style="max-width:100%;height:auto">
   <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,552 ms, zenc-geos 6,680 ms, rust-geo 2,424 ms, zenc-native 357 ms</title>
@@ -360,8 +360,8 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <table>
   <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ GEOS</th></tr>
   <tr><td>Mac *</td><td class="n">9,687</td><td class="n">8,942</td><td class="n">11,277</td><td class="n">2,304</td><td class="n">0.24</td></tr>
-  <tr><td>xeon96</td><td class="n">22,992</td><td class="n">22,983</td><td class="n">21,650</td><td class="n">3,402</td><td class="n">0.15</td></tr>
-  <tr><td>e5</td><td class="n">25,557</td><td class="n">25,509</td><td class="n">22,397</td><td class="n">3,974</td><td class="n">0.16</td></tr>
+  <tr><td>xeon96</td><td class="n">22,992</td><td class="n">22,983</td><td class="n">21,650</td><td class="n">3,435</td><td class="n">0.15</td></tr>
+  <tr><td>e5</td><td class="n">25,557</td><td class="n">25,509</td><td class="n">22,397</td><td class="n">3,982</td><td class="n">0.16</td></tr>
   <tr><td>xeon48</td><td class="n">18,712</td><td class="n">18,700</td><td class="n">17,255</td><td class="n">2,862</td><td class="n">0.15</td></tr>
 </table>
 <p>* Other programs used the Mac during the run.</p>

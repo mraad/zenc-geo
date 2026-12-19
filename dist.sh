@@ -2,7 +2,7 @@
 # Distributed zonal-overlay join: one contiguous shard of the polygons per node.
 #
 #   ./dist.sh <n> <impl> node...      node = host:threads:data_dir, host "local" = this machine
-#   ./dist.sh 1000000 native local:16:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m
+#   ./dist.sh 1000000 native local:16:data/1000000 e5:8:data/mac1m
 #
 # Every node must hold the same polys.bin; the script compares the sha256 values. The
 # generator's sin/cos differ between macOS and glibc, so copy the file, do not generate it.
