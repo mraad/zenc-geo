@@ -146,7 +146,7 @@ fn side_points(s: Side*, lines: bool) -> usize {
         else if (lines) { set_append(&s.pset, q); }
         else { set_insert(&s.pset, q); }
     }
-    qsort(s.pts, s.npts, sizeof(Pt), pt_cmp_c);
+    if (s.npts > 1) { qsort(s.pts, s.npts, sizeof(Pt), pt_cmp_c); }
     let n: usize = 0;
     for i in 0..s.npts {
         if (n == 0 || pt_cmp(s.pts[n - 1], s.pts[i]) != 0) { s.pts[n] = s.pts[i]; n += 1; }
@@ -170,7 +170,7 @@ fn side_ends(s: Side*) {
             if (s.finite) { push_pt(&s.ends, &s.nends, &s.cends, q); } else { set_count(&s.eset, q); }
         }
     }
-    qsort(s.ends, s.nends, sizeof(Pt), pt_cmp_c);
+    if (s.nends > 1) { qsort(s.ends, s.nends, sizeof(Pt), pt_cmp_c); }
     let n: usize = 0;
     let i: usize = 0;
     while (i < s.nends) {

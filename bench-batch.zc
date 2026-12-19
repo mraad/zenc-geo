@@ -1,0 +1,153 @@
+// Benchmark of batch calls (README 8.12). Ours and GEOS use the same threads: each thread
+// takes every T-th block of pairs, and has its own scratch or GEOS context.
+//
+//   bench-batch <file of bench-relate gen> <pairs> <passes> <threads...>
+//
+// Prints impl,op,vertices,pairs,threads,median_ms,min_ms,checksum.
+
+import "records.zc"
+import "relate/batch.zc"
+import "tests/parity/oracle.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <pthread.h>
+
+let g_a: Geom**;
+let g_b: Geom**;
+let g_ga: GEOSGeometry**;
+let g_gb: GEOSGeometry**;
+let g_out: u8*;
+let g_m: char*;
+let g_n: usize;
+let g_threads: usize;
+let g_block: usize;
+let g_op: int;
+
+fn get(f: FILE*) -> u64 {
+    let v: u64 = 0;
+    if (fread(&v, 8, 1, f) != 1) { die("the data file is too short"); }
+    return v;
+}
+
+fn read_set(f: FILE*, n: usize*) -> Geom** {
+    *n = (usize)get(f);
+    let v = (Geom**)malloc(*n * sizeof(Geom*));
+    for i in 0..*n {
+        let g = geom_new();
+        geom_begin(g, (int)get(f));
+        geom_ring(g);
+        let k = get(f);
+        for j in 0..k {
+            let xy: f64[2];
+            if (fread(&xy[0], 16, 1, f) != 1) { die("the data file is too short"); }
+            geom_xy(g, xy[0], xy[1]);
+        }
+        geom_end(g);
+        if (!geom_done(g)) { die(g.err); }
+        v[i] = g;
+    }
+    return v;
+}
+
+fn geos_worker(arg: void*) -> void* {
+    let k = (usize)arg;
+    let ctx = geos_init();
+    let from = k * g_block;
+    while (from < g_n) {
+        for i in from..(from + g_block < g_n ? from + g_block : g_n) {
+            if (g_op == REL_INTERSECTS) { g_out[i] = (u8)(int)GEOSIntersects_r(ctx, g_ga[i], g_gb[i]); continue; }
+            let m: char* = GEOSRelate_r(ctx, g_ga[i], g_gb[i]);
+            if (m == NULL) { die("GEOSRelate failed"); }
+            memcpy(g_m + 10 * i, m, 10);
+            GEOSFree_r(ctx, m);
+        }
+        from += g_threads * g_block;
+    }
+    geos_finish(ctx);
+    return NULL;
+}
+
+fn checksum() -> f64 {
+    let h: u64 = 0;
+    for i in 0..g_n {
+        if (g_op == REL_INTERSECTS) { h += (u64)g_out[i] * (u64)(i % 1000 + 1); continue; }
+        for k in 0..9 { h += (u64)(int)g_m[10 * i + k] * (u64)((i + k) % 1000 + 1); }
+    }
+    return (f64)h;
+}
+
+fn run_geos() -> f64 {
+    let ids = (pthread_t*)malloc(g_threads * sizeof(pthread_t));
+    for k in 1..g_threads { if (pthread_create(&ids[k], NULL, geos_worker, (void*)k) != 0) { die("no thread"); } }
+    geos_worker((void*)0);
+    for k in 1..g_threads { pthread_join(ids[k], NULL); }
+    free(ids);
+    return 0.0;
+}
+
+fn run_ours() -> f64 {
+    let b = Batch {
+        op: g_op, as: g_a, prep: NULL, bs: g_b, n: g_n, pattern: NULL, out: g_out,
+        matrices: g_op == REL_RELATE ? g_m : NULL, threads: g_threads, block: g_block
+    };
+    batch_run(&b);
+    return 0.0;
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc < 5) { die("usage: bench-batch FILE PAIRS PASSES THREADS..."); }
+    let f: FILE* = fopen(argv[1], "rb");
+    if (f == NULL) { die("cannot read the data file"); }
+    let na: usize = 0;
+    let nb: usize = 0;
+    let a = read_set(f, &na);
+    let b = read_set(f, &nb);
+    fclose(f);
+    g_n = (usize)atol(argv[2]);
+    let passes = atoi(argv[3]);
+    let ctx = geos_init();
+    g_a = (Geom**)malloc(g_n * sizeof(Geom*));
+    g_b = (Geom**)malloc(g_n * sizeof(Geom*));
+    g_ga = (GEOSGeometry**)malloc(g_n * sizeof(GEOSGeometry*));
+    g_gb = (GEOSGeometry**)malloc(g_n * sizeof(GEOSGeometry*));
+    let ca = (GEOSGeometry**)malloc(na * sizeof(GEOSGeometry*));
+    let cb = (GEOSGeometry**)malloc(nb * sizeof(GEOSGeometry*));
+    for i in 0..na { ca[i] = geos_from_geom(ctx, a[i]); }
+    for i in 0..nb { cb[i] = geos_from_geom(ctx, b[i]); }
+    for i in 0..g_n {
+        let j = (i + i / na) % nb;
+        g_a[i] = a[i % na];
+        g_b[i] = b[j];
+        g_ga[i] = ca[i % na];
+        g_gb[i] = cb[j];
+    }
+    g_out = (u8*)malloc(g_n);
+    g_m = (char*)malloc(10 * g_n);
+    let plan = Batch { op: 0, as: g_a, prep: NULL, bs: g_b, n: g_n, pattern: NULL, out: g_out, matrices: NULL, threads: 8, block: 1 };
+    batch_plan(&plan);
+    g_block = plan.block;
+    let ops: int[2] = [REL_INTERSECTS, REL_RELATE];
+    let names: const char*[2] = ["intersects", "relate"];
+    let bad = 0;
+    for o in 0..2 {
+        g_op = ops[o];
+        let first: f64 = -1.0;
+        for t in 4..argc {
+            g_threads = (usize)atol(argv[t]);
+            for k in 0..2 {
+                let med = 0.0;
+                let mn = 0.0;
+                if (k == 0) { run_ours(); time_runs(run_ours, passes, &med, &mn); }
+                else { run_geos(); time_runs(run_geos, passes, &med, &mn); }
+                let h: f64 = checksum();
+                if (first < 0.0) { first = h; }
+                if (h != first) { bad = 1; }
+                printf("%s,%s,%zu,%zu,%zu,%.4f,%.4f,%.0f\n", k == 0 ? "zenc" : "geos", names[o], a[0].npts - 1, g_n, g_threads, med, mn, h);
+                fflush(stdout);
+            }
+        }
+    }
+    if (bad != 0) { die("the checksums are different"); }
+    return 0;
+}

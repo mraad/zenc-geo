@@ -19,8 +19,10 @@ raw {
     #pragma GCC optimize("fp-contract=off")
     #endif
     // A function with the attribute relate_wide exists twice on x86-64: with and without
-    // AVX2. The first call chooses. AVX2 has no fused multiply-add, so the bits are the same.
-    #if defined(__x86_64__) && defined(__linux__)
+    // AVX2. The loader chooses. AVX2 has no fused multiply-add, so the bits are the same.
+    // clang rejects the attribute after the prototype from zc. With the thread sanitizer of
+    // gcc, the choice crashes, because it comes before the start of the sanitizer.
+    #if defined(__x86_64__) && defined(__linux__) && !defined(__clang__) && !defined(__SANITIZE_THREAD__)
     #define relate_wide target_clones("avx2", "default")
     #else
     #define relate_wide unused
@@ -32,7 +34,10 @@ raw {
 
 /// Set when an operation fails as in GEOS, where it throws. The engine checks it after each
 /// step and then returns an error, so the value that the operation returned is not used.
-@thread_local static let g_rel_fail: bool = false;
+/// It is raw C because zc ignores `@thread_local` on a global without a message.
+/// tests/test_batch.zc fails if the threads share it.
+raw { static _Thread_local _Bool g_rel_fail; }
+extern let g_rel_fail: bool;
 
 struct Pt {
     x: f64;

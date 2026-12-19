@@ -478,6 +478,7 @@ fn self_touches(s: Scratch*, g: Geom*, e: Edges*, p: Pt) {
 /// The cells from all nodes. With `lazy`, the edges of one geometry that meet at a node of
 /// both geometries are still to be found.
 fn nodes_to_cells(s: Scratch*, lazy: bool) {
+    if (s.nsecs == 0) { return; }
     qsort(s.secs, s.nsecs, sizeof(Sec), s.a.finite ? sec_cmp_c : sec_found_c);
     let i: usize = 0;
     while (i < s.nsecs) {

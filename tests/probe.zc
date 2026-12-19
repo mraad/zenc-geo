@@ -29,8 +29,6 @@ comptime {
     code("];\n");
 }
 
-@thread_local static let g_tls: int = 5;
-
 struct Pair<T> {
     a: T;
     b: T;
@@ -109,11 +107,6 @@ test "thread closure" {
     t.join();
     assert(*n == 7, "the closure ran");
     free(n);
-}
-
-test "thread-local variable" {
-    g_tls += 1;
-    assert(g_tls == 6, "thread-local global");
 }
 
 test "arena" {

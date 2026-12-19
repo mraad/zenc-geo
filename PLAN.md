@@ -39,7 +39,8 @@ Compiler: `zc v0.4.4-676-gb3f550e9-dirty`, local commit `c754b389`. Upstream `ma
 | Generics, `impl`, traits | Little use planned | **Confirmed** |
 | [`comptime`](https://github.com/zenc-lang/docs/blob/main/reference/13-comptime.md) | Optional: generate the predicate rule table | **Confirmed** |
 | [`std/simd.zc`](https://github.com/zenc-lang/docs/blob/main/std/simd.md) (`f64x2`, `f64x4`) | Filters on several segments | **Confirmed:** arithmetic, unaligned loads through `memcpy`, and masks. A mask needs an explicit type (`let m: i64x2 = a < b;`). Without it `zc` picks `int` and the C compiler stops |
-| `std/thread.zc` (closures), `@thread_local`, `std/arena.zc` | Not planned; pthreads and scratch buffers suffice | **Confirmed** |
+| `std/thread.zc` (closures), `std/arena.zc` | Not planned; pthreads and scratch buffers suffice | **Confirmed** |
+| `@thread_local` on a global | Error flag of the engine | **Does not work**: `zc` ignores it without a message. The probe of phase 1 had one thread and did not show this. `relate/` declares the variable in raw C |
 | Built-in atomics | Not planned; fixed block assignment is enough | Not found in a search of the lexer, parser, std and README |
 
 **Known compiler problems** (all five still open):
@@ -144,7 +145,7 @@ One risk: GEOS sorts polygon corners by angle with an unstable sort. If two corn
 | Threads inside a pair | **Measure only** (Phase 11). Early exit usually ends the work first |
 | GPU | **No.** The Mac has no NVIDIA GPU, and bit parity is not practical |
 
-**Serial limit:** starting guess 256 pairs or 100,000 vertices per batch. Phase 10 replaces this guess with a measured value. Output slot *i* depends only on pair *i*, so results are the same for any thread count.
+**Serial limit:** one thread for each 10,000 units of work, where a pair costs 20 units plus its vertices (measured in phase 10). Output slot *i* depends only on pair *i*, so results are the same for any thread count.
 
 ### 4.6 Public API
 Every predicate returns `0`, `1` or `2` (error), as the GEOS C API does.
@@ -301,7 +302,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - Vector code for the slabs of a prepared geometry was removed. It was 1.4 times as fast with 10,000 vertices, but 6 % to 26 % slower with 1,000.
 - Parity: 0 mismatches in 80,000,000 random pairs, 16,000,000 with NaN and infinity, 2,000,000 large ones, and the suite. A unit test compares the vector count with the scalar count.
 
-### [ ] Phase 10: batch calls with threads
+### [x] Phase 10: batch calls with threads
 - **Goal:** many pairs on many cores.
 - **Files:** `relate/batch.zc`, `tests/test_batch.zc`, `bench-relate.zc`.
 - **Algorithm:** fixed blocks per thread, one scratch per thread, as in `join.zc`.
@@ -310,7 +311,16 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Risk → fallback:** uneven work → smaller blocks.
 - **Commit:** `relate: add threaded batch calls`
 
-### [ ] Phase 11: decide on threads inside one pair
+**What changed in phase 10.**
+- `rel_batch` and `rel_prepared_batch` in `relate/batch.zc`. The size of a block comes from the work in a pair, because 64 large pairs in one block leave most threads without work.
+- The thread test found an error of the earlier phases: the error flag of the engine was shared by all threads, because `zc` ignores `@thread_local` on a global without a message. Programs with one thread were correct.
+- The thread check also showed that clang on x86-64 Linux could not compile the vector code of phase 9. The AVX2 version is now for gcc only. A build with clang has 0 mismatches in 1,230,000 random pairs.
+- Serial limit on xeon96: with 20,000 units, 2 threads are 1.4 to 1.8 times as fast as 1. With 5,000 units they are slower.
+- The batch gives the same bytes as single calls for 1, 2, 3, 8, 64 and 200 threads, also with errors (100,000 pairs on e5). The thread sanitizers of clang and gcc report nothing.
+- Parity: 0 mismatches in 20,000,000 random pairs, 4,000,000 with NaN and infinity, 500,000 large ones, and the suite.
+- Speed: README section 8.13.
+
+### [x] Phase 11: decide on threads inside one pair
 - **Goal:** a measured yes or no.
 - **Files:** `README.md`, `docs/index.html`; code only if the answer is yes.
 - **Algorithm:** split edge pairs over threads, join the records, sort.
@@ -318,6 +328,20 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Exit:** keep it only if it is at least 2× faster on 8 threads for a realistic size, with identical output. Otherwise publish the numbers and delete the experiment.
 - **Risk → fallback:** no gain → no code.
 - **Commit:** `relate: report threads inside one pair`
+
+**Decision in phase 11: no threads inside one pair.** The parts that can be split are the search for contacts and the work at each node. Their share of the time gives the best possible gain with 8 threads, without any cost for threads (Mac, `relate`, two overlapping polygons):
+
+| Polygon | Vertices | Time | Build edges and tree | Contacts | Sort | Nodes | Best gain |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Smooth outline, 12 sections | 10,000 | 0.18 ms | 80 % | 13 % | 0 % | 0 % | ×1.13 |
+| Smooth outline, 12 sections | 100,000 | 1.3 ms | 90 % | 2 % | 0 % | 0 % | ×1.01 |
+| Smooth outline, 12 sections | 1,000,000 | 12.7 ms | 91 % | 0 % | 0 % | 0 % | ×1.00 |
+| Random star, 508,188 sections | 10,000 | 103 ms | 1 % | 44 % | 35 % | 20 % | ×2.27 |
+| Random star, 49,913,728 sections | 100,000 | 11.9 s | 0 % | 39 % | 44 % | 17 % | ×1.97 |
+
+- A smooth outline is nearer to real data, and it cannot reach the limit of 2. The star with 10,000 vertices passes 2 only in theory.
+- `intersects` and `contains` on these pairs stop before the edge step, so threads cannot help.
+- No threaded version was written. A parallel build of the edge list and a parallel sort were not examined. A prepared geometry or a batch uses the same processors better.
 
 **Language question (asked by the user, 2026-12-19).** Is geometry work in Zen C more efficient than in Rust or C++? This is a hypothesis, and it can be wrong. Phases 8 to 10 test it:
 - Compare ours with GEOS 3.15.1 (C++) and the Rust `geo` crate (`relate`, plain and prepared), on the same machine and data, with the same thread count and equal result checksums. List each pair where `geo` gives a different answer.

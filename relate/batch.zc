@@ -1,0 +1,105 @@
+// Many pairs of geometries on several threads.
+//
+//     rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);
+//
+// Result i depends only on pair i, so it is the same for every number of threads.
+
+import "relate.zc"
+
+include <pthread.h>
+
+// About 70 microseconds of work or more for each thread, measured on xeon96 (PLAN.md, phase 10).
+// A pair costs as much as PAIR_WORK vertices before the engine looks at the first edge.
+// shortcut: the limit does not know that each more thread costs its start, add that if
+// short batches with more than 64 threads matter.
+def PAIR_WORK: usize = 20;
+def THREAD_WORK: usize = 10000;
+def BLOCK_WORK: usize = 6400;   // less than THREAD_WORK, so each thread gets a block
+
+struct Batch {
+    op: int;
+    as: Geom**;          // or NULL if prep is the first geometry of all pairs
+    prep: Prepared*;
+    bs: Geom**;
+    n: usize;
+    pattern: const char*;
+    out: u8*;
+    matrices: char*;
+    threads: usize;
+    block: usize;        // pairs; a thread takes every threads-th block
+}
+
+struct BatchJob {
+    b: Batch*;
+    k: usize;
+    thread: pthread_t;
+    started: bool;
+}
+
+fn batch_worker(arg: void*) -> void* {
+    let job = (BatchJob*)arg;
+    let b = job.b;
+    let s = rel_scratch();
+    let from = job.k * b.block;
+    while (from < b.n) {
+        let to = from + b.block < b.n ? from + b.block : b.n;
+        for i in from..to {
+            let r: int = 0;
+            if (b.prep != NULL) { r = rel_prepared_op(b.op, b.prep, b.bs[i], b.pattern, s); }
+            else { r = rel_op(b.op, b.as[i], b.bs[i], b.pattern, s); }
+            b.out[i] = (u8)r;
+            if (b.matrices == NULL) { continue; }
+            if (r == REL_TRUE) { rel_matrix(s, b.matrices + 10 * i); } else { b.matrices[10 * i] = (char)0; }
+        }
+        from += b.threads * b.block;
+    }
+    rel_scratch_free(s);
+    return NULL;
+}
+
+/// Runs the batch on exactly b.threads threads. This thread is one of them.
+fn batch_run(b: Batch*) {
+    let jobs = (BatchJob*)calloc(b.threads, sizeof(BatchJob));
+    if (jobs == NULL) { abort(); }
+    for k in 0..b.threads {
+        jobs[k].b = b;
+        jobs[k].k = k;
+        if (k > 0) { jobs[k].started = pthread_create(&jobs[k].thread, NULL, batch_worker, (void*)&jobs[k]) == 0; }
+    }
+    for k in 0..b.threads {
+        // If a thread did not start, this one does its part.
+        if (jobs[k].started) { pthread_join(jobs[k].thread, NULL); }
+        else { batch_worker((void*)&jobs[k]); }
+    }
+    free(jobs);
+}
+
+/// Sets the block size, and lowers b.threads to the number that is worth its cost.
+fn batch_plan(b: Batch*) {
+    let work: usize = 0;
+    let i: usize = 0;
+    while (i < b.n && work / THREAD_WORK < b.threads) {
+        work += PAIR_WORK + b.bs[i].npts;
+        if (b.as != NULL) { work += b.as[i].npts; }
+        i += 1;
+    }
+    if (b.threads > work / THREAD_WORK) { b.threads = work / THREAD_WORK; }
+    if (b.threads < 1) { b.threads = 1; }
+    b.block = i == 0 ? 1 : 1 + BLOCK_WORK * i / work;
+}
+
+/// Runs one operation on n pairs: out[i] is 1, 0 or 2 (error) for as[i] and bs[i]. `pattern`
+/// is for REL_PATTERN. With REL_RELATE, `matrices` gets 10 bytes for each pair: the matrix and
+/// a zero, or an empty text on an error. It is NULL for the other operations.
+fn rel_batch(op: int, as: Geom**, bs: Geom**, n: usize, pattern: const char*, out: u8*, matrices: char*, threads: usize) {
+    let b = Batch { op: op, as: as, prep: NULL, bs: bs, n: n, pattern: pattern, out: out, matrices: matrices, threads: threads, block: 1 };
+    batch_plan(&b);
+    batch_run(&b);
+}
+
+/// The same with one prepared geometry against all of bs.
+fn rel_prepared_batch(op: int, p: Prepared*, bs: Geom**, n: usize, pattern: const char*, out: u8*, matrices: char*, threads: usize) {
+    let b = Batch { op: op, as: NULL, prep: p, bs: bs, n: n, pattern: pattern, out: out, matrices: matrices, threads: threads, block: 1 };
+    batch_plan(&b);
+    batch_run(&b);
+}

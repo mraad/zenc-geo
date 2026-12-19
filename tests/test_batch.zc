@@ -1,0 +1,65 @@
+import "../relate/batch.zc"
+import "parity/fuzz.zc"
+
+include <stdio.h>
+include <string.h>
+
+def PAIRS: usize = 5000;
+
+fn batch_is(b: Batch*, want: u8*, want_m: char*, threads: usize) -> bool {
+    b.threads = threads;
+    b.block = threads == 8 ? 64 : threads;
+    memset(b.out, 9, b.n);
+    if (b.matrices != NULL) { memset(b.matrices, 9, 10 * b.n); }
+    batch_run(b);
+    return memcmp(b.out, want, b.n) == 0 && (b.matrices == NULL || memcmp(b.matrices, want_m, 10 * b.n) == 0);
+}
+
+test "same_bytes_for_every_number_of_threads" {
+    let as = (Geom**)malloc(PAIRS * sizeof(Geom*));
+    let bs = (Geom**)malloc(PAIRS * sizeof(Geom*));
+    let n: usize = 0;
+    for i in 0..PAIRS {
+        // Every fourth pair has NaN or infinity: errors must stay in their own pair.
+        let a: Geom* = NULL;
+        let b: Geom* = NULL;
+        fuzz_pair(11, (u64)i, i % 4 == 0, false, &a, &b);
+        if (geom_done(a) && geom_done(b)) { as[n] = a; bs[n] = b; n += 1; }
+        else { geom_free(a); geom_free(b); }
+    }
+    let want = (u8*)calloc(n, 1);
+    let want_m = (char*)calloc(n, 10);
+    let out = (u8*)calloc(n, 1);
+    let m = (char*)calloc(n, 10);
+    let prep = rel_prepare(as[1]);
+    let counts: usize[6] = [1, 2, 3, 8, 64, 200];
+    let s = rel_scratch();
+    let same = true;
+    let errors = 0;
+    for op in 0..REL_PATTERN + 1 {
+        let pattern: const char* = op == REL_PATTERN ? "T*F**F***" : NULL;
+        for k in 0..2 {
+            for i in 0..n {
+                let r = k == 0 ? rel_op(op, as[i], bs[i], pattern, s) : rel_op(op, as[1], bs[i], pattern, s);
+                want[i] = (u8)r;
+                if (r == REL_ERROR) { errors += 1; }
+                memset(want_m + 10 * i, 9, 10);
+                if (r == REL_TRUE) { rel_matrix(s, want_m + 10 * i); } else { want_m[10 * i] = (char)0; }
+            }
+            let b = Batch { op: op, as: as, prep: NULL, bs: bs, n: n, pattern: pattern, out: out, matrices: NULL, threads: 1, block: 1 };
+            if (k == 1) { b.as = NULL; b.prep = prep; }
+            if (op == REL_RELATE) { b.matrices = m; }
+            for t in 0..6 { same = same && batch_is(&b, want, want_m, counts[t]); }
+        }
+    }
+    assert(same, "the batch has the bytes of single calls for 1, 2, 3, 8, 64 and 200 threads");
+    assert(errors > 100, "the pairs have errors");
+    rel_batch(REL_INTERSECTS, as, bs, 0, NULL, out, NULL, 8);
+    rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 0);
+    for i in 0..n { same = same && (int)out[i] == rel_intersects(as[i], bs[i], s); }
+    assert(same, "0 pairs and 0 threads are valid input");
+    rel_prepared_free(prep);
+    for i in 0..n { geom_free(as[i]); geom_free(bs[i]); }
+    free(as); free(bs); free(want); free(want_m); free(out); free(m);
+    rel_scratch_free(s);
+}

@@ -24,7 +24,9 @@ The main results:
 7. **An indexed native join is 27× to 36× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.94 s to 2.3 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.78 s, 26× faster than one thread. A raster filter (APRIL) makes the one-thread join 19 % to 22 % slower on this data (section 8.8).
 8. **Native buffer is 3× to 7× faster than GEOS, with the same result.** It takes 0.15× to 0.32× the GEOS time and 0.16× to 0.26× the Rust `geo` time. These times are for distance 0.1. In 35,643 test cases, with positive and negative distances, the area, the number of rings and the number of vertices agree with GEOS (section 8.10).
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
-10. **The compiler has problems.** The port found four `zc` bugs and one documentation error (section 11), filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround. One of them can change a result without a message (section 11.2). It changes no result in this report.
+10. **The ten OGC predicates and the DE-9IM matrix are native too, with the GEOS results.** 98,000,000 random pairs and the GEOS and JTS test files give 0 mismatches (section 10.3). The calls usually take 0.3× to 0.5× the GEOS time (section 8.12), and they scale over threads (section 8.13).
+11. **Zen C is not faster than C++ or Rust by itself.** The same function in the three languages takes the same time within 9 %. The gains come from the algorithm and the data layout (section 8.12).
+12. **The compiler has problems.** The port found five `zc` bugs and one documentation error (section 11). Five of these six are filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558). Each has a workaround. Two of them can change a result without a message (sections 11.2 and 11.6). They change no result in this report.
 
 ## 2. Terms
 
@@ -462,12 +464,51 @@ The polygons are stars with random radius. "Prepared" includes the time to prepa
 
 With the same compiler family, the three languages are within 3 % on xeon48, and within 9 % on e5. The change from gcc to clang makes more difference: 24 % on xeon48. This is as expected: Zen C becomes C, and the same compilers make the machine code. So the speed against GEOS and `geo` comes from the algorithm and the data layout: flat arrays, one scratch memory for all calls, no object for each node, and contacts inside one geometry only where they can change the result.
 
-### 8.13 Conclusion
+### 8.13 Batch calls scale over threads
+
+`bench-batch.sh` runs the same pairs with the same number of threads in three programs: `rel_batch`, GEOS with one context for each thread, and Rust `geo` with scoped threads. Each thread takes every T-th block of pairs. A value is the median of 3 rounds with 5 timed passes. All checksums are the same, for each program and number of threads.
+
+**xeon96** (96 vCPUs), in ms:
+
+| Operation | Vertices | Pairs | Program | 1 thr. | 2 thr. | 4 thr. | 8 thr. | 16 thr. | 32 thr. | 64 thr. | 96 thr. | Best gain |
+|---|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| intersects | 10 | 400,000 | zenc | 145 | 73.0 | 36.6 | 18.6 | 9.7 | 5.4 | 5.5 | 5.2 | ×28 |
+| intersects | 10 | 400,000 | geos | 502 | 267 | 134 | 67.3 | 34.0 | 17.6 | 16.0 | 12.2 | ×41 |
+| intersects | 10 | 400,000 | geo | 133 | 66.7 | 33.4 | 16.8 | 8.7 | 5.0 | 5.4 | 6.1 | ×27 |
+| relate | 10 | 400,000 | zenc | 545 | 273 | 137 | 69.5 | 34.9 | 18.1 | 14.9 | 11.4 | ×48 |
+| relate | 10 | 400,000 | geos | 1,394 | 700 | 356 | 178 | 88.6 | 45.4 | 37.6 | 27.4 | ×51 |
+| relate | 10 | 400,000 | geo | 2,036 | 1,019 | 509 | 256 | 129 | 100 | 115 | 117 | ×20 |
+| intersects | 100 | 100,000 | zenc | 272 | 137 | 69.9 | 35.0 | 17.7 | 9.4 | 7.4 | 6.3 | ×43 |
+| intersects | 100 | 100,000 | geos | 581 | 295 | 148 | 74.5 | 37.7 | 19.2 | 15.1 | 11.4 | ×51 |
+| intersects | 100 | 100,000 | geo | 2,438 | 1,220 | 610 | 306 | 154 | 77.7 | 74.8 | 52.0 | ×47 |
+| relate | 100 | 100,000 | zenc | 912 | 457 | 229 | 115 | 57.8 | 29.4 | 20.9 | 15.4 | ×59 |
+| relate | 100 | 100,000 | geos | 2,003 | 1,005 | 504 | 253 | 127 | 64.1 | 47.7 | 33.9 | ×59 |
+| relate | 100 | 100,000 | geo | 7,168 | 3,573 | 1,798 | 899 | 459 | 230 | 424 | 395 | ×31 |
+| intersects | 1,000 | 4,000 | zenc | 91.4 | 46.0 | 23.2 | 11.8 | 6.4 | 3.9 | 3.8 | 4.5 | ×24 |
+| intersects | 1,000 | 4,000 | geos | 179 | 94.7 | 53.2 | 28.9 | 16.4 | 9.6 | 7.8 | 8.2 | ×23 |
+| intersects | 1,000 | 4,000 | geo | 8,046 | 4,027 | 2,029 | 1,019 | 528 | 279 | 266 | 198 | ×41 |
+| relate | 1,000 | 4,000 | zenc | 1,390 | 695 | 349 | 175 | 89.3 | 45.8 | 31.5 | 23.7 | ×59 |
+| relate | 1,000 | 4,000 | geos | 3,522 | 1,765 | 888 | 445 | 227 | 117 | 89.0 | 66.4 | ×53 |
+| relate | 1,000 | 4,000 | geo | 6,891 | 3,456 | 1,727 | 865 | 437 | 248 | 179 | 160 | ×43 |
+| intersects | 10,000 | 200 | zenc | 60.4 | 30.4 | 15.7 | 8.6 | 5.3 | 4.4 | 4.1 | 4.6 | ×15 |
+| intersects | 10,000 | 200 | geos | 125 | 63.5 | 33.4 | 17.0 | 10.7 | 8.6 | 7.2 | 8.2 | ×17 |
+| intersects | 10,000 | 200 | geo | 19,548 | 9,852 | 5,101 | 2,744 | 1,695 | 1,100 | 918 | 747 | ×26 |
+| relate | 10,000 | 200 | zenc | 6,736 | 3,407 | 1,713 | 919 | 536 | 335 | 278 | 200 | ×34 |
+| relate | 10,000 | 200 | geos | 19,146 | 9,655 | 4,890 | 2,709 | 1,658 | 1,082 | 870 | 575 | ×33 |
+| relate | 10,000 | 200 | geo | 13,182 | 6,610 | 3,303 | 1,667 | 882 | 480 | 377 | 278 | ×47 |
+
+- **Zen C is faster than GEOS for each number of threads**, 1.8 to 3.7 times. On xeon192 with 1 to 192 threads it is 1.2 to 3.7 times as fast (`results-batch-xeon192.csv`, without Rust).
+- **Rust `geo` takes up to 10 % less time for `intersects` with 10 vertices** with 1 to 64 threads. In all other rows it is slower.
+- Up to 32 threads, the time of `relate` with 1,000 vertices or less decreases almost in proportion. More threads than processor cores help less, because two vCPUs share one core.
+- **Too many threads cost time when the batch is short.** On xeon192, 400,000 `intersects` calls take 4.7 ms with 64 threads and 8.8 ms with 192. `rel_batch` limits the threads only for small batches (one for each 10,000 units of work).
+- With 10,000 vertices there are only 200 pairs, so some threads wait for others.
+
+### 8.14 Conclusion
 
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
 - Zen C has no bounds checks and no compile-time memory safety. Thus the speed comes with the risks of C. Rust `geo` has the same speed with full safety.
-- The Zen C compiler is new. The port found four bugs in a small program. Three give an error or a warning at compile time. One can also give a wrong result without a message (section 11.2).
+- The Zen C compiler is new. The port found five bugs. Three give an error or a warning at compile time. Two can give a wrong result without a message (sections 11.2 and 11.6).
 
 ## 9. How the binding works
 
@@ -563,6 +604,15 @@ r = rel_prepared_op(REL_CONTAINS, p, other, NULL, s);
 rel_prepared_free(p);
 ```
 
+`relate/batch.zc` runs many pairs on threads. `out[i]` is the result for `as[i]` and `bs[i]`, and is the same for every number of threads. The last argument is the largest number of threads; small batches use fewer.
+
+```zc
+import "relate/batch.zc"
+
+rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);
+rel_prepared_batch(REL_CONTAINS, p, bs, n, NULL, out, NULL, 8);
+```
+
 The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its errors. The tests compare each call in both argument orders:
 
 | Test | Pairs | Equal results | Mismatches |
@@ -580,7 +630,7 @@ The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LI
 
 ## 11. Zen C findings
 
-The port found four problems in `zc` and one error in its documentation. Each has a workaround. Each is filed in the upstream repository, and still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
+The port found five problems in `zc` and one error in its documentation. Each has a workaround. All but the one in section 11.6 are filed in the upstream repository. Each still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
 
 ### 11.1 The generic sort cannot sort a struct ([#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554))
 
@@ -618,8 +668,16 @@ The port found four problems in `zc` and one error in its documentation. Each ha
 
 The Zen C README says that `ZC_ROOT` sets the location of the standard library. In the code, `ZC_ROOT` only locates `zenc.json`. `zc` finds `std/` from the location of its own executable. zenc-geo does not use `ZC_ROOT`.
 
-### 11.6 Other points
+### 11.6 `@thread_local` on a global has no effect (not filed)
 
+- `zc` accepts `@thread_local static let g: int = 0;`, but the generated C has a normal variable. There is no message. All threads then share the variable.
+- **This can give a wrong result without a message.** In `relate/`, one thread could see the error of a different thread. The thread sanitizer found it.
+- Workaround: `relate/robust.zc` declares the variable in a `raw` block with `_Thread_local`.
+- Program: `docs/zc-findings/thread_local_global_is_shared.zc`. It prints 2, and the correct result is 1.
+
+### 11.7 Other points
+
+- `(i64)-1` becomes `i64 - 1`, and the C compiler stops. Use a typed local: `let none: i64 = -1;`.
 - `zc` does not know C typedefs from a header, for example `GEOSGeometry`. It warns for each use. A `zenc.json` file with a `c_types` list stops the warnings (section 9).
 - Zen C's `Time::now` gives milliseconds only. `bench.zc` uses `clock_gettime` from C directly.
 
@@ -735,7 +793,7 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `overlay.zc` | Native intersection and relation of two simple polygons (section 10.1). |
 | `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section 10.2). |
 | `relate/` | The spatial predicates (section 10.3). |
-| `tests/test_relate.zc`, `tests/test_robust.zc` | Tests for the spatial predicates and their arithmetic. |
+| `tests/test_relate.zc`, `tests/test_robust.zc`, `tests/test_batch.zc` | Tests for the spatial predicates, their arithmetic and the batch calls. |
 | `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, and `farm.sh` for more than one machine. |
 | `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section 8.8). |
 | `records.zc` | Reads the data file with `mmap`, and times the passes. Used by `bench.zc` and `join.zc`. |
@@ -749,12 +807,13 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `tests.sh` | Runs all tests. |
 | `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |
 | `bench-relate.sh`, `bench-relate.zc`, `bench-relate/` | Benchmark of the predicates with GEOS and Rust `geo`, and one kernel in three languages (section 8.12). |
+| `bench-batch.sh`, `bench-batch.zc` | Benchmark of batch calls on threads (section 8.13). |
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
 | `dist.sh` | Runs one join on more than one machine over `ssh`. |
 | `zenc.json` | Tells `zc` that the GEOS C types are C types. |
-| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. `results-relate-*.csv` and `results-kernel.csv` have the runs of section 8.12. `results-compilers.csv` has the compiler runs of section 8.9. |
+| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. `results-relate-*.csv` and `results-kernel.csv` have the runs of section 8.12, and `results-batch-*.csv` those of section 8.13. `results-compilers.csv` has the compiler runs of section 8.9. |
 | `docs/summarize.py` | Prints the tables of section 6 from one results file, or the tables of section 7 from four. |
-| `docs/relate_table.py` | Prints the tables of section 8.12. |
+| `docs/relate_table.py`, `docs/batch_table.py` | Print the tables of sections 8.12 and 8.13. |
 | `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
 | `docs/zc-findings/` | Small programs that show the Zen C compiler problems of section 11. |
 
@@ -766,8 +825,10 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 - **Virtual machines.** xeon96 and xeon48 are virtual machines. Their vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine.
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
-- **Not measured:** SIMD, and memory use of the benchmark. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
+- **Not measured:** memory use of the benchmark in section 6. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
 - **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. If boundaries meet at a vertex or along an edge, they can return an error.
+- **`overlay.zc` or `buffer.zc`, and `relate/`, not in one program.** Both define `Scratch` and some `REL_*` names. `zc` stops with an error.
+- **`relate/` takes coordinates, not WKB or WKT.** Z, M and geographic coordinates are not supported.
 - **Shapes on a grid give many errors.** In the test with shapes that share grid vertices and edges, the native intersection refused 2,428 of 6,000 pairs (2,507 in the x86_64 test). It gave a result for only 67 overlapping pairs. The native buffer by 0.5 refused 607 of 2,000 shapes. No result was wrong. For data such as building footprints or parcels, use GEOS when the native code returns an error.
 - **Some tables show the earlier code:** the `zenc-native` rows of the Mac and xeon48, the join and the compilers (section 8.11).
 - **Load numbers.** All load rows in section 6 use the `mmap` reader and include the test for NaN and infinity. The numbers in section 8.4 for the glibc trim threshold come from an earlier version without that test.

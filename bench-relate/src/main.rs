@@ -1,6 +1,7 @@
 //! The Rust `geo` side of bench-relate.zc: same data file, workloads, checksum and output.
 //!
 //!   bench-relate-rs <file> <reps>
+//!   bench-relate-rs batch <file> <pairs> <passes> <threads...>     the Rust side of bench-batch.zc
 //!
 //! Each operation uses the fastest public function of `geo`: the `Intersects` and `Contains`
 //! traits without preparation, and `relate` where there is no other way.
@@ -53,8 +54,53 @@ impl Reader<'_> {
     }
 }
 
+/// The same pairs, blocks of pairs, checksum and output as bench-batch.zc.
+fn batch(path: &str, n: usize, passes: usize, threads: &[usize]) {
+    let data = std::fs::read(path).unwrap();
+    let mut r = Reader(&data);
+    let mut polys = || -> Vec<Polygon> { r.set().into_iter().map(|c| Polygon::new(LineString(c), vec![])).collect() };
+    let (a, b) = (polys(), polys());
+    let v = a[0].exterior().0.len() - 1;
+    let block = 1 + 6400 / (22 + 2 * v);
+    let intersects = |i: usize, x: &Polygon, y: &Polygon| x.intersects(y) as u64 * (i as u64 % 1000 + 1);
+    let relate = |i: usize, x: &Polygon, y: &Polygon| {
+        let code = code_of(&x.relate(y));
+        (0..9).map(|k| b"F012"[(code >> (16 - 2 * k)) as usize & 3] as u64 * ((i as u64 + k) % 1000 + 1)).sum()
+    };
+    let ops: [(&str, &(dyn Fn(usize, &Polygon, &Polygon) -> u64 + Sync)); 2] = [("intersects", &intersects), ("relate", &relate)];
+    for (op, f) in ops {
+        for &t in threads {
+            let work = |k: usize| {
+                (k * block..n)
+                    .step_by(t * block)
+                    .flat_map(|from| from..(from + block).min(n))
+                    .map(|i| f(i, &a[i % a.len()], &b[(i + i / a.len()) % b.len()]))
+                    .sum::<u64>()
+            };
+            let mut sum = 0;
+            let mut ms: Vec<f64> = (0..=passes)
+                .map(|_| {
+                    let start = Instant::now();
+                    sum = std::thread::scope(|s| {
+                        let others: Vec<_> = (1..t).map(|k| s.spawn(move || work(k))).collect();
+                        work(0) + others.into_iter().map(|h| h.join().unwrap()).sum::<u64>()
+                    });
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .skip(1)
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            println!("geo,{op},{v},{n},{t},{:.4},{:.4},{sum}", ms[passes / 2], ms[0]);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 5 && args[1] == "batch" {
+        let numbers: Vec<usize> = args[3..].iter().map(|x| x.parse().unwrap()).collect();
+        return batch(&args[2], numbers[0], numbers[1], &numbers[2..]);
+    }
     let [_, path, reps] = &args[..] else { panic!("usage: bench-relate-rs FILE REPS") };
     let reps: usize = reps.parse().unwrap();
     let data = std::fs::read(path).unwrap();

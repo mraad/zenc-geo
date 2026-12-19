@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>zenc-geo: native polygon intersection and spatial join in Zen C</title>
+<title>zenc-geo: native geometry operations in Zen C</title>
 <style>
   :root { color-scheme: light dark; --fg: #1b1b1b; --bg: #ffffff; --muted: #5a5a5a; --line: #c8c8c8; --code: #f3f3f3; --warn: #fff4d6; --warnline: #c99a00; --bar1: #4a78b5; --bar2: #9aa7b8; }
   @media (prefers-color-scheme: dark) {
@@ -24,7 +24,7 @@
 </head>
 <body>
 
-<h1>zenc-geo: native polygon intersection, buffer and spatial join in Zen C</h1>
+<h1>zenc-geo: native intersection, buffer, join and spatial predicates in Zen C</h1>
 <p class="updated">Last updated: 2026-12-19</p>
 
 <nav>
@@ -45,15 +45,17 @@
 
 <h2 id="overview">1. Overview</h2>
 <p>zenc-geo is an experiment. It measures 2D geometry code in Zen C against Rust and the GEOS C library. Zen C is a language that compiles to C. Its compiler is <code>zc</code>.</p>
-<p>This page covers the native polygon intersection, the native buffer and the spatial join. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
+<p>This page covers the native polygon intersection, the native buffer, the spatial join and the spatial predicates. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
 <p>The intersection function <code>intersect(a, b)</code> gives two results:</p>
 <ul>
   <li>The area of the intersection of polygon <code>a</code> and polygon <code>b</code>.</li>
   <li>The relation of <code>a</code> to <code>b</code>: disjoint, touches, within, contains or overlaps.</li>
 </ul>
 <p>The buffer function <code>buffer_polygon(g, d)</code> gives the area and the rings of the buffer of polygon <code>g</code>. If <code>d</code> is positive, the buffer is larger than the polygon. If <code>d</code> is negative, the buffer is smaller. The buffer has round joins with 8 segments for each quarter circle, as GEOS does by default.</p>
+<p>The folder <code>relate/</code> has the ten OGC predicates and the DE-9IM matrix. DE-9IM is a 3 × 3 matrix. It shows how the interior, boundary and exterior of two geometries meet.</p>
 <p>The results:</p>
 <ul>
+  <li>The predicates agree with GEOS 3.15.1 on 98,000,000 random pairs and on the GEOS and JTS test files.</li>
   <li>On the Mac at 100,000 polygon pairs, native intersection takes 357 ms. Rust <code>geo</code> takes 2,424 ms. GEOS takes 6,552 ms.</li>
   <li>On xeon48 at 100,000 polygons, native buffer takes 2,862 ms. Rust <code>geo</code> takes 17,255 ms. GEOS takes 18,712 ms.</li>
   <li>In 35,643 test cases with positive and negative distances, the native buffer agrees with GEOS. The area, the number of rings and the number of vertices are the same.</li>
@@ -270,6 +272,23 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <p><code>dist.sh</code> first compares the SHA-256 of <code>polys.bin</code> on all machines. If one is different, it stops. Then it runs each machine on the same calibration shard. The speed of each machine sets the size of its shard. All shards then run at the same time. The fourth CSV column is the wall time of all shards. The fifth column is the join time of the slowest shard.</p>
 <p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The first command opens the connection, so the timed run does not include connection setup.</p>
 
+<h3 id="usage-relate">6.4 Spatial predicates</h3>
+<ol>
+  <li>Import the module: <code>import "relate/batch.zc"</code>. It includes <code>relate/relate.zc</code>.</li>
+  <li>Make each geometry with <code>geom_new</code>, <code>geom_begin</code>, <code>geom_ring</code>, <code>geom_xy</code> and <code>geom_end</code>.</li>
+  <li>Call <code>geom_done</code>. If it returns <code>false</code>, <code>g.err</code> has the cause.</li>
+  <li>Make one scratch memory for each thread with <code>rel_scratch</code>.</li>
+  <li>Call a predicate:
+<pre><code>let r = rel_intersects(a, b, s);     // 1 true, 0 false, 2 error</code></pre></li>
+  <li>For many calls with the same geometry, prepare it:
+<pre><code>let p = rel_prepare(a);
+r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
+  <li>For many pairs, use a batch. The last argument is the largest number of threads:
+<pre><code>rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);</code></pre></li>
+</ol>
+<p><code>README.md</code>, section 10.3, has a full example.</p>
+<p>To compare the predicates with GEOS, run <code>tests/parity/run.sh --suite</code>. Then run <code>tests/parity/run.sh --fuzz 200000 --seed 1</code>. The last line must show <code>mismatch 0</code>. On a Mac, the second command can show a small number of mismatches, because the Mac build of GEOS sorts equal angles differently.</p>
+
 <h2 id="performance">7. Measured performance</h2>
 <p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
 <p class="caution">The code changed on 2026-12-19, to correct wrong results for contacts and for large coordinates. In 7.1 and 7.7, the <code>zenc-native</code> values of xeon96 and e5 show the current code. All other values in this section show the earlier code. On xeon96 and e5, the change of the time is 2 % or less for intersection, buffer and the join. See <code>README.md</code>, section 8.11. xeon48 is no longer in use.</p>
@@ -369,6 +388,16 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 <p>The time for negative distances was not measured.</p>
 <p>The native code has no robust predicates and makes no output geometry object. Thus this is not a like-for-like comparison.</p>
 
+<h3 id="perf-relate">7.8 Spatial predicates</h3>
+<p><code>README.md</code> has the full tables, in sections 8.12 and 8.13.</p>
+<ul>
+  <li>On xeon96, xeon48 and e5, the predicates usually take 0.3 to 0.5 times the GEOS time.</li>
+  <li>Rust <code>geo</code> is faster for one point in one polygon and for <code>intersects</code> with 10 vertices. It is slower in the other groups.</li>
+  <li>On xeon96, 400,000 <code>relate</code> calls with 10 vertices take 545 ms on 1 thread and 11.4 ms on 96 threads. GEOS takes 1,394 ms and 27.4 ms.</li>
+  <li>One function was written in Zen C, C++ and Rust. The three times are within 9 %. The language does not make the difference.</li>
+  <li>Threads inside one pair were examined and not used. For a smooth outline, 8 threads can give at most 1.13 times the speed.</li>
+</ul>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
@@ -384,6 +413,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
 </table>
 
 <h2 id="limits">9. Limits</h2>
+<p>These limits are for the intersection, the buffer and the join. The spatial predicates accept all 2D types and invalid polygons.</p>
 <ul>
   <li>The polygons must be simple, with one ring and no holes.</li>
   <li>The orientation tests use plain floating point, not robust predicates. Near-degenerate input can give an error.</li>
@@ -395,6 +425,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <li>The GEOS join uses one thread. GEOS supports one context per thread, but this was not measured.</li>
   <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>
   <li>The edge sort uses insertion sort. It is slow for polygons with thousands of vertices.</li>
+  <li>A program cannot import <code>overlay.zc</code> and <code>relate/</code> together. Both define <code>Scratch</code>.</li>
   <li>The data is synthetic: star polygons with 64 vertices and a square tile lattice.</li>
   <li>The Mac was in use during the runs (<a href="#performance">section 7</a>).</li>
 </ul>
@@ -418,11 +449,14 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <tr><td><code>bench.zc</code></td><td>Benchmark program for all operations.</td></tr>
   <tr><td><code>records.zc</code></td><td>Record reader with <code>mmap</code>, timing loop, <code>die</code>.</td></tr>
   <tr><td><code>minmax.h</code></td><td><code>dmin</code>, <code>dmax</code> and <code>orient</code>.</td></tr>
+  <tr><td><code>relate/</code></td><td>Spatial predicates, prepared geometry and batch calls.</td></tr>
+  <tr><td><code>bench-relate.sh</code>, <code>bench-batch.sh</code></td><td>Benchmarks of the predicates against GEOS and Rust <code>geo</code>.</td></tr>
+  <tr><td><code>tests/parity/</code></td><td>Comparison of the predicates with GEOS.</td></tr>
   <tr><td><code>tests/test_overlay.zc</code></td><td>Tests with shapes that have known answers.</td></tr>
   <tr><td><code>tests/test_geos.zc</code></td><td>Native results against GEOS: 3,000 random pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates.</td></tr>
   <tr><td><code>tests/test_join.sh</code></td><td>The three join methods on 2,000 polygons, and a polygon outside the tiles.</td></tr>
 </table>
-<h3>11.2 Relation values</h3>
+<h3>11.2 Relation values of <code>intersect</code></h3>
 <table>
   <tr><th>Constant</th><th class="n">Value</th><th>Meaning</th></tr>
   <tr><td><code>REL_DISJOINT</code></td><td class="n">0</td><td>No common point.</td></tr>
@@ -436,6 +470,7 @@ zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre><
   <li>G. Greiner and K. Hormann. Efficient clipping of arbitrary polygons. ACM Transactions on Graphics, 1998.</li>
   <li>E. L. Foster, K. Hormann and R. T. Popa. Clipping simple polygons with degenerate intersections. Computers &amp; Graphics: X, 2019.</li>
   <li>T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.</li>
+  <li>M. Davis. RelateNG, in the JTS Topology Suite. The method of the spatial predicates.</li>
   <li>JTS and GEOS OverlayNG: envelope short-cut and clipping of input edges to the envelope overlap.</li>
 </ul>
 
