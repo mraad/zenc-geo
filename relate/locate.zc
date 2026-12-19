@@ -12,9 +12,11 @@ struct Side {
     has_p: bool;       // a member of this dimension that is not empty
     has_l: bool;
     has_a: bool;
-    pts: Pt*;          // sorted points without repeats, see side_vertices
+    npoly: int;        // polygons and multipolygons that are not empty
+    pts: Pt*;          // sorted points without repeats, see side_points
     npts: usize;
     cpts: usize;
+    pts_ready: bool;
     ends: Pt*;         // sorted line ends that occur an odd number of times
     nends: usize;
     cends: usize;
@@ -48,6 +50,13 @@ fn is_line(kind: int) -> bool {
     return kind == G_LINE || kind == G_LINEARRING;
 }
 
+/// True for a polygon or a multipolygon that is not a member of a multipolygon.
+fn is_polygonal(g: Geom*, i: int) -> bool {
+    let e = &g.elems[i];
+    if (e.kind == G_MULTIPOLYGON) { return true; }
+    return e.kind == G_POLYGON && (e.parent < 0 || g.elems[e.parent].kind != G_MULTIPOLYGON);
+}
+
 fn zero_length(g: Geom*, e: Elem*) -> bool {
     let r = g.rings[e.ring0];
     for i in 1..r.n {
@@ -62,6 +71,8 @@ fn side_init(s: Side*, g: Geom*) {
     s.has_p = false;
     s.has_l = false;
     s.has_a = false;
+    s.npoly = 0;
+    s.pts_ready = false;
     s.ends_ready = false;
     let has_length = false;
     for i in 0..g.nelems {
@@ -73,7 +84,11 @@ fn side_init(s: Side*, g: Geom*) {
             s.has_l = s.has_l || !e.empty;
             if (is_line(e.kind) && !has_length && !zero_length(g, e)) { has_length = true; }
         }
-        else if (e.kind != G_COLLECTION) { d = 2; s.has_a = s.has_a || !e.empty; }
+        else if (e.kind != G_COLLECTION) { 
+            d = 2;
+            s.has_a = s.has_a || !e.empty;
+            if (!e.empty && is_polygonal(g, i)) { s.npoly += 1; }
+        }
         if (d > s.dim) { s.dim = d; }
     }
     if (g.elems[0].empty) { s.dim_real = -1; }
@@ -90,12 +105,14 @@ fn push_pt(a: Pt**, n: usize*, cap: usize*, p: Pt) {
     *n += 1;
 }
 
-/// Fills `pts` with the points and the first vertex of each line, sorted, without repeats.
-fn side_vertices(s: Side*) -> usize {
+/// Fills `pts` with the points, sorted and without repeats. With `lines`, the first vertex
+/// of each line counts as a point: this is for geometries whose lines have no length.
+fn side_points(s: Side*, lines: bool) -> usize {
     s.npts = 0;
+    s.pts_ready = !lines;
     for i in 0..s.g.nelems {
         let e = &s.g.elems[i];
-        if (e.kind > G_LINEARRING || e.empty) { continue; }
+        if (e.empty || !(e.kind == G_POINT || (lines && is_line(e.kind)))) { continue; }
         push_pt(&s.pts, &s.npts, &s.cpts, geom_pt(s.g, s.g.rings[e.ring0].first));
     }
     qsort(s.pts, s.npts, sizeof(Pt), pt_cmp_c);
@@ -134,4 +151,110 @@ fn side_ends(s: Side*) {
 fn side_has_boundary(s: Side*) -> bool {
     side_ends(s);
     return s.nends > 0;
+}
+
+fn has_pt(a: Pt*, n: usize, q: Pt) -> bool {
+    let lo: usize = 0;
+    let hi = n;
+    while (lo < hi) {
+        let mid = (lo + hi) / 2;
+        let c = pt_cmp(a[mid], q);
+        if (c == 0) { return true; }
+        if (c < 0) { lo = mid + 1; } else { hi = mid; }
+    }
+    return false;
+}
+
+/// Where a point lies, and the dimension of the part it lies in. Outside, the dimension is
+/// that of the whole geometry.
+struct Place {
+    loc: int;
+    dim: int;
+}
+
+fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt) -> int {
+    if (e.empty || !box_has(e.box, q.x, q.y)) { return LOC_EXTERIOR; }
+    for r in e.ring0..e.ring0 + e.nrings {
+        let ring = g.rings[r];
+        if (r > e.ring0 && !box_has(ring.box, q.x, q.y)) { continue; }
+        let loc = locate_in_ring(q, g.xs + ring.first, g.ys + ring.first, ring.n);
+        if (loc == LOC_BOUNDARY) { return LOC_BOUNDARY; }
+        if ((loc == LOC_INTERIOR) == (r > e.ring0)) { return LOC_EXTERIOR; }
+    }
+    return LOC_INTERIOR;
+}
+
+/// Location in element i, a polygon or a multipolygon. The first member that has the point wins.
+fn locate_in_polygonal(g: Geom*, i: int, q: Pt) -> int {
+    let e = &g.elems[i];
+    if (e.kind == G_POLYGON) { return locate_in_polygon(g, e, q); }
+    if (!box_has(e.box, q.x, q.y)) { return LOC_EXTERIOR; }
+    for k in i + 1..e.end {
+        let loc = locate_in_polygon(g, &g.elems[k], q);
+        if (loc != LOC_EXTERIOR) { return loc; }
+    }
+    return LOC_EXTERIOR;
+}
+
+/// Location in the union of the polygons. `own` is the polygonal element that has a node at
+/// q, or -1.
+fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
+    let on_edge = 0;
+    for i in 0..s.g.nelems {
+        if (s.g.elems[i].empty || !is_polygonal(s.g, i)) { continue; }
+        let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q);
+        if (loc == LOC_INTERIOR) { return LOC_INTERIOR; }
+        if (loc == LOC_BOUNDARY) { on_edge += 1; }
+    }
+    if (on_edge == 0) { return LOC_EXTERIOR; }
+    if (on_edge > 1) { g_rel_todo = true; }
+    return LOC_BOUNDARY;
+}
+
+// Set when a case needs a later phase of PLAN.md.
+@thread_local static let g_rel_todo: bool = false;
+
+fn on_line(g: Geom*, e: Elem*, q: Pt) -> bool {
+    if (!box_has(e.box, q.x, q.y)) { return false; }
+    let r = g.rings[e.ring0];
+    for i in r.first + 1..r.first + r.n {
+        if (on_segment(q, geom_pt(g, i - 1), geom_pt(g, i))) { return true; }
+    }
+    return false;
+}
+
+/// The place of q. Areas win over lines, and lines over points. `node` says that q is a
+/// vertex or a crossing of this geometry, so a test for "on a line" is not needed.
+fn side_locate(s: Side*, q: Pt, node: bool, own: int) -> Place {
+    if (s.dim_real < 0) { return Place { loc: LOC_EXTERIOR, dim: s.dim }; }
+    let top = s.g.elems[0].kind;
+    if (node && (top == G_POLYGON || top == G_MULTIPOLYGON)) { return Place { loc: LOC_BOUNDARY, dim: 2 }; }
+    if (s.npoly > 0) {
+        let loc = locate_on_polygons(s, q, own);
+        if (loc != LOC_EXTERIOR) { return Place { loc: loc, dim: 2 }; }
+    }
+    if (s.has_l) {
+        side_ends(s);
+        if (has_pt(s.ends, s.nends, q)) { return Place { loc: LOC_BOUNDARY, dim: 1 }; }
+        if (node) { return Place { loc: LOC_INTERIOR, dim: 1 }; }
+        for i in 0..s.g.nelems {
+            let e = &s.g.elems[i];
+            if (is_line(e.kind) && !e.empty && on_line(s.g, e, q)) { return Place { loc: LOC_INTERIOR, dim: 1 }; }
+        }
+    }
+    if (s.has_p) {
+        if (!s.pts_ready) { side_points(s, false); }
+        if (has_pt(s.pts, s.npts, q)) { return Place { loc: LOC_INTERIOR, dim: 0 }; }
+    }
+    return Place { loc: LOC_EXTERIOR, dim: s.dim };
+}
+
+/// The place of an end of one of the lines: in an area, or else on a line.
+fn side_locate_end(s: Side*, q: Pt) -> Place {
+    if (s.npoly > 0) {
+        let loc = locate_on_polygons(s, q, -1);
+        if (loc != LOC_EXTERIOR) { return Place { loc: loc, dim: 2 }; }
+    }
+    side_ends(s);
+    return Place { loc: has_pt(s.ends, s.nends, q) ? LOC_BOUNDARY : LOC_INTERIOR, dim: 1 };
 }

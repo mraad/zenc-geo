@@ -80,3 +80,53 @@ test "patterns" {
     geom_free(p);
     rel_scratch_free(s);
 }
+
+/// A polygon with one hole. Both rings have 5 points.
+fn holed(outer: f64*, inner: f64*) -> Geom* {
+    let g = geom_new();
+    geom_begin(g, G_POLYGON);
+    geom_ring(g);
+    for i in 0..5 { geom_xy(g, outer[2 * i], outer[2 * i + 1]); }
+    geom_ring(g);
+    for i in 0..5 { geom_xy(g, inner[2 * i], inner[2 * i + 1]); }
+    geom_end(g);
+    assert(geom_done(g), "the polygon is valid input");
+    return g;
+}
+
+test "points_and_polygons" {
+    let s = rel_scratch();
+    let o: f64[10] = [0.0, 0.0, 9.0, 1.0, 9.0, 9.0, 0.0, 9.0, 0.0, 0.0];
+    let i: f64[10] = [3.0, 3.0, 6.0, 3.0, 6.0, 6.0, 3.0, 6.0, 3.0, 3.0];
+    let xy: f64[8] = [1.0, 1.0, 4.0, 4.0, 3.0, 4.0, 9.0, 9.0];
+    let g = holed(&o[0], &i[0]);
+    let in = shape(G_POINT, 1, &xy[0]);
+    let hole = shape(G_POINT, 1, &xy[2]);
+    let edge = shape(G_POINT, 1, &xy[4]);
+    let all = shape(G_MULTIPOINT, 4, &xy[0]);
+    assert(matrix_is(in, g, "0FFFFF212", s), "a point inside");
+    assert(matrix_is(hole, g, "FF0FFF212", s), "a point in the hole is outside");
+    assert(matrix_is(edge, g, "F0FFFF212", s), "a point on the edge of the hole");
+    assert(matrix_is(g, all, "0F20F10F2", s), "points inside, on and outside");
+    assert(rel_contains(g, in, s) == 1 && rel_covers(g, edge, s) == 1, "contains and covers");
+    assert(rel_contains(g, edge, s) == 0 && rel_touches(g, edge, s) == 1, "an edge point only touches");
+    assert(rel_crosses(all, g, s) == 1 && rel_intersects(hole, g, s) == 0, "crosses and no contact");
+    geom_free(g); geom_free(in); geom_free(hole); geom_free(edge); geom_free(all);
+    rel_scratch_free(s);
+}
+
+test "points_and_lines" {
+    let s = rel_scratch();
+    let open: f64[6] = [0.0, 0.0, 4.0, 0.0, 4.0, 4.0];
+    let flat: f64[4] = [4.0, 0.0, 4.0, 0.0];
+    let line = shape(G_LINE, 3, &open[0]);
+    let dot = shape(G_LINE, 2, &flat[0]);
+    let end = shape(G_POINT, 1, &open[0]);
+    let bend = shape(G_POINT, 1, &open[2]);
+    assert(matrix_is(end, line, "F0FFFF102", s), "a line end is boundary");
+    assert(matrix_is(bend, line, "0FFFFF102", s), "a middle vertex is interior");
+    assert(rel_touches(end, line, s) == 1 && rel_within(bend, line, s) == 1, "touches and within");
+    assert(rel_equals(dot, bend, s) == 1, "a line without length is a point");
+    geom_free(line); geom_free(dot); geom_free(end); geom_free(bend);
+    rel_scratch_free(s);
+}

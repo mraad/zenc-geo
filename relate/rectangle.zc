@@ -1,0 +1,57 @@
+// "Intersects" with a rectangle that is parallel to the axes. The C API of GEOS has this
+// separate path (JTS RectangleIntersects, relate/LICENSE-JTS.txt). It is faster than the
+// engine, and it can give another result where the arithmetic underflows or the input is
+// not valid. So it is needed for equal results too.
+
+import "geom.zc"
+import "robust.zc"
+import "locate.zc"
+
+fn is_rectangle(g: Geom*) -> bool {
+    let e = &g.elems[0];
+    if (e.kind != G_POLYGON || e.nrings != 1 || g.rings[0].n != 5) { return false; }
+    for i in 0..5 {
+        let x: f64 = g.xs[i];
+        let y: f64 = g.ys[i];
+        if (!(x == e.box.x0 || x == e.box.x1) || !(y == e.box.y0 || y == e.box.y1)) { return false; }
+        // Each side must change one of x and y.
+        if (i > 0 && (x != g.xs[i - 1]) == (y != g.ys[i - 1])) { return false; }
+    }
+    return true;
+}
+
+/// True if the rectangle g and the geometry o have a point in common.
+fn rectangle_meets(g: Geom*, o: Geom*) -> bool {
+    let b = g.elems[0].box;
+    if (!box_meets(b, o.elems[0].box)) { return false; }
+    // From the boxes alone: the element is inside, or it goes from side to side.
+    for i in 0..o.nelems {
+        let e = &o.elems[i];
+        if (e.kind > G_POLYGON || !box_meets(b, e.box)) { continue; }
+        if (e.box.x0 >= b.x0 && e.box.x1 <= b.x1) { return true; }
+        if (e.box.y0 >= b.y0 && e.box.y1 <= b.y1) { return true; }
+    }
+    // A corner is in a polygon.
+    for i in 0..o.nelems {
+        let e = &o.elems[i];
+        if (e.kind != G_POLYGON || !box_meets(b, e.box)) { continue; }
+        for k in 0..4 {
+            if (locate_in_polygon(o, e, geom_pt(g, k)) != LOC_EXTERIOR) { return true; }
+        }
+    }
+    // An edge meets an edge.
+    for i in 0..o.nelems {
+        let e = &o.elems[i];
+        if (e.kind == G_POINT || e.kind > G_POLYGON || !box_meets(b, e.box)) { continue; }
+        for r in e.ring0..e.ring0 + e.nrings {
+            let ring = o.rings[r];
+            for k in 1..5 {
+                for j in ring.first + 1..ring.first + ring.n {
+                    let h = seg_hit(geom_pt(g, k - 1), geom_pt(g, k), geom_pt(o, j - 1), geom_pt(o, j));
+                    if (h.n > 0) { return true; }
+                }
+            }
+        }
+    }
+    return false;
+}

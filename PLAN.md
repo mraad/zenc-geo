@@ -227,7 +227,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Risk → fallback:** GEOS accepts or rejects odd input at creation → copy that rule into our constructors.
 - **Commit:** `relate: add predicate rules, points and empty geometries`
 
-### [ ] Phase 4: points against lines and polygons
+### [x] Phase 4: points against lines and polygons
 - **Goal:** point location, with holes and the mod-2 rule.
 - **Files:** `relate/locate.zc`, `relate/relate.zc`, `tests/test_relate.zc`.
 - **Algorithm:** ray crossing ([RayCrossingCounter](https://github.com/libgeos/geos/blob/3.15.1/src/algorithm/RayCrossingCounter.cpp), Hormann & Agathos); sorted line ends for mod-2.

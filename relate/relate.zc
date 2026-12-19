@@ -12,6 +12,7 @@ import "geom.zc"
 import "robust.zc"
 import "matrix.zc"
 import "locate.zc"
+import "rectangle.zc"
 
 struct Scratch {
     p: Pred;
@@ -62,7 +63,7 @@ fn raise_dims(s: Scratch*) {
         return;
     }
     for side in 0..2 {
-        let g = side == 0 ? &s.a : &s.b;
+        let g: Side* = side == 0 ? &s.a : &s.b;
         if (g.dim_real < 0) { continue; }
         let is_a = side == 0;
         if (g.dim == 1) {
@@ -77,8 +78,8 @@ fn raise_dims(s: Scratch*) {
 
 /// Both geometries are sets of points: compare the sorted lists.
 fn points_on_points(s: Scratch*) {
-    let na = side_vertices(&s.a);
-    let nb = side_vertices(&s.b);
+    let na = side_points(&s.a, true);
+    let nb = side_points(&s.b, true);
     let pa = s.a.pts;
     let pb = s.b.pts;
     let i: usize = 0;
@@ -94,6 +95,110 @@ fn points_on_points(s: Scratch*) {
     }
 }
 
+/// Every point of one geometry against the other. `is_a`: the points are from A.
+fn points_on_other(s: Scratch*, is_a: bool) {
+    let me: Side* = is_a ? &s.a : &s.b;
+    let other: Side* = is_a ? &s.b : &s.a;
+    if (!me.has_p) { return; }
+    for i in 0..me.g.nelems {
+        let e = &me.g.elems[i];
+        if (e.kind != G_POINT || e.empty) { continue; }
+        let q = geom_pt(me.g, me.g.rings[e.ring0].first);
+        // A point inside a line or a polygon of the same geometry adds nothing.
+        if (me.dim_real > 0 && side_locate(me, q, false, -1).dim != 0) { continue; }
+        let t = side_locate(other, q, false, -1);
+        raise_cell(s, is_a, LOC_INTERIOR, t.loc, 0);
+        if (other.dim_real >= 0 && t.dim == 2) {
+            raise_cell(s, is_a, LOC_EXTERIOR, LOC_INTERIOR, 2);
+            raise_cell(s, is_a, LOC_EXTERIOR, LOC_BOUNDARY, 1);
+        }
+        if (s.p.known >= 0) { return; }
+    }
+}
+
+/// One line end against the other geometry. True if it lies outside.
+fn line_end(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool {
+    let end = side_locate_end(me, q);
+    if (end.dim != 1) { return false; }
+    let t = side_locate(other, q, false, -1);
+    raise_cell(s, is_a, end.loc, t.loc, 0);
+    if (other.dim_real >= 0) {
+        if (t.dim == 1 && t.loc == LOC_EXTERIOR) { raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 1); }
+        if (t.dim == 2 && t.loc != LOC_BOUNDARY) {
+            raise_cell(s, is_a, LOC_INTERIOR, t.loc, 1);
+            raise_cell(s, is_a, LOC_EXTERIOR, t.loc, 2);
+        }
+    }
+    return t.loc == LOC_EXTERIOR;
+}
+
+/// The first vertex of a ring against the other geometry. True if it lies outside.
+fn ring_vertex(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool {
+    let at = side_locate(me, q, true, -1).loc;
+    let t = side_locate(other, q, false, -1);
+    if (t.loc == LOC_EXTERIOR) {
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2);
+        if (at == LOC_BOUNDARY) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
+        return true;
+    }
+    if (t.dim == 0) {
+        raise_cell(s, is_a, at, LOC_INTERIOR, 0);
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2);
+        if (at == LOC_BOUNDARY) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
+    } else if (t.dim == 1) {
+        raise_cell(s, is_a, at, t.loc, 0);
+        if (at == LOC_INTERIOR) { raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2); }
+    } else if (t.loc == LOC_INTERIOR) {
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_INTERIOR, 2);
+        if (at == LOC_BOUNDARY) {
+            raise_cell(s, is_a, LOC_BOUNDARY, LOC_INTERIOR, 1);
+            raise_cell(s, is_a, LOC_EXTERIOR, LOC_INTERIOR, 2);
+        }
+    } else if (at == LOC_BOUNDARY) {
+        raise_cell(s, is_a, LOC_BOUNDARY, LOC_BOUNDARY, 0);
+    } else {
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_INTERIOR, 2);
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_BOUNDARY, 1);
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2);
+    }
+    return false;
+}
+
+/// Points, line ends and one vertex of each ring of one geometry against the other. The
+/// rest of an edge has the same location up to the next node.
+fn vertices_on_other(s: Scratch*, is_a: bool) {
+    let me: Side* = is_a ? &s.a : &s.b;
+    let other: Side* = is_a ? &s.b : &s.a;
+    points_on_other(s, is_a);
+    if (s.p.known >= 0 || (!other.has_a && !pred_exterior(&s.p, is_a))) { return; }
+    let target = other.g.elems[0].box;
+    // Lines first, then polygons. After one hit outside, an element that cannot meet the
+    // other geometry tells nothing new.
+    for pass in 0..2 {
+        if (pass == 0 ? !me.has_l : (!me.has_a || other.dim < 1)) { continue; }
+        let outside = false;
+        for i in 0..me.g.nelems {
+            let e = &me.g.elems[i];
+            if (e.empty || !(pass == 0 ? is_line(e.kind) : e.kind == G_POLYGON)) { continue; }
+            if (outside && !box_meets(e.box, target)) { continue; }
+            for r in e.ring0..e.ring0 + e.nrings {
+                let ring = me.g.rings[r];
+                if (ring.n == 0) { continue; }
+                let q = geom_pt(me.g, ring.first);
+                let out = pass == 0 ? line_end(s, is_a, me, other, q) : ring_vertex(s, is_a, me, other, q);
+                outside = outside || out;
+                if (s.p.known >= 0) { return; }
+                let last = geom_pt(me.g, ring.first + ring.n - 1);
+                if (pass == 0 && !pt_eq(q, last)) {
+                    let out2 = line_end(s, is_a, me, other, last);
+                    outside = outside || out2;
+                    if (s.p.known >= 0) { return; }
+                }
+            }
+        }
+    }
+}
+
 /// Runs the steps until the answer is known or nothing is left to do.
 fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     let p = &s.p;
@@ -102,6 +207,11 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     if (pred_covers_by(p, true)) { if (!box_covers(ba, bb)) { return REL_FALSE; } }
     else if (pred_covers_by(p, false)) { if (!box_covers(bb, ba)) { return REL_FALSE; } }
     else if (pred_needs_contact(p) && !box_meets(ba, bb)) { return REL_FALSE; }
+
+    if (p.op == REL_INTERSECTS && (is_rectangle(a) || is_rectangle(b))) {
+        let hit = is_rectangle(a) ? rectangle_meets(a, b) : rectangle_meets(b, a);
+        return g_rel_fail ? REL_ERROR : (hit ? REL_TRUE : REL_FALSE);
+    }
 
     side_init(&s.a, a);
     side_init(&s.b, b);
@@ -126,9 +236,12 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*) -> int {
     if (g_rel_fail) { return REL_ERROR; }
     if (da == 0 && db == 0) {
         points_on_points(s);
-    } else if (da >= 0 && db >= 0) {
-        return REL_UNSUPPORTED;
+    } else {
+        vertices_on_other(s, false);
+        if (p.known < 0) { vertices_on_other(s, true); }
+        if (p.known < 0 && (s.a.has_l || s.a.has_a) && (s.b.has_l || s.b.has_a)) { g_rel_todo = true; }
     }
+    if (g_rel_todo) { return REL_UNSUPPORTED; }
     if (g_rel_fail) { return REL_ERROR; }
     if (p.known >= 0) { return p.known; }
     if (p.op == REL_INTERSECTS) { return REL_FALSE; }
@@ -144,6 +257,7 @@ def REL_UNSUPPORTED: int = 3;
 /// is in s.p.m.
 fn rel_op(op: int, a: Geom*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
     g_rel_fail = false;
+    g_rel_todo = false;
     if (!pred_init(&s.p, op, pattern)) { return REL_ERROR; }
     return rel_run(s, a, b);
 }
