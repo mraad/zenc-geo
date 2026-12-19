@@ -1,0 +1,11 @@
+[package]
+name = "bench-relate-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+geo = "0.33"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

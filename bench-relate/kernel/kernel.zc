@@ -1,0 +1,77 @@
+// One kernel in three languages: the ray-crossing count with the orientation filter.
+// kernel.zc, kernel.cpp and kernel.rs are the same line by line. kernel.sh runs them.
+include <stdio.h>
+include <stdlib.h>
+include <math.h>
+include <time.h>
+
+fn ray_step(qx: f64, qy: f64, ax: f64, ay: f64, bx: f64, by: f64) -> int {
+    if (ax < qx && bx < qx) { return 0; }
+    if (qx == bx && qy == by) { return -1; }
+    if (ay == qy && by == qy) {
+        let lo: f64 = ax > bx ? bx : ax;
+        let hi: f64 = ax > bx ? ax : bx;
+        return qx >= lo && qx <= hi ? -1 : 0;
+    }
+    if ((ay > qy && by <= qy) || (by > qy && ay <= qy)) {
+        let l: f64 = (ax - qx) * (by - qy);
+        let r: f64 = (ay - qy) * (bx - qx);
+        let det: f64 = l - r;
+        if (fabs(det) < fabs(l + r) * 3.3306690621773724e-16) { return -1; }
+        let s = det > 0.0 ? 1 : (det < 0.0 ? -1 : 0);
+        if (s == 0) { return -1; }
+        if (by < ay) { s = -s; }
+        return s > 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+@noinline
+fn inside(qx: f64, qy: f64, xs: const f64*, ys: const f64*, n: usize) -> int {
+    let odd = 0;
+    for i in 1..n {
+        let s = ray_step(qx, qy, xs[i - 1], ys[i - 1], xs[i], ys[i]);
+        if (s < 0) { return 2; }
+        odd = odd ^ s;
+    }
+    return odd;
+}
+
+fn rnd(seed: u64*) -> f64 {
+    *seed = *seed * (u64)6364136223846793005 + (u64)1442695040888963407;
+    return (f64)(*seed >> 33) / 2147483648.0;
+}
+
+fn main() -> int {
+    let n: usize = 10001;
+    let xs = (f64*)malloc(n * sizeof(f64));
+    let ys = (f64*)malloc(n * sizeof(f64));
+    let seed: u64 = 1;
+    for i in 0..n - 1 {
+        let a: f64 = 2.0 * M_PI * (f64)i / (f64)(n - 1);
+        let r: f64 = 0.6 + 0.4 * rnd(&seed);
+        xs[i] = r * cos(a);
+        ys[i] = r * sin(a);
+    }
+    xs[n - 1] = xs[0];
+    ys[n - 1] = ys[0];
+    let best: f64 = 1e300;
+    let sum: i64 = 0;
+    for pass in 0..20 {
+        let t0: struct timespec;
+        let t1: struct timespec;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        sum = 0;
+        seed = 2;
+        for k in 0..2000 {
+            let x: f64 = 2.0 * rnd(&seed) - 1.0;
+            let y: f64 = 2.0 * rnd(&seed) - 1.0;
+            sum += (i64)inside(x, y, xs, ys, n);
+        }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        let ms: f64 = (f64)(t1.tv_sec - t0.tv_sec) * 1e3 + (f64)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+        if (ms < best) { best = ms; }
+    }
+    printf("%.3f,%lld\n", best, (c_longlong)sum);
+    return 0;
+}

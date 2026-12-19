@@ -1,0 +1,268 @@
+// Benchmark of the spatial predicates (PLAN.md, phase 8). bench-relate.sh runs it together
+// with the Rust program in bench-relate/.
+//
+//   bench-relate gen <vertices> <file>          writes the test data
+//   bench-relate <zenc|geos> <file> <reps>      prints impl,workload,op,vertices,calls,median_ms,min_ms,checksum
+//
+// The checksum is the sum of the results: 0 or 1, or the matrix as a number in base 4.
+
+import "records.zc"
+import "relate/relate.zc"
+import "tests/parity/oracle.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <math.h>
+
+def WARMUP: int = 2;
+def SMALL: usize = 1000;    // points and small polygons for each polygon in "many"
+def MANY: usize = 4;        // polygons in "many"
+
+struct Set {
+    n: usize;
+    g: Geom**;
+    c: GEOSGeometry**;
+}
+
+// A[k] and B[k] are polygons, L[k] is a line, P and S are the points and the small polygons.
+let g_sets: Set[5];
+let g_op: int;
+let g_x: int;
+let g_y: int;
+let g_s: Scratch*;
+let g_ctx: GEOSContextHandle_t;
+let g_geos: bool;
+let g_vertices: usize;
+
+// ---- data ----
+
+let g_seed: u64 = 20261219;
+
+fn rnd01() -> f64 {
+    g_seed = g_seed * (u64)6364136223846793005 + (u64)1442695040888963407;
+    return (f64)(g_seed >> 33) / 2147483648.0;
+}
+
+fn put(f: FILE*, v: u64) { fwrite(&v, 8, 1, f); }
+fn put_xy(f: FILE*, x: f64, y: f64) { fwrite(&x, 8, 1, f); fwrite(&y, 8, 1, f); }
+
+/// A star polygon with n different vertices around (x, y), radius 0.6 r to r.
+fn put_star(f: FILE*, n: usize, x: f64, y: f64, r: f64) {
+    put(f, 3);
+    put(f, (u64)(n + 1));
+    let fx = 0.0;
+    let fy = 0.0;
+    for i in 0..n {
+        let a = 2.0 * M_PI * (f64)i / (f64)n;
+        let d = r * (0.6 + 0.4 * rnd01());
+        let px = x + d * cos(a);
+        let py = y + d * sin(a);
+        if (i == 0) { fx = px; fy = py; }
+        put_xy(f, px, py);
+    }
+    put_xy(f, fx, fy);
+}
+
+/// The place and size of B[k] and L[k] relative to a circle of radius 1: a third overlaps, a
+/// third is apart with boxes that meet, and a third is inside.
+fn place(k: usize, x: f64*, y: f64*, r: f64*) {
+    let a = 2.0 * M_PI * rnd01();
+    *r = 1.0;
+    let d = 1.0;
+    if (k % 3 == 1) { d = 1.95; a = M_PI * (0.25 + 0.5 * (f64)(k % 4)); }
+    if (k % 3 == 2) { d = 0.1; *r = 0.4; }
+    *x = d * cos(a);
+    *y = d * sin(a);
+}
+
+fn gen(v: usize, path: const char*) {
+    let f: FILE* = fopen(path, "wb");
+    if (f == NULL) { die("cannot write the data file"); }
+    let n = 240000 / v;
+    if (n < 24) { n = 24; }
+    let x = 0.0;
+    let y = 0.0;
+    let r = 1.0;
+    put(f, (u64)n);
+    for i in 0..n { put_star(f, v, 0.0, 0.0, 1.0); }
+    put(f, (u64)n);
+    for k in 0..n { place(k, &x, &y, &r); put_star(f, v, x, y, r); }
+    put(f, (u64)n);
+    for k in 0..n {
+        place(k, &x, &y, &r);
+        put(f, 1);
+        put(f, (u64)v);
+        for i in 0..v { put_xy(f, x + r * (2.0 * (f64)i / (f64)(v - 1) - 1.0), y + 0.2 * r * (rnd01() - 0.5)); }
+    }
+    put(f, (u64)(MANY * SMALL));
+    for i in 0..MANY * SMALL {
+        put(f, 0);
+        put(f, 1);
+        put_xy(f, 2.0 * rnd01() - 1.0, 2.0 * rnd01() - 1.0);
+    }
+    put(f, (u64)(MANY * SMALL));
+    for i in 0..MANY * SMALL { put_star(f, 8, 2.0 * rnd01() - 1.0, 2.0 * rnd01() - 1.0, 0.05); }
+    if (fclose(f) != 0) { die("cannot write the data file"); }
+}
+
+fn get(f: FILE*) -> u64 {
+    let v: u64 = 0;
+    if (fread(&v, 8, 1, f) != 1) { die("the data file is too short"); }
+    return v;
+}
+
+fn read_sets(path: const char*) {
+    let f: FILE* = fopen(path, "rb");
+    if (f == NULL) { die("cannot read the data file"); }
+    for k in 0..5 {
+        let s = &g_sets[k];
+        s.n = (usize)get(f);
+        s.g = (Geom**)malloc(s.n * sizeof(Geom*));
+        s.c = (GEOSGeometry**)malloc(s.n * sizeof(GEOSGeometry*));
+        for i in 0..s.n {
+            let g = geom_new();
+            geom_begin(g, (int)get(f));
+            geom_ring(g);
+            let n = get(f);
+            for j in 0..n {
+                let xy: f64[2];
+                if (fread(&xy[0], 16, 1, f) != 1) { die("the data file is too short"); }
+                geom_xy(g, xy[0], xy[1]);
+            }
+            geom_end(g);
+            if (!geom_done(g)) { die(g.err); }
+            s.g[i] = g;
+            g_vertices = k == 2 ? g.npts : g_vertices;
+            if (g_geos) { s.c[i] = geos_from_geom(g_ctx, g); geom_free(g); s.g[i] = NULL; }
+        }
+    }
+    fclose(f);
+}
+
+// ---- workloads ----
+
+fn code_of(m: const char*) -> u64 {
+    let c: u64 = 0;
+    for i in 0..9 { c = c * 4 + (m[i] == 'F' ? (u64)0 : (u64)((int)m[i] - (int)'0' + 1)); }
+    return c;
+}
+
+fn ours(op: int, a: Geom*, b: Geom*) -> u64 {
+    if (op != REL_RELATE) { return (u64)rel_op(op, a, b, NULL, g_s); }
+    let m: char[16];
+    if (rel_relate(a, b, &m[0], g_s) != 1) { die("relate failed"); }
+    return code_of(&m[0]);
+}
+
+fn geos_one(op: int, a: const GEOSGeometry*, b: const GEOSGeometry*) -> u64 {
+    let r: int = 0;
+    if (op == REL_INTERSECTS) { r = (int)GEOSIntersects_r(g_ctx, a, b); }
+    else if (op == REL_TOUCHES) { r = (int)GEOSTouches_r(g_ctx, a, b); }
+    else if (op == REL_CROSSES) { r = (int)GEOSCrosses_r(g_ctx, a, b); }
+    else if (op == REL_CONTAINS) { r = (int)GEOSContains_r(g_ctx, a, b); }
+    else {
+        let m: char* = GEOSRelate_r(g_ctx, a, b);
+        if (m == NULL) { die("GEOSRelate failed"); }
+        let c = code_of(m);
+        GEOSFree_r(g_ctx, m);
+        return c;
+    }
+    return (u64)r;
+}
+
+/// X[k] against Y[k].
+fn pairs() -> f64 {
+    let s: u64 = 0;
+    let x = &g_sets[g_x];
+    let y = &g_sets[g_y];
+    for k in 0..x.n { s += g_geos ? geos_one(g_op, x.c[k], y.c[k]) : ours(g_op, x.g[k], y.g[k]); }
+    return (f64)s;
+}
+
+/// One polygon against many small geometries, without preparation.
+fn many() -> f64 {
+    let s: u64 = 0;
+    let x = &g_sets[0];
+    let y = &g_sets[g_y];
+    for k in 0..MANY * SMALL {
+        let i = k / SMALL;
+        s += g_geos ? geos_one(g_op, x.c[i], y.c[k]) : ours(g_op, x.g[i], y.g[k]);
+    }
+    return (f64)s;
+}
+
+/// The same with preparation, and the preparation is in the time.
+fn many_prepared() -> f64 {
+    let s: u64 = 0;
+    let y = &g_sets[g_y];
+    for i in 0..MANY {
+        if (g_geos) {
+            let p: const GEOSPreparedGeometry* = GEOSPrepare_r(g_ctx, g_sets[0].c[i]);
+            for k in i * SMALL..(i + 1) * SMALL {
+                if (g_op == REL_INTERSECTS) { s += (u64)(int)GEOSPreparedIntersects_r(g_ctx, p, y.c[k]); }
+                else if (g_op == REL_CONTAINS) { s += (u64)(int)GEOSPreparedContains_r(g_ctx, p, y.c[k]); }
+                else {
+                    let m: char* = GEOSPreparedRelate_r(g_ctx, p, y.c[k]);
+                    s += code_of(m);
+                    GEOSFree_r(g_ctx, m);
+                }
+            }
+            GEOSPreparedGeom_destroy_r(g_ctx, p);
+            continue;
+        }
+        let p = rel_prepare(g_sets[0].g[i]);
+        for k in i * SMALL..(i + 1) * SMALL {
+            let r = rel_prepared_op(g_op, p, y.g[k], NULL, g_s);
+            if (r == REL_ERROR) { die("a prepared call failed"); }
+            if (g_op == REL_RELATE) {
+                let m: char[16];
+                rel_matrix(g_s, &m[0]);
+                s += code_of(&m[0]);
+            } else { s += (u64)r; }
+        }
+        rel_prepared_free(p);
+    }
+    return (f64)s;
+}
+
+fn bench(work: const char*, op: int, name: const char*, v: usize, calls: usize, reps: int, f: fn*() -> f64) {
+    g_op = op;
+    for i in 0..WARMUP { f(); }
+    let med = 0.0;
+    let mn = 0.0;
+    let sum = time_runs(f, reps, &med, &mn);
+    printf("%s,%s,%s,%zu,%zu,%.4f,%.4f,%.0f\n", g_geos ? "geos" : "zenc", work, name, v, calls, med, mn, sum);
+    fflush(stdout);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc == 4 && strcmp(argv[1], "gen") == 0) { gen((usize)atoi(argv[2]), argv[3]); return 0; }
+    if (argc != 4) { die("usage: bench-relate <gen VERTICES FILE | zenc FILE REPS | geos FILE REPS>"); }
+    g_geos = strcmp(argv[1], "geos") == 0;
+    g_ctx = geos_init();
+    g_s = rel_scratch();
+    read_sets(argv[2]);
+    let reps = atoi(argv[3]);
+    let v = g_vertices;
+    let n = g_sets[0].n;
+    g_x = 0;
+    g_y = 1;
+    bench("polygon-polygon", REL_INTERSECTS, "intersects", v, n, reps, pairs);
+    bench("polygon-polygon", REL_CONTAINS, "contains", v, n, reps, pairs);
+    bench("polygon-polygon", REL_TOUCHES, "touches", v, n, reps, pairs);
+    bench("polygon-polygon", REL_RELATE, "relate", v, n, reps, pairs);
+    g_x = 2;
+    g_y = 0;
+    bench("line-polygon", REL_INTERSECTS, "intersects", v, n, reps, pairs);
+    bench("line-polygon", REL_CROSSES, "crosses", v, n, reps, pairs);
+    bench("line-polygon", REL_RELATE, "relate", v, n, reps, pairs);
+    g_y = 3;
+    bench("polygon-points", REL_CONTAINS, "contains", v, MANY * SMALL, reps, many);
+    bench("polygon-points prepared", REL_CONTAINS, "contains", v, MANY * SMALL, reps, many_prepared);
+    g_y = 4;
+    bench("polygon-small", REL_INTERSECTS, "intersects", v, MANY * SMALL, reps, many);
+    bench("polygon-small prepared", REL_INTERSECTS, "intersects", v, MANY * SMALL, reps, many_prepared);
+    bench("polygon-small prepared", REL_CONTAINS, "contains", v, MANY * SMALL, reps, many_prepared);
+    bench("polygon-small prepared", REL_RELATE, "relate", v, MANY * SMALL, reps, many_prepared);
+    return 0;
+}

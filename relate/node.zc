@@ -116,7 +116,7 @@ fn angle_cmp(o: Pt, p: Pt, q: Pt) -> int {
     let a = quadrant(o, p);
     let b = quadrant(o, q);
     if (a != b) { return a > b ? 1 : -1; }
-    return orient(o, q, p);
+    return orient_sign(o, q, p);
 }
 
 /// 1 if o->p is between the two directions, -1 if not, 0 if it is equal to one of them.

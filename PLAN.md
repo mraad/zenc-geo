@@ -268,7 +268,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - With NaN, GEOS depends on the shape of a `std::set`. `relate/nanset.zc` repeats it. It runs only for input that is not finite.
 - Result: 0 mismatches in 80,000,000 finite and 40,000,000 non-finite pairs on Linux, and in the suite.
 
-### [ ] Phase 8: serial speed and prepared geometry
+### [x] Phase 8: serial speed and prepared geometry
 - **Goal:** index the edges; reuse the index across calls.
 - **Files:** `relate/index.zc`, `relate/prepared.zc`, `bench-relate.zc`, `bench-relate.sh`, `results-relate-*.csv`.
 - **Algorithm:** envelopes of short runs of segments, in a static packed tree (STR). The same tree serves edge pairs and point in polygon. Add the rectangle shortcut for `intersects`.
@@ -276,6 +276,14 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Exit:** parity unchanged. Benchmark published against unprepared **and** prepared GEOS for 10, 100, 1,000 and 10,000 vertices. Target: no slower than GEOS in any group; a miss is reported.
 - **Risk → fallback:** the index slows small inputs → use it only above a measured size.
 - **Commit:** `relate: add an edge index and prepared geometry`
+
+**What changed in phase 8.**
+- The tree was already there since phase 5. The gain comes from doing less: contacts inside one geometry count only at a point that is also a node of the other geometry. So the engine looks for them only there, and where a geometry crosses itself.
+- This is safe only if the order of the edges cannot change a result. If a coordinate is not 0 and not from 1e-50 to 1e50, or if rounding moves a contact out of the box of an edge, the engine starts again in the order of GEOS.
+- For a ray, horizontal slabs are faster than the tree.
+- Every fuzz call now runs twice, with and without preparation. `--big` makes geometries of 30 to 179 vertices for each ring.
+- Parity: 0 mismatches in 80,000,000 random pairs, 16,000,000 with NaN and infinity, 2,000,000 large ones, and the suite.
+- Speed: README section 8.12. One miss against GEOS in 156 values: 1.05 for prepared `contains`, 10 vertices, e5.
 
 ### [ ] Phase 9: SIMD
 - **Goal:** faster filters with the same results.

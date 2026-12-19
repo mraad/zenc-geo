@@ -43,7 +43,7 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
         let d: Pt = pick(&g, 2) == 0 ? lattice(&g) : near_line(&g, a, b);
 
         g_rel_fail = false;
-        let o = orient(a, b, c);
+        let o = orient_sign(a, b, c);
         if (g_rel_fail) { o = 2; }
         let w: int = GEOSOrientationIndex_r(ctx, a.x, a.y, b.x, b.y, c.x, c.y);
         let l: f64 = (a.x - c.x) * (b.y - c.y);

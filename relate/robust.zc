@@ -117,7 +117,7 @@ fn orient_dd(a: Pt, b: Pt, q: Pt) -> int {
 
 /// 1 if q is left of a->b, -1 if it is right, 0 if the three are collinear. A NaN or
 /// infinite q is an error; a and b are not checked, as in GEOS.
-fn orient(a: Pt, b: Pt, q: Pt) -> int {
+fn orient_sign(a: Pt, b: Pt, q: Pt) -> int {
     if (!isfinite(q.x) || !isfinite(q.y)) {
         g_rel_fail = true;
         return 0;
@@ -156,7 +156,7 @@ fn boxes_meet(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> bool {
 fn on_segment(q: Pt, a: Pt, b: Pt) -> bool {
     if (!in_box(a, b, q)) { return false; }
     if (pt_eq(q, a)) { return true; }
-    return orient(a, b, q) == 0;
+    return orient_sign(a, b, q) == 0;
 }
 
 fn pt_dist(a: Pt, b: Pt) -> f64 {
@@ -233,11 +233,11 @@ fn collinear_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
 fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
     let none = Hit { n: 0, proper: false, a: p1, b: p1 };
     if (!boxes_meet(p1, p2, q1, q2)) { return none; }
-    let pq1 = orient(p1, p2, q1);
-    let pq2 = orient(p1, p2, q2);
+    let pq1 = orient_sign(p1, p2, q1);
+    let pq2 = orient_sign(p1, p2, q2);
     if (pq1 * pq2 > 0) { return none; }
-    let qp1 = orient(q1, q2, p1);
-    let qp2 = orient(q1, q2, p2);
+    let qp1 = orient_sign(q1, q2, p1);
+    let qp2 = orient_sign(q1, q2, p2);
     if (qp1 * qp2 > 0) { return none; }
     if (pq1 == 0 && pq2 == 0 && qp1 == 0 && qp2 == 0) { return collinear_hit(p1, p2, q1, q2); }
     if (pq1 != 0 && pq2 != 0 && qp1 != 0 && qp2 != 0) {
@@ -280,7 +280,7 @@ fn ring_ccw(xs: f64*, ys: f64*, n: usize) -> bool {
     let down = Pt { x: xs[k], y: ys[k] };
     if (pt_eq(up, down)) {
         if (pt_eq(up_low, up) || pt_eq(down_low, up) || pt_eq(up_low, down_low)) { return false; }
-        return orient(up_low, up, down_low) == 1;
+        return orient_sign(up_low, up, down_low) == 1;
     }
     return down.x - up.x < 0.0;
 }
@@ -301,7 +301,7 @@ fn ray_step(q: Pt, a: Pt, b: Pt) -> int {
         return q.x >= lo && q.x <= hi ? -1 : 0;
     }
     if ((a.y > q.y && b.y <= q.y) || (b.y > q.y && a.y <= q.y)) {
-        let s = orient(a, b, q);
+        let s = orient_sign(a, b, q);
         if (s == 0) { return -1; }
         if (b.y < a.y) { s = -s; }
         return s > 0 ? 1 : 0;

@@ -26,13 +26,35 @@ struct Side {
     finite: bool;      // of both geometries; if not, the sets replace the sorted arrays
     pset: PtSet;
     eset: PtSet;
-    // Scratch for a point on the edges of several polygons.
-    ring: Pt*;
+    ix: Edges*;        // the edges with their tree if the geometry is prepared, or else NULL
+    tmp: Local*;
+}
+
+/// Scratch for the location of a point.
+struct Local {
+    ring: Pt*;         // for a point on the edges of several polygons
     nring: usize;
     cring: usize;
     secs: Sec*;
     csecs: usize;
     star: Star;
+    segs: Near*;      // for a search in the tree of a prepared geometry
+    nsegs: usize;
+    csegs: usize;
+    marks: u8*;        // for each ring: MARK_ODD, MARK_ON; zero between two searches
+    cmarks: usize;
+    rings: int*;       // the rings with a mark, as an index in Edges.strs
+    nrings: usize;
+    crings: usize;
+}
+
+fn local_free(t: Local*) {
+    free(t.ring);
+    free(t.secs);
+    star_free(&t.star);
+    free(t.segs);
+    free(t.marks);
+    free(t.rings);
 }
 
 fn side_free(s: Side*) {
@@ -40,9 +62,6 @@ fn side_free(s: Side*) {
     free(s.ends);
     set_free(&s.pset);
     set_free(&s.eset);
-    free(s.ring);
-    free(s.secs);
-    star_free(&s.star);
 }
 
 fn pt_cmp_c(a: const void*, b: const void*) -> int {
@@ -202,12 +221,16 @@ struct Place {
     dim: int;
 }
 
-fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt) -> int {
+/// `marks` has the ray count of each ring, if a search in the tree has made it.
+fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt, marks: u8*) -> int {
     if (e.empty || !box_has(e.box, q.x, q.y)) { return LOC_EXTERIOR; }
     for r in e.ring0..e.ring0 + e.nrings {
         let ring = g.rings[r];
         if (r > e.ring0 && !box_has(ring.box, q.x, q.y)) { continue; }
-        let loc = locate_in_ring(q, g.xs + ring.first, g.ys + ring.first, ring.n);
+        let loc: int = LOC_EXTERIOR;
+        if (marks == NULL) { loc = locate_in_ring(q, g.xs + ring.first, g.ys + ring.first, ring.n); }
+        else if (((int)marks[r] & MARK_ON) != 0) { loc = LOC_BOUNDARY; }
+        else if (((int)marks[r] & MARK_ODD) != 0) { loc = LOC_INTERIOR; }
         if (loc == LOC_BOUNDARY) { return LOC_BOUNDARY; }
         if ((loc == LOC_INTERIOR) == (r > e.ring0)) { return LOC_EXTERIOR; }
     }
@@ -215,20 +238,20 @@ fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt) -> int {
 }
 
 /// Location in element i, a polygon or a multipolygon. The first member that has the point wins.
-fn locate_in_polygonal(g: Geom*, i: int, q: Pt) -> int {
+fn locate_in_polygonal(g: Geom*, i: int, q: Pt, marks: u8*) -> int {
     let e = &g.elems[i];
-    if (e.kind == G_POLYGON) { return locate_in_polygon(g, e, q); }
+    if (e.kind == G_POLYGON) { return locate_in_polygon(g, e, q, marks); }
     if (!box_has(e.box, q.x, q.y)) { return LOC_EXTERIOR; }
     for k in i + 1..e.end {
-        let loc = locate_in_polygon(g, &g.elems[k], q);
+        let loc = locate_in_polygon(g, &g.elems[k], q, marks);
         if (loc != LOC_EXTERIOR) { return loc; }
     }
     return LOC_EXTERIOR;
 }
 
 /// Copies a line or a ring without repeated points. Shells are turned clockwise and holes
-/// counter-clockwise.
-fn push_ring(a: Pt**, n: usize*, cap: usize*, g: Geom*, r: int, area: bool, shell: bool) {
+/// counter-clockwise. True if the order is now reversed.
+fn push_ring(a: Pt**, n: usize*, cap: usize*, g: Geom*, r: int, area: bool, shell: bool) -> bool {
     let ring = g.rings[r];
     let first = *n;
     for i in ring.first..ring.first + ring.n {
@@ -236,7 +259,7 @@ fn push_ring(a: Pt**, n: usize*, cap: usize*, g: Geom*, r: int, area: bool, shel
         if (i > ring.first && pt_eq(q, geom_pt(g, i - 1))) { continue; }
         push_pt(a, n, cap, q);
     }
-    if (!area || ring_ccw(g.xs + ring.first, g.ys + ring.first, ring.n) != shell) { return; }
+    if (!area || ring_ccw(g.xs + ring.first, g.ys + ring.first, ring.n) != shell) { return false; }
     let i = first;
     let j = *n - 1;
     while (i < j) {
@@ -246,11 +269,13 @@ fn push_ring(a: Pt**, n: usize*, cap: usize*, g: Geom*, r: int, area: bool, shel
         i += 1;
         j -= 1;
     }
+    return true;
 }
 
 /// Location of a point on the edges of several polygons: interior if their union leaves no
 /// gap around the point, or else boundary.
 fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
+    let t = s.tmp;
     let n: usize = 0;
     for i in 0..s.g.nelems {
         let e = &s.g.elems[i];
@@ -258,20 +283,20 @@ fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
         for r in e.ring0..e.ring0 + e.nrings {
             // A ring with its box away from q gives no section, but it can give an error.
             if (s.g.finite && !box_has(s.g.rings[r].box, q.x, q.y)) { continue; }
-            s.nring = 0;
-            push_ring(&s.ring, &s.nring, &s.cring, s.g, r, true, r == e.ring0);
-            let last = s.nring - 1;
+            t.nring = 0;
+            push_ring(&t.ring, &t.nring, &t.cring, s.g, r, true, r == e.ring0);
+            let last = t.nring - 1;
             for k in 0..last {
-                let a = s.ring[k];
-                let b = s.ring[k + 1];
+                let a = t.ring[k];
+                let b = t.ring[k + 1];
                 if (pt_eq(q, b)) { continue; }
-                if (pt_eq(q, a)) { a = s.ring[k > 0 ? k - 1 : last - 1]; }
+                if (pt_eq(q, a)) { a = t.ring[k > 0 ? k - 1 : last - 1]; }
                 else if (!on_segment(q, a, b)) { continue; }
-                if (n == s.csecs) {
-                    s.csecs = s.csecs == 0 ? 16 : 2 * s.csecs;
-                    s.secs = (Sec*)geom_grow(s.secs, s.csecs * sizeof(Sec));
+                if (n == t.csecs) {
+                    t.csecs = t.csecs == 0 ? 16 : 2 * t.csecs;
+                    t.secs = (Sec*)geom_grow(t.secs, t.csecs * sizeof(Sec));
                 }
-                s.secs[n] = Sec {
+                t.secs[n] = Sec {
                     p: q, v0: a, v1: b, id: 1, ring: 0, poly: -1, side: 0, seq: 0, area: true,
                     at_vertex: false, has0: true, has1: true
                 };
@@ -280,11 +305,11 @@ fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
         }
     }
     if (n == 0) { return LOC_INTERIOR; }
-    if (s.finite) { qsort(s.secs, n, sizeof(Sec), sec_cmp_c); }
-    else { sort_found(&s.star, s.secs, (int)n); }
-    star_build(&s.star, s.secs, (int)n);
-    for i in 0..s.star.n {
-        if (s.star.dirs[i].loc[0] == LOC_EXTERIOR || s.star.dirs[i].loc[2] == LOC_EXTERIOR) { return LOC_BOUNDARY; }
+    if (s.finite) { qsort(t.secs, n, sizeof(Sec), sec_cmp_c); }
+    else { sort_found(&t.star, t.secs, (int)n); }
+    star_build(&t.star, t.secs, (int)n);
+    for i in 0..t.star.n {
+        if (t.star.dirs[i].loc[0] == LOC_EXTERIOR || t.star.dirs[i].loc[2] == LOC_EXTERIOR) { return LOC_BOUNDARY; }
     }
     return LOC_INTERIOR;
 }
@@ -293,12 +318,16 @@ fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
 /// q, or -1.
 fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
     let on_edge = 0;
+    let marks: u8* = NULL;
+    if (s.ix != NULL && box_has(s.g.elems[0].box, q.x, q.y)) { marks = cast_ray(s, q); }
     for i in 0..s.g.nelems {
         if (s.g.elems[i].empty || !is_polygonal(s.g, i)) { continue; }
-        let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q);
-        if (loc == LOC_INTERIOR) { return LOC_INTERIOR; }
+        let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q, marks);
+        if (loc == LOC_INTERIOR) { on_edge = -1; break; }
         if (loc == LOC_BOUNDARY) { on_edge += 1; }
     }
+    if (marks != NULL) { clear_marks(s); }
+    if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
     return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s, q);
 }
@@ -325,10 +354,12 @@ fn side_locate(s: Side*, q: Pt, node: bool, own: int) -> Place {
     if (s.has_l) {
         if (is_end(s, q)) { return Place { loc: LOC_BOUNDARY, dim: 1 }; }
         if (node) { return Place { loc: LOC_INTERIOR, dim: 1 }; }
-        for i in 0..s.g.nelems {
+        if (s.ix != NULL) {
+            if (on_indexed_line(s, q)) { return Place { loc: LOC_INTERIOR, dim: 1 }; }
+        } else { for i in 0..s.g.nelems {
             let e = &s.g.elems[i];
             if (is_line(e.kind) && !e.empty && on_line(s.g, e, q)) { return Place { loc: LOC_INTERIOR, dim: 1 }; }
-        }
+        } }
     }
     if (s.has_p) {
         if (is_point(s, q)) { return Place { loc: LOC_INTERIOR, dim: 0 }; }

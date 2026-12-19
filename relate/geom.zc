@@ -98,6 +98,7 @@ struct Geom {
     nelems: int;
     celems: int;
     finite: bool;          // no coordinate is NaN or infinite
+    tame: bool;            // each coordinate is 0 or 1e-50 to 1e50: products cannot overflow
     open: int;             // the element that geom_end closes, -1 if none
     err: const char*;      // the first construction error, or NULL
 }
@@ -107,6 +108,7 @@ fn geom_new() -> Geom* {
     if (g == NULL) { abort(); }
     g.open = -1;
     g.finite = true;
+    g.tame = true;
     return g;
 }
 
@@ -162,6 +164,10 @@ fn geom_ring(g: Geom*) {
     e.nrings += 1;
 }
 
+fn is_tame(v: f64) -> bool {
+    return v == 0.0 || (fabs(v) >= 1e-50 && fabs(v) <= 1e50);
+}
+
 fn geom_xy(g: Geom*, x: f64, y: f64) {
     if (g.open < 0 || g.elems[g.open].nrings == 0) { geom_fail(g, "a coordinate outside a ring"); return; }
     if (g.npts == g.cpts) {
@@ -173,6 +179,7 @@ fn geom_xy(g: Geom*, x: f64, y: f64) {
     g.ys[g.npts] = y;
     g.npts += 1;
     if (!isfinite(x) || !isfinite(y)) { g.finite = false; }
+    if (!is_tame(x) || !is_tame(y)) { g.tame = false; }
     g.rings[g.nrings - 1].n += 1;
 }
 

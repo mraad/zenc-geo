@@ -1,0 +1,469 @@
+round,impl,workload,op,vertices,calls,median_ms,min_ms,checksum
+1,zenc,polygon-polygon,intersects,10,24000,8.8506,8.7958,16000
+1,zenc,polygon-polygon,contains,10,24000,9.4860,9.4508,8000
+1,zenc,polygon-polygon,touches,10,24000,9.1203,9.0877,0
+1,zenc,polygon-polygon,relate,10,24000,32.9826,32.8648,3987400000
+1,zenc,line-polygon,intersects,10,24000,4.2915,4.2743,13334
+1,zenc,line-polygon,crosses,10,24000,22.7809,22.7288,5334
+1,zenc,line-polygon,relate,10,24000,33.2131,33.1217,1980963648
+1,zenc,polygon-points,contains,10,4000,0.3326,0.3224,1803
+1,zenc,polygon-points prepared,contains,10,4000,0.1871,0.1782,1803
+1,zenc,polygon-small,intersects,10,4000,1.0013,0.9882,1968
+1,zenc,polygon-small prepared,intersects,10,4000,0.9240,0.8931,1968
+1,zenc,polygon-small prepared,contains,10,4000,1.3906,1.3705,1536
+1,zenc,polygon-small prepared,relate,10,4000,2.5820,2.5652,502221280
+1,geos,polygon-polygon,intersects,10,24000,30.1814,30.1487,16000
+1,geos,polygon-polygon,contains,10,24000,20.5448,20.5073,8000
+1,geos,polygon-polygon,touches,10,24000,31.4334,31.3656,0
+1,geos,polygon-polygon,relate,10,24000,80.2996,80.1932,3987400000
+1,geos,line-polygon,intersects,10,24000,13.5796,13.5458,13334
+1,geos,line-polygon,crosses,10,24000,45.5955,45.5002,5334
+1,geos,line-polygon,relate,10,24000,70.6147,70.4784,1980963648
+1,geos,polygon-points,contains,10,4000,1.4485,1.4355,1803
+1,geos,polygon-points prepared,contains,10,4000,0.2452,0.2421,1803
+1,geos,polygon-small,intersects,10,4000,3.1427,3.1236,1968
+1,geos,polygon-small prepared,intersects,10,4000,1.2614,1.2500,1968
+1,geos,polygon-small prepared,contains,10,4000,1.5341,1.5133,1536
+1,geos,polygon-small prepared,relate,10,4000,5.9092,5.9033,502221280
+1,geo,polygon-polygon,intersects,10,24000,7.8466,7.8348,16000
+1,geo,polygon-polygon,contains,10,24000,122.4810,122.1121,8000
+1,geo,polygon-polygon,touches,10,24000,122.5319,122.0607,0
+1,geo,polygon-polygon,relate,10,24000,122.3075,122.0257,3987400000
+1,geo,line-polygon,intersects,10,24000,2.9278,2.9211,13334
+1,geo,line-polygon,crosses,10,24000,83.7087,83.4481,5334
+1,geo,line-polygon,relate,10,24000,83.5656,83.3567,1980963648
+1,geo,polygon-points,contains,10,4000,0.1249,0.1210,1803
+1,geo,polygon-points prepared,contains,10,4000,1.9802,1.9573,1803
+1,geo,polygon-small,intersects,10,4000,0.7147,0.7054,1968
+1,geo,polygon-small prepared,intersects,10,4000,8.8706,8.7820,1968
+1,geo,polygon-small prepared,contains,10,4000,8.8562,8.8103,1536
+1,geo,polygon-small prepared,relate,10,4000,8.8676,8.7633,502221280
+2,zenc,polygon-polygon,intersects,10,24000,8.8378,8.8165,16000
+2,zenc,polygon-polygon,contains,10,24000,9.4740,9.4382,8000
+2,zenc,polygon-polygon,touches,10,24000,9.1345,9.0952,0
+2,zenc,polygon-polygon,relate,10,24000,33.0860,32.9620,3987400000
+2,zenc,line-polygon,intersects,10,24000,4.3248,4.3115,13334
+2,zenc,line-polygon,crosses,10,24000,22.7872,22.7405,5334
+2,zenc,line-polygon,relate,10,24000,33.2404,33.1756,1980963648
+2,zenc,polygon-points,contains,10,4000,0.3365,0.3310,1803
+2,zenc,polygon-points prepared,contains,10,4000,0.1863,0.1783,1803
+2,zenc,polygon-small,intersects,10,4000,1.0160,1.0041,1968
+2,zenc,polygon-small prepared,intersects,10,4000,0.9338,0.9166,1968
+2,zenc,polygon-small prepared,contains,10,4000,1.3903,1.3822,1536
+2,zenc,polygon-small prepared,relate,10,4000,2.5850,2.5713,502221280
+2,geos,polygon-polygon,intersects,10,24000,30.2068,30.1576,16000
+2,geos,polygon-polygon,contains,10,24000,20.5812,20.5352,8000
+2,geos,polygon-polygon,touches,10,24000,31.4879,31.3857,0
+2,geos,polygon-polygon,relate,10,24000,80.4459,80.3403,3987400000
+2,geos,line-polygon,intersects,10,24000,13.5668,13.5290,13334
+2,geos,line-polygon,crosses,10,24000,45.6574,45.5326,5334
+2,geos,line-polygon,relate,10,24000,70.6239,70.4256,1980963648
+2,geos,polygon-points,contains,10,4000,1.4434,1.4320,1803
+2,geos,polygon-points prepared,contains,10,4000,0.2452,0.2434,1803
+2,geos,polygon-small,intersects,10,4000,3.1480,3.1304,1968
+2,geos,polygon-small prepared,intersects,10,4000,1.2554,1.2465,1968
+2,geos,polygon-small prepared,contains,10,4000,1.5271,1.5063,1536
+2,geos,polygon-small prepared,relate,10,4000,5.9137,5.8766,502221280
+2,geo,polygon-polygon,intersects,10,24000,7.8455,7.8372,16000
+2,geo,polygon-polygon,contains,10,24000,128.8807,128.4146,8000
+2,geo,polygon-polygon,touches,10,24000,128.8142,128.0277,0
+2,geo,polygon-polygon,relate,10,24000,128.7295,128.4924,3987400000
+2,geo,line-polygon,intersects,10,24000,2.9313,2.9204,13334
+2,geo,line-polygon,crosses,10,24000,84.5029,84.2641,5334
+2,geo,line-polygon,relate,10,24000,84.3054,84.1285,1980963648
+2,geo,polygon-points,contains,10,4000,0.1260,0.1230,1803
+2,geo,polygon-points prepared,contains,10,4000,1.9848,1.9609,1803
+2,geo,polygon-small,intersects,10,4000,0.7148,0.7053,1968
+2,geo,polygon-small prepared,intersects,10,4000,8.8403,8.7773,1968
+2,geo,polygon-small prepared,contains,10,4000,8.8434,8.7901,1536
+2,geo,polygon-small prepared,relate,10,4000,8.8372,8.7250,502221280
+3,zenc,polygon-polygon,intersects,10,24000,8.8964,8.8605,16000
+3,zenc,polygon-polygon,contains,10,24000,9.4716,9.4481,8000
+3,zenc,polygon-polygon,touches,10,24000,9.1536,9.1223,0
+3,zenc,polygon-polygon,relate,10,24000,33.0114,32.9582,3987400000
+3,zenc,line-polygon,intersects,10,24000,4.3403,4.3218,13334
+3,zenc,line-polygon,crosses,10,24000,22.8425,22.7625,5334
+3,zenc,line-polygon,relate,10,24000,33.2670,33.1917,1980963648
+3,zenc,polygon-points,contains,10,4000,0.3370,0.3283,1803
+3,zenc,polygon-points prepared,contains,10,4000,0.1844,0.1808,1803
+3,zenc,polygon-small,intersects,10,4000,1.0111,0.9885,1968
+3,zenc,polygon-small prepared,intersects,10,4000,0.9236,0.9120,1968
+3,zenc,polygon-small prepared,contains,10,4000,1.3816,1.3741,1536
+3,zenc,polygon-small prepared,relate,10,4000,2.5862,2.5677,502221280
+3,geos,polygon-polygon,intersects,10,24000,30.2172,30.1313,16000
+3,geos,polygon-polygon,contains,10,24000,20.7904,20.7045,8000
+3,geos,polygon-polygon,touches,10,24000,31.5276,31.4378,0
+3,geos,polygon-polygon,relate,10,24000,80.5823,80.3666,3987400000
+3,geos,line-polygon,intersects,10,24000,13.5874,13.5718,13334
+3,geos,line-polygon,crosses,10,24000,45.8253,45.7115,5334
+3,geos,line-polygon,relate,10,24000,70.9012,70.7922,1980963648
+3,geos,polygon-points,contains,10,4000,1.4499,1.4363,1803
+3,geos,polygon-points prepared,contains,10,4000,0.2449,0.2412,1803
+3,geos,polygon-small,intersects,10,4000,3.1480,3.1338,1968
+3,geos,polygon-small prepared,intersects,10,4000,1.2622,1.2440,1968
+3,geos,polygon-small prepared,contains,10,4000,1.5333,1.5171,1536
+3,geos,polygon-small prepared,relate,10,4000,5.8890,5.8630,502221280
+3,geo,polygon-polygon,intersects,10,24000,7.8470,7.8299,16000
+3,geo,polygon-polygon,contains,10,24000,122.7023,122.3654,8000
+3,geo,polygon-polygon,touches,10,24000,123.0127,122.3109,0
+3,geo,polygon-polygon,relate,10,24000,123.0054,122.4779,3987400000
+3,geo,line-polygon,intersects,10,24000,2.9309,2.9161,13334
+3,geo,line-polygon,crosses,10,24000,83.8999,83.7324,5334
+3,geo,line-polygon,relate,10,24000,83.8456,83.5435,1980963648
+3,geo,polygon-points,contains,10,4000,0.1272,0.1228,1803
+3,geo,polygon-points prepared,contains,10,4000,1.9774,1.9731,1803
+3,geo,polygon-small,intersects,10,4000,0.7153,0.7057,1968
+3,geo,polygon-small prepared,intersects,10,4000,8.8403,8.7885,1968
+3,geo,polygon-small prepared,contains,10,4000,8.8352,8.7599,1536
+3,geo,polygon-small prepared,relate,10,4000,8.8353,8.7797,502221280
+1,zenc,polygon-polygon,intersects,100,2400,6.5134,6.4688,1620
+1,zenc,polygon-polygon,contains,100,2400,3.3735,3.3486,800
+1,zenc,polygon-polygon,touches,100,2400,6.5797,6.5328,0
+1,zenc,polygon-polygon,relate,100,2400,21.9835,21.9556,403373600
+1,zenc,line-polygon,intersects,100,2400,3.1482,3.1389,1523
+1,zenc,line-polygon,crosses,100,2400,13.6770,13.6580,723
+1,zenc,line-polygon,relate,100,2400,24.1804,24.1114,226041120
+1,zenc,polygon-points,contains,100,4000,1.0382,1.0318,2001
+1,zenc,polygon-points prepared,contains,100,4000,0.3390,0.3316,2001
+1,zenc,polygon-small,intersects,100,4000,3.4321,3.4229,2512
+1,zenc,polygon-small prepared,intersects,100,4000,1.6101,1.5828,2512
+1,zenc,polygon-small prepared,contains,100,4000,2.3321,2.3103,1484
+1,zenc,polygon-small prepared,relate,100,4000,4.4903,4.4603,628377920
+1,geos,polygon-polygon,intersects,100,2400,13.9127,13.8134,1620
+1,geos,polygon-polygon,contains,100,2400,6.9198,6.9035,800
+1,geos,polygon-polygon,touches,100,2400,13.9945,13.9591,0
+1,geos,polygon-polygon,relate,100,2400,46.7481,46.6998,403373600
+1,geos,line-polygon,intersects,100,2400,6.3979,6.3595,1523
+1,geos,line-polygon,crosses,100,2400,34.8745,34.8292,723
+1,geos,line-polygon,relate,100,2400,52.1035,51.9713,226041120
+1,geos,polygon-points,contains,100,4000,3.2606,3.2376,2001
+1,geos,polygon-points prepared,contains,100,4000,0.5927,0.5875,2001
+1,geos,polygon-small,intersects,100,4000,9.0874,9.0541,2512
+1,geos,polygon-small prepared,intersects,100,4000,2.8041,2.7811,2512
+1,geos,polygon-small prepared,contains,100,4000,3.0096,2.9941,1484
+1,geos,polygon-small prepared,relate,100,4000,10.2798,10.2460,628377920
+1,geo,polygon-polygon,intersects,100,2400,58.9452,58.9229,1620
+1,geo,polygon-polygon,contains,100,2400,172.5235,172.1293,800
+1,geo,polygon-polygon,touches,100,2400,172.6848,172.4510,0
+1,geo,polygon-polygon,relate,100,2400,172.5842,172.3785,403373600
+1,geo,line-polygon,intersects,100,2400,20.7805,20.7638,1523
+1,geo,line-polygon,crosses,100,2400,143.3559,143.3094,723
+1,geo,line-polygon,relate,100,2400,143.3716,143.2593,226041120
+1,geo,polygon-points,contains,100,4000,0.5740,0.5656,2001
+1,geo,polygon-points prepared,contains,100,4000,3.3593,3.3239,2001
+1,geo,polygon-small,intersects,100,4000,10.2362,10.2264,2512
+1,geo,polygon-small prepared,intersects,100,4000,15.3186,15.2770,2512
+1,geo,polygon-small prepared,contains,100,4000,15.3566,15.2431,1484
+1,geo,polygon-small prepared,relate,100,4000,15.3301,15.3083,628377920
+2,zenc,polygon-polygon,intersects,100,2400,6.5830,6.5366,1620
+2,zenc,polygon-polygon,contains,100,2400,3.4150,3.3985,800
+2,zenc,polygon-polygon,touches,100,2400,6.5734,6.5422,0
+2,zenc,polygon-polygon,relate,100,2400,22.0135,21.9776,403373600
+2,zenc,line-polygon,intersects,100,2400,3.2027,3.1794,1523
+2,zenc,line-polygon,crosses,100,2400,13.6851,13.6154,723
+2,zenc,line-polygon,relate,100,2400,24.1957,24.1358,226041120
+2,zenc,polygon-points,contains,100,4000,1.0351,1.0282,2001
+2,zenc,polygon-points prepared,contains,100,4000,0.3428,0.3319,2001
+2,zenc,polygon-small,intersects,100,4000,3.4506,3.4407,2512
+2,zenc,polygon-small prepared,intersects,100,4000,1.6042,1.5812,2512
+2,zenc,polygon-small prepared,contains,100,4000,2.3186,2.3015,1484
+2,zenc,polygon-small prepared,relate,100,4000,4.4766,4.4459,628377920
+2,geos,polygon-polygon,intersects,100,2400,13.9019,13.8263,1620
+2,geos,polygon-polygon,contains,100,2400,6.9562,6.9205,800
+2,geos,polygon-polygon,touches,100,2400,14.0074,13.9300,0
+2,geos,polygon-polygon,relate,100,2400,46.7199,46.6565,403373600
+2,geos,line-polygon,intersects,100,2400,6.4061,6.3742,1523
+2,geos,line-polygon,crosses,100,2400,34.9277,34.8741,723
+2,geos,line-polygon,relate,100,2400,52.1707,52.0700,226041120
+2,geos,polygon-points,contains,100,4000,3.2601,3.2378,2001
+2,geos,polygon-points prepared,contains,100,4000,0.5978,0.5875,2001
+2,geos,polygon-small,intersects,100,4000,9.1340,9.0748,2512
+2,geos,polygon-small prepared,intersects,100,4000,2.8017,2.7772,2512
+2,geos,polygon-small prepared,contains,100,4000,3.0084,2.9990,1484
+2,geos,polygon-small prepared,relate,100,4000,10.2204,10.2021,628377920
+2,geo,polygon-polygon,intersects,100,2400,58.9386,58.9238,1620
+2,geo,polygon-polygon,contains,100,2400,168.1619,167.9233,800
+2,geo,polygon-polygon,touches,100,2400,168.3918,168.1686,0
+2,geo,polygon-polygon,relate,100,2400,168.2812,168.1504,403373600
+2,geo,line-polygon,intersects,100,2400,20.7884,20.7655,1523
+2,geo,line-polygon,crosses,100,2400,140.3406,140.2509,723
+2,geo,line-polygon,relate,100,2400,140.2861,140.1696,226041120
+2,geo,polygon-points,contains,100,4000,0.5833,0.5725,2001
+2,geo,polygon-points prepared,contains,100,4000,3.3620,3.3452,2001
+2,geo,polygon-small,intersects,100,4000,10.2313,10.2219,2512
+2,geo,polygon-small prepared,intersects,100,4000,15.3383,15.3045,2512
+2,geo,polygon-small prepared,contains,100,4000,15.3584,15.3194,1484
+2,geo,polygon-small prepared,relate,100,4000,15.3518,15.2898,628377920
+3,zenc,polygon-polygon,intersects,100,2400,6.5284,6.4891,1620
+3,zenc,polygon-polygon,contains,100,2400,3.3849,3.3680,800
+3,zenc,polygon-polygon,touches,100,2400,6.5786,6.5602,0
+3,zenc,polygon-polygon,relate,100,2400,22.0348,21.9557,403373600
+3,zenc,line-polygon,intersects,100,2400,3.1580,3.1472,1523
+3,zenc,line-polygon,crosses,100,2400,13.7915,13.7212,723
+3,zenc,line-polygon,relate,100,2400,24.1985,24.1274,226041120
+3,zenc,polygon-points,contains,100,4000,1.0364,1.0295,2001
+3,zenc,polygon-points prepared,contains,100,4000,0.3476,0.3364,2001
+3,zenc,polygon-small,intersects,100,4000,3.4508,3.4324,2512
+3,zenc,polygon-small prepared,intersects,100,4000,1.6067,1.5952,2512
+3,zenc,polygon-small prepared,contains,100,4000,2.3300,2.2897,1484
+3,zenc,polygon-small prepared,relate,100,4000,4.4828,4.4646,628377920
+3,geos,polygon-polygon,intersects,100,2400,13.8970,13.8430,1620
+3,geos,polygon-polygon,contains,100,2400,7.0104,6.9858,800
+3,geos,polygon-polygon,touches,100,2400,13.9931,13.9681,0
+3,geos,polygon-polygon,relate,100,2400,46.7565,46.7156,403373600
+3,geos,line-polygon,intersects,100,2400,6.4671,6.4219,1523
+3,geos,line-polygon,crosses,100,2400,34.9216,34.8483,723
+3,geos,line-polygon,relate,100,2400,52.1332,52.0826,226041120
+3,geos,polygon-points,contains,100,4000,3.2644,3.2435,2001
+3,geos,polygon-points prepared,contains,100,4000,0.5949,0.5765,2001
+3,geos,polygon-small,intersects,100,4000,9.0942,9.0678,2512
+3,geos,polygon-small prepared,intersects,100,4000,2.8086,2.7920,2512
+3,geos,polygon-small prepared,contains,100,4000,3.0249,3.0038,1484
+3,geos,polygon-small prepared,relate,100,4000,10.2458,10.2214,628377920
+3,geo,polygon-polygon,intersects,100,2400,58.9454,58.9124,1620
+3,geo,polygon-polygon,contains,100,2400,168.6414,168.4258,800
+3,geo,polygon-polygon,touches,100,2400,168.7471,168.6149,0
+3,geo,polygon-polygon,relate,100,2400,168.7098,168.4614,403373600
+3,geo,line-polygon,intersects,100,2400,20.7738,20.7555,1523
+3,geo,line-polygon,crosses,100,2400,140.9832,140.7051,723
+3,geo,line-polygon,relate,100,2400,141.0214,140.8332,226041120
+3,geo,polygon-points,contains,100,4000,0.5763,0.5674,2001
+3,geo,polygon-points prepared,contains,100,4000,3.3383,3.2993,2001
+3,geo,polygon-small,intersects,100,4000,10.2384,10.2251,2512
+3,geo,polygon-small prepared,intersects,100,4000,15.6109,15.4893,2512
+3,geo,polygon-small prepared,contains,100,4000,15.7103,15.6120,1484
+3,geo,polygon-small prepared,relate,100,4000,15.6123,15.5872,628377920
+1,zenc,polygon-polygon,intersects,1000,240,5.4884,5.4549,174
+1,zenc,polygon-polygon,contains,1000,240,2.9377,2.9155,80
+1,zenc,polygon-polygon,touches,1000,240,5.4743,5.4363,0
+1,zenc,polygon-polygon,relate,1000,240,84.2924,84.2398,43117520
+1,zenc,line-polygon,intersects,1000,240,3.0779,3.0544,160
+1,zenc,line-polygon,crosses,1000,240,29.4700,29.1553,80
+1,zenc,line-polygon,relate,1000,240,67.4080,67.3482,23739216
+1,zenc,polygon-points,contains,1000,4000,7.9044,7.8815,2037
+1,zenc,polygon-points prepared,contains,1000,4000,1.7789,1.7638,2037
+1,zenc,polygon-small,intersects,1000,4000,27.1423,26.8426,3115
+1,zenc,polygon-small prepared,intersects,1000,4000,3.8752,3.8556,3115
+1,zenc,polygon-small prepared,contains,1000,4000,11.8788,11.8399,1041
+1,zenc,polygon-small prepared,relate,1000,4000,25.8793,25.8388,769126440
+1,geos,polygon-polygon,intersects,1000,240,10.6535,9.9543,174
+1,geos,polygon-polygon,contains,1000,240,5.9588,5.9458,80
+1,geos,polygon-polygon,touches,1000,240,10.6595,10.5998,0
+1,geos,polygon-polygon,relate,1000,240,208.5406,208.1189,43117520
+1,geos,line-polygon,intersects,1000,240,5.7015,5.6632,160
+1,geos,line-polygon,crosses,1000,240,59.1778,58.7934,80
+1,geos,line-polygon,relate,1000,240,132.4482,132.3203,23739216
+1,geos,polygon-points,contains,1000,4000,18.2238,18.1889,2037
+1,geos,polygon-points prepared,contains,1000,4000,4.3793,4.3603,2037
+1,geos,polygon-small,intersects,1000,4000,51.6584,51.5424,3115
+1,geos,polygon-small prepared,intersects,1000,4000,10.8664,10.8460,3115
+1,geos,polygon-small prepared,contains,1000,4000,17.7135,17.6811,1041
+1,geos,polygon-small prepared,relate,1000,4000,53.1460,53.0894,769126440
+1,geo,polygon-polygon,intersects,1000,240,485.9408,485.4441,174
+1,geo,polygon-polygon,contains,1000,240,410.9563,410.6795,80
+1,geo,polygon-polygon,touches,1000,240,411.0815,410.6611,0
+1,geo,polygon-polygon,relate,1000,240,410.2935,409.9345,43117520
+1,geo,line-polygon,intersects,1000,240,123.9971,123.9368,160
+1,geo,line-polygon,crosses,1000,240,295.7505,295.1958,80
+1,geo,line-polygon,relate,1000,240,295.8455,295.5064,23739216
+1,geo,polygon-points,contains,1000,4000,4.6496,4.5992,2037
+1,geo,polygon-points prepared,contains,1000,4000,12.2492,12.1816,2037
+1,geo,polygon-small,intersects,1000,4000,94.5979,94.5200,3115
+1,geo,polygon-small prepared,intersects,1000,4000,43.8377,43.7515,3115
+1,geo,polygon-small prepared,contains,1000,4000,43.8872,43.8081,1041
+1,geo,polygon-small prepared,relate,1000,4000,43.9201,43.8175,769126440
+2,zenc,polygon-polygon,intersects,1000,240,5.4897,5.4581,174
+2,zenc,polygon-polygon,contains,1000,240,2.9150,2.8800,80
+2,zenc,polygon-polygon,touches,1000,240,5.4688,5.4419,0
+2,zenc,polygon-polygon,relate,1000,240,83.6235,83.5841,43117520
+2,zenc,line-polygon,intersects,1000,240,3.0782,3.0700,160
+2,zenc,line-polygon,crosses,1000,240,29.5148,29.4438,80
+2,zenc,line-polygon,relate,1000,240,67.0066,66.8982,23739216
+2,zenc,polygon-points,contains,1000,4000,7.9104,7.8944,2037
+2,zenc,polygon-points prepared,contains,1000,4000,1.7795,1.7581,2037
+2,zenc,polygon-small,intersects,1000,4000,27.2239,27.1366,3115
+2,zenc,polygon-small prepared,intersects,1000,4000,3.8627,3.8313,3115
+2,zenc,polygon-small prepared,contains,1000,4000,11.8650,11.8333,1041
+2,zenc,polygon-small prepared,relate,1000,4000,25.8694,25.7980,769126440
+2,geos,polygon-polygon,intersects,1000,240,11.0221,10.1257,174
+2,geos,polygon-polygon,contains,1000,240,6.2797,6.1985,80
+2,geos,polygon-polygon,touches,1000,240,11.1814,11.0866,0
+2,geos,polygon-polygon,relate,1000,240,208.6616,208.2308,43117520
+2,geos,line-polygon,intersects,1000,240,5.9066,5.8456,160
+2,geos,line-polygon,crosses,1000,240,59.3450,58.9992,80
+2,geos,line-polygon,relate,1000,240,132.5974,132.3539,23739216
+2,geos,polygon-points,contains,1000,4000,18.2057,18.1889,2037
+2,geos,polygon-points prepared,contains,1000,4000,4.3935,4.3761,2037
+2,geos,polygon-small,intersects,1000,4000,51.6501,51.5086,3115
+2,geos,polygon-small prepared,intersects,1000,4000,10.8681,10.8405,3115
+2,geos,polygon-small prepared,contains,1000,4000,17.7216,17.6974,1041
+2,geos,polygon-small prepared,relate,1000,4000,53.2771,53.1797,769126440
+2,geo,polygon-polygon,intersects,1000,240,485.3310,485.1526,174
+2,geo,polygon-polygon,contains,1000,240,417.3264,416.2792,80
+2,geo,polygon-polygon,touches,1000,240,415.7532,415.2661,0
+2,geo,polygon-polygon,relate,1000,240,414.9696,414.4384,43117520
+2,geo,line-polygon,intersects,1000,240,124.0247,123.9632,160
+2,geo,line-polygon,crosses,1000,240,298.5541,298.1781,80
+2,geo,line-polygon,relate,1000,240,298.5250,298.1973,23739216
+2,geo,polygon-points,contains,1000,4000,4.6432,4.6064,2037
+2,geo,polygon-points prepared,contains,1000,4000,12.3066,12.2692,2037
+2,geo,polygon-small,intersects,1000,4000,94.5459,94.4994,3115
+2,geo,polygon-small prepared,intersects,1000,4000,43.7316,43.5698,3115
+2,geo,polygon-small prepared,contains,1000,4000,43.7124,43.6501,1041
+2,geo,polygon-small prepared,relate,1000,4000,43.7758,43.6580,769126440
+3,zenc,polygon-polygon,intersects,1000,240,5.4778,5.4424,174
+3,zenc,polygon-polygon,contains,1000,240,2.9241,2.9087,80
+3,zenc,polygon-polygon,touches,1000,240,5.4869,5.4538,0
+3,zenc,polygon-polygon,relate,1000,240,83.6257,83.5657,43117520
+3,zenc,line-polygon,intersects,1000,240,3.0455,3.0371,160
+3,zenc,line-polygon,crosses,1000,240,29.4129,29.1857,80
+3,zenc,line-polygon,relate,1000,240,66.9524,66.8303,23739216
+3,zenc,polygon-points,contains,1000,4000,7.9031,7.8815,2037
+3,zenc,polygon-points prepared,contains,1000,4000,1.7783,1.7652,2037
+3,zenc,polygon-small,intersects,1000,4000,27.3769,27.2317,3115
+3,zenc,polygon-small prepared,intersects,1000,4000,3.8774,3.8553,3115
+3,zenc,polygon-small prepared,contains,1000,4000,11.8815,11.8166,1041
+3,zenc,polygon-small prepared,relate,1000,4000,25.8944,25.8420,769126440
+3,geos,polygon-polygon,intersects,1000,240,10.5999,9.9349,174
+3,geos,polygon-polygon,contains,1000,240,5.9598,5.9399,80
+3,geos,polygon-polygon,touches,1000,240,10.7024,10.6125,0
+3,geos,polygon-polygon,relate,1000,240,208.5970,208.1631,43117520
+3,geos,line-polygon,intersects,1000,240,5.6949,5.6631,160
+3,geos,line-polygon,crosses,1000,240,59.1759,58.8670,80
+3,geos,line-polygon,relate,1000,240,132.4829,132.3322,23739216
+3,geos,polygon-points,contains,1000,4000,18.1863,18.1798,2037
+3,geos,polygon-points prepared,contains,1000,4000,4.3921,4.3682,2037
+3,geos,polygon-small,intersects,1000,4000,51.8126,51.6387,3115
+3,geos,polygon-small prepared,intersects,1000,4000,10.8799,10.8581,3115
+3,geos,polygon-small prepared,contains,1000,4000,17.7348,17.6977,1041
+3,geos,polygon-small prepared,relate,1000,4000,53.2486,53.1820,769126440
+3,geo,polygon-polygon,intersects,1000,240,485.5931,485.3527,174
+3,geo,polygon-polygon,contains,1000,240,411.8266,411.1874,80
+3,geo,polygon-polygon,touches,1000,240,411.2209,411.1211,0
+3,geo,polygon-polygon,relate,1000,240,410.9728,410.7623,43117520
+3,geo,line-polygon,intersects,1000,240,123.8110,123.7477,160
+3,geo,line-polygon,crosses,1000,240,295.5739,295.3891,80
+3,geo,line-polygon,relate,1000,240,295.8244,295.4806,23739216
+3,geo,polygon-points,contains,1000,4000,4.6707,4.6226,2037
+3,geo,polygon-points prepared,contains,1000,4000,12.3122,12.2483,2037
+3,geo,polygon-small,intersects,1000,4000,94.5809,94.5295,3115
+3,geo,polygon-small prepared,intersects,1000,4000,43.6984,43.5838,3115
+3,geo,polygon-small prepared,contains,1000,4000,43.6620,43.5881,1041
+3,geo,polygon-small prepared,relate,1000,4000,43.6955,43.5971,769126440
+1,zenc,polygon-polygon,intersects,10000,24,7.3227,7.2704,24
+1,zenc,polygon-polygon,contains,10000,24,2.8221,2.7854,8
+1,zenc,polygon-polygon,touches,10000,24,7.3140,7.2700,0
+1,zenc,polygon-polygon,relate,10000,24,810.3736,809.9899,5840840
+1,zenc,line-polygon,intersects,10000,24,2.2420,2.2336,16
+1,zenc,line-polygon,crosses,10000,24,111.2106,111.0154,8
+1,zenc,line-polygon,relate,10000,24,494.1000,493.7643,2375048
+1,zenc,polygon-points,contains,10000,4000,80.6059,80.4244,2017
+1,zenc,polygon-points prepared,contains,10000,4000,15.9065,15.8616,2017
+1,zenc,polygon-small,intersects,10000,4000,363.4087,362.9761,3276
+1,zenc,polygon-small prepared,intersects,10000,4000,19.4482,19.4016,3276
+1,zenc,polygon-small prepared,contains,10000,4000,95.4333,95.3304,1012
+1,zenc,polygon-small prepared,relate,10000,4000,204.8671,204.7553,806495360
+1,geos,polygon-polygon,intersects,10000,24,14.5610,14.4761,24
+1,geos,polygon-polygon,contains,10000,24,7.0100,6.9954,8
+1,geos,polygon-polygon,touches,10000,24,14.5172,14.3507,0
+1,geos,polygon-polygon,relate,10000,24,2204.0944,2202.4460,5840840
+1,geos,line-polygon,intersects,10000,24,3.6224,3.5973,16
+1,geos,line-polygon,crosses,10000,24,203.1780,202.8578,8
+1,geos,line-polygon,relate,10000,24,1065.5185,1064.7604,2375048
+1,geos,polygon-points,contains,10000,4000,169.7116,169.6216,2017
+1,geos,polygon-points prepared,contains,10000,4000,43.0274,42.9877,2017
+1,geos,polygon-small,intersects,10000,4000,529.6953,529.1535,3276
+1,geos,polygon-small prepared,intersects,10000,4000,82.8192,82.7581,3276
+1,geos,polygon-small prepared,contains,10000,4000,153.4474,153.4121,1012
+1,geos,polygon-small prepared,relate,10000,4000,438.8635,438.3829,806495360
+1,geo,polygon-polygon,intersects,10000,24,2389.2770,2388.9523,24
+1,geo,polygon-polygon,contains,10000,24,1586.7366,1585.2265,8
+1,geo,polygon-polygon,touches,10000,24,1585.3743,1584.8700,0
+1,geo,polygon-polygon,relate,10000,24,1585.5783,1584.9273,5840840
+1,geo,line-polygon,intersects,10000,24,1398.0583,1397.8677,16
+1,geo,line-polygon,crosses,10000,24,841.8171,840.9934,8
+1,geo,line-polygon,relate,10000,24,841.9778,840.4092,2375048
+1,geo,polygon-points,contains,10000,4000,49.2119,49.0779,2017
+1,geo,polygon-points prepared,contains,10000,4000,185.7315,185.5666,2017
+1,geo,polygon-small,intersects,10000,4000,864.7309,864.2435,3276
+1,geo,polygon-small prepared,intersects,10000,4000,369.8110,369.7233,3276
+1,geo,polygon-small prepared,contains,10000,4000,369.9215,369.4983,1012
+1,geo,polygon-small prepared,relate,10000,4000,369.8110,369.5434,806495360
+2,zenc,polygon-polygon,intersects,10000,24,7.2755,7.2295,24
+2,zenc,polygon-polygon,contains,10000,24,2.8207,2.7846,8
+2,zenc,polygon-polygon,touches,10000,24,7.2969,7.2438,0
+2,zenc,polygon-polygon,relate,10000,24,803.6242,802.7267,5840840
+2,zenc,line-polygon,intersects,10000,24,2.2427,2.2297,16
+2,zenc,line-polygon,crosses,10000,24,110.9013,110.8413,8
+2,zenc,line-polygon,relate,10000,24,491.7503,491.4372,2375048
+2,zenc,polygon-points,contains,10000,4000,80.5916,80.4875,2017
+2,zenc,polygon-points prepared,contains,10000,4000,15.8966,15.8651,2017
+2,zenc,polygon-small,intersects,10000,4000,363.9421,363.2011,3276
+2,zenc,polygon-small prepared,intersects,10000,4000,19.4259,19.3832,3276
+2,zenc,polygon-small prepared,contains,10000,4000,95.2671,95.0982,1012
+2,zenc,polygon-small prepared,relate,10000,4000,204.7940,204.7146,806495360
+2,geos,polygon-polygon,intersects,10000,24,14.5504,14.4927,24
+2,geos,polygon-polygon,contains,10000,24,6.9919,6.9628,8
+2,geos,polygon-polygon,touches,10000,24,14.4864,14.3375,0
+2,geos,polygon-polygon,relate,10000,24,2196.6484,2193.9605,5840840
+2,geos,line-polygon,intersects,10000,24,3.6162,3.5827,16
+2,geos,line-polygon,crosses,10000,24,202.9120,202.6735,8
+2,geos,line-polygon,relate,10000,24,1063.4552,1062.5492,2375048
+2,geos,polygon-points,contains,10000,4000,169.6926,169.4899,2017
+2,geos,polygon-points prepared,contains,10000,4000,42.9876,42.9378,2017
+2,geos,polygon-small,intersects,10000,4000,530.3095,528.7535,3276
+2,geos,polygon-small prepared,intersects,10000,4000,82.8204,82.7208,3276
+2,geos,polygon-small prepared,contains,10000,4000,153.4584,153.3596,1012
+2,geos,polygon-small prepared,relate,10000,4000,438.2775,438.0584,806495360
+2,geo,polygon-polygon,intersects,10000,24,2388.5763,2388.0856,24
+2,geo,polygon-polygon,contains,10000,24,1585.9442,1584.9242,8
+2,geo,polygon-polygon,touches,10000,24,1585.3722,1584.0749,0
+2,geo,polygon-polygon,relate,10000,24,1585.6010,1584.9039,5840840
+2,geo,line-polygon,intersects,10000,24,1398.3678,1398.1577,16
+2,geo,line-polygon,crosses,10000,24,842.7428,841.1069,8
+2,geo,line-polygon,relate,10000,24,841.6015,841.1905,2375048
+2,geo,polygon-points,contains,10000,4000,49.2383,49.0737,2017
+2,geo,polygon-points prepared,contains,10000,4000,185.2189,184.9337,2017
+2,geo,polygon-small,intersects,10000,4000,864.5561,863.9728,3276
+2,geo,polygon-small prepared,intersects,10000,4000,364.3386,363.9529,3276
+2,geo,polygon-small prepared,contains,10000,4000,364.4067,364.1669,1012
+2,geo,polygon-small prepared,relate,10000,4000,364.3454,364.0278,806495360
+3,zenc,polygon-polygon,intersects,10000,24,7.2764,7.2175,24
+3,zenc,polygon-polygon,contains,10000,24,2.8146,2.7912,8
+3,zenc,polygon-polygon,touches,10000,24,7.2886,7.2589,0
+3,zenc,polygon-polygon,relate,10000,24,802.7739,802.0478,5840840
+3,zenc,line-polygon,intersects,10000,24,2.2394,2.2224,16
+3,zenc,line-polygon,crosses,10000,24,110.8437,110.7556,8
+3,zenc,line-polygon,relate,10000,24,490.8544,490.6717,2375048
+3,zenc,polygon-points,contains,10000,4000,80.5601,80.3917,2017
+3,zenc,polygon-points prepared,contains,10000,4000,15.8976,15.8812,2017
+3,zenc,polygon-small,intersects,10000,4000,363.4799,362.6280,3276
+3,zenc,polygon-small prepared,intersects,10000,4000,19.4000,19.3735,3276
+3,zenc,polygon-small prepared,contains,10000,4000,95.1972,95.0705,1012
+3,zenc,polygon-small prepared,relate,10000,4000,204.5686,204.4698,806495360
+3,geos,polygon-polygon,intersects,10000,24,14.5023,14.4265,24
+3,geos,polygon-polygon,contains,10000,24,6.9961,6.9808,8
+3,geos,polygon-polygon,touches,10000,24,14.4852,14.2908,0
+3,geos,polygon-polygon,relate,10000,24,2209.8124,2206.0229,5840840
+3,geos,line-polygon,intersects,10000,24,3.6256,3.5922,16
+3,geos,line-polygon,crosses,10000,24,203.2827,203.0728,8
+3,geos,line-polygon,relate,10000,24,1066.2394,1064.5035,2375048
+3,geos,polygon-points,contains,10000,4000,169.8559,169.4477,2017
+3,geos,polygon-points prepared,contains,10000,4000,43.0258,42.9739,2017
+3,geos,polygon-small,intersects,10000,4000,531.2170,530.2766,3276
+3,geos,polygon-small prepared,intersects,10000,4000,82.7964,82.6992,3276
+3,geos,polygon-small prepared,contains,10000,4000,153.3626,153.2863,1012
+3,geos,polygon-small prepared,relate,10000,4000,437.9004,437.5951,806495360
+3,geo,polygon-polygon,intersects,10000,24,2387.7080,2387.3899,24
+3,geo,polygon-polygon,contains,10000,24,1582.4170,1580.0876,8
+3,geo,polygon-polygon,touches,10000,24,1580.3305,1579.9896,0
+3,geo,polygon-polygon,relate,10000,24,1580.5279,1580.3583,5840840
+3,geo,line-polygon,intersects,10000,24,1399.2291,1399.0830,16
+3,geo,line-polygon,crosses,10000,24,839.6128,839.2797,8
+3,geo,line-polygon,relate,10000,24,839.9612,839.0791,2375048
+3,geo,polygon-points,contains,10000,4000,49.3027,49.1909,2017
+3,geo,polygon-points prepared,contains,10000,4000,184.7400,184.5888,2017
+3,geo,polygon-small,intersects,10000,4000,864.7630,864.5220,3276
+3,geo,polygon-small prepared,intersects,10000,4000,364.4382,364.0211,3276
+3,geo,polygon-small prepared,contains,10000,4000,364.3788,364.0435,1012
+3,geo,polygon-small prepared,relate,10000,4000,364.3386,364.1387,806495360

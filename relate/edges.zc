@@ -19,6 +19,14 @@ struct Str {
     ring: int;
     poly: int;
     closed: bool;
+    src: int;        // the ring in Geom.rings
+    rev: bool;       // the points are in the reverse order of that ring
+}
+
+/// A segment near a point. A line with one distinct point has i = the only point.
+struct Near {
+    ref: SegRef;
+    chain: usize;    // in Edges.chains
 }
 
 struct SegRef {
@@ -35,6 +43,7 @@ struct Chain {
     box: Rect;
 }
 
+/// The edges of one geometry.
 struct Edges {
     pts: Pt*;
     npts: usize;
@@ -42,28 +51,91 @@ struct Edges {
     strs: Str*;
     nstrs: usize;
     cstrs: usize;
-    chains: Chain*;  // the chains of A, then those of B, that meet the common box
+    chains: Chain*;
     nchains: usize;
     cchains: usize;
-    tree: Tree;      // over the chains; a leaf holds the index of its chain
-    secs: Sec*;
-    nsecs: usize;
-    csecs: usize;
-    star: Star;
+    tree: Tree;      // over the chains, if tree_ready; a leaf holds the index of its chain
+    tree_ready: bool;
+    slots: usize*;   // hash table of the points, if slots_ready: index + 1, or 0
+    nslots: usize;   // a power of 2
+    cslots: usize;
+    slots_ready: bool;
+    slabs: Slabs;    // only for a prepared geometry
+}
+
+/// The edges of the rings by height, for a ray in the direction of x. Slab k has the items
+/// start[k] to start[k + 1].
+struct Slabs {
+    items: RayEdge*;
+    start: u32*;
+    n: usize;
+    y0: f64;
+    scale: f64;
+}
+
+/// An edge from point a to point b of Edges.pts, in the direction of the input.
+struct RayEdge {
+    a: u32;
+    b: u32;
+    str: u32;
 }
 
 fn edges_free(e: Edges*) {
     free(e.pts);
     free(e.strs);
     free(e.chains);
+    free(e.slots);
+    free(e.slabs.items);
+    free(e.slabs.start);
     tree_free(&e.tree);
-    free(e.secs);
-    star_free(&e.star);
+}
+
+fn pt_hash(p: Pt) -> usize {
+    let x: f64 = p.x + 0.0;    // -0 and 0 are equal
+    let y: f64 = p.y + 0.0;
+    let h: u64 = 0;
+    let k: u64 = 0;
+    memcpy(&h, &x, 8);
+    memcpy(&k, &y, 8);
+    h = (h ^ (k * (u64)0x9E3779B97F4A7C15)) * (u64)0xD6E8FEB86659FD93;
+    return (usize)(h ^ (h >> 32));
+}
+
+/// The slot that holds p, or the free slot where it belongs.
+fn find_slot(e: Edges*, p: Pt) -> usize {
+    let i = pt_hash(p) & (e.nslots - 1);
+    while (e.slots[i] != 0 && !pt_eq(e.pts[e.slots[i] - 1], p)) { i = (i + 1) & (e.nslots - 1); }
+    return i;
+}
+
+fn edges_hash(e: Edges*) {
+    if (e.slots_ready) { return; }
+    e.slots_ready = true;
+    e.nslots = 16;
+    while (e.nslots < 2 * e.npts) { e.nslots *= 2; }
+    e.slots = (usize*)grow_to(e.slots, e.nslots, &e.cslots, sizeof(usize));
+    memset(e.slots, 0, e.nslots * sizeof(usize));
+    for i in 0..e.npts { e.slots[find_slot(e, e.pts[i])] = i + 1; }
+}
+
+fn edges_has_vertex(e: Edges*, p: Pt) -> bool {
+    edges_hash(e);
+    return e.slots[find_slot(e, p)] != 0;
+}
+
+fn edges_tree(e: Edges*) -> Tree* {
+    if (!e.tree_ready) {
+        tree_clear(&e.tree);
+        for i in 0..e.nchains { tree_push(&e.tree, e.chains[i].box, i, 0); }
+        tree_build(&e.tree);
+        e.tree_ready = true;
+    }
+    return &e.tree;
 }
 
 fn grow_to(a: void*, n: usize, cap: usize*, size: usize) -> void* {
     if (n < *cap) { return a; }
-    *cap = *cap == 0 ? 64 : 2 * *cap;
+    while (n >= *cap) { *cap = *cap == 0 ? 64 : 2 * *cap; }
     return geom_grow(a, *cap * size);
 }
 
@@ -75,6 +147,11 @@ fn turn(a: Pt, b: Pt) -> int {
 /// Adds the lines and rings of one geometry that meet the box.
 fn edges_add(e: Edges*, s: Side*, side: int, box: Rect) {
     let g = s.g;
+    e.npts = 0;
+    e.nstrs = 0;
+    e.nchains = 0;
+    e.tree_ready = false;
+    e.slots_ready = false;
     for i in 0..g.nelems {
         let el = &g.elems[i];
         let area = el.kind == G_POLYGON;
@@ -85,12 +162,13 @@ fn edges_add(e: Edges*, s: Side*, side: int, box: Rect) {
             let ring = g.rings[r];
             if (ring.n == 0 || (area && !box_meets(box, ring.box))) { continue; }
             let first = e.npts;
-            push_ring(&e.pts, &e.npts, &e.cpts, g, r, area, r == el.ring0);
+            let rev = push_ring(&e.pts, &e.npts, &e.cpts, g, r, area, r == el.ring0);
             let n = e.npts - first;
             e.strs = (Str*)grow_to(e.strs, e.nstrs, &e.cstrs, sizeof(Str));
             e.strs[e.nstrs] = Str {
                 first: first, n: n, side: side, area: area, id: i, ring: area ? r - el.ring0 : -1,
-                poly: poly, closed: pt_eq(e.pts[first], e.pts[first + n - 1])
+                poly: poly, closed: pt_eq(e.pts[first], e.pts[first + n - 1]),
+                src: r, rev: rev
             };
             let from = first;
             // A line or ring with one distinct point has no segment, but it is a leaf too.
@@ -122,7 +200,7 @@ fn owns_point(e: Edges*, u: SegRef, p: Pt) -> bool {
     return !t.closed && u.i + 2 == t.first + t.n;
 }
 
-fn make_section(e: Edges*, u: SegRef, p: Pt) -> Sec {
+fn make_section(e: Edges*, u: SegRef, p: Pt, seq: int) -> Sec {
     let t = &e.strs[u.str];
     let last = t.first + t.n - 1;
     let a = e.pts[u.i];
@@ -130,7 +208,7 @@ fn make_section(e: Edges*, u: SegRef, p: Pt) -> Sec {
     let on_a = pt_eq(a, p);
     let on_b = pt_eq(b, p);
     let s = Sec {
-        p: p, v0: a, v1: b, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: (int)e.nsecs, area: t.area,
+        p: p, v0: a, v1: b, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: seq, area: t.area,
         at_vertex: on_a || on_b, has0: true, has1: true
     };
     if (on_a) {
@@ -144,4 +222,138 @@ fn make_section(e: Edges*, u: SegRef, p: Pt) -> Sec {
         else { s.has1 = false; }
     }
     return s;
+}
+
+/// Finds the segments with q in their box.
+fn segs_near(e: Edges*, n: usize, q: Pt, out: Local*) {
+    let t = &e.tree;
+    let b = t.nodes[n].box;
+    if (!box_has(b, q.x, q.y)) { return; }
+    if (t.nodes[n].end == 0) {
+        let k = t.nodes[n].first;
+        let c = &e.chains[k];
+        if (c.first < c.last) { chain_near(e, k, c.first, c.last, q, out); }
+        else { push_near(e, k, c.first, out); }
+        return;
+    }
+    for k in t.nodes[n].first..t.nodes[n].end { segs_near(e, k, q, out); }
+}
+
+fn push_near(e: Edges*, c: usize, i: usize, out: Local*) {
+    out.segs = (Near*)grow_to(out.segs, out.nsegs, &out.csegs, sizeof(Near));
+    out.segs[out.nsegs] = Near { ref: SegRef { str: e.chains[c].str, i: i }, chain: c };
+    out.nsegs += 1;
+}
+
+fn chain_near(e: Edges*, c: usize, i: usize, j: usize, q: Pt, out: Local*) {
+    if (!in_box(e.pts[i], e.pts[j], q)) { return; }
+    if (j - i == 1) { push_near(e, c, i, out); return; }
+    let mid = (i + j) / 2;
+    chain_near(e, c, i, mid, q, out);
+    chain_near(e, c, mid, j, q, out);
+}
+
+def MARK_ODD: int = 1;    // the ray crosses the ring an odd number of times
+def MARK_ON: int = 2;     // the point is on the ring
+def MARK_SEEN: int = 4;
+
+/// Counts the crossings of the ray from q to the right for every ring of a prepared
+/// geometry. The steps are those of locate_in_ring, in another order.
+fn cast_ray(s: Side*, q: Pt) -> u8* {
+    let t = s.tmp;
+    let n = (usize)s.g.nrings;
+    if (n > t.cmarks) {
+        free(t.marks);
+        t.marks = (u8*)calloc(n, 1);
+        if (t.marks == NULL) { abort(); }
+        t.cmarks = n;
+    }
+    t.nrings = 0;
+    let e = s.ix;
+    if (e.slabs.n == 0) { return t.marks; }
+    let k = slab_of(&e.slabs, q.y);
+    for i in e.slabs.start[k]..e.slabs.start[k + 1] {
+        let u = e.slabs.items[i];
+        let m = ray_step(q, e.pts[u.a], e.pts[u.b]);
+        if (m == 0) { continue; }
+        let r = e.strs[u.str].src;
+        let old = (int)t.marks[r];
+        if (old == 0) {
+            t.rings = (int*)grow_to(t.rings, t.nrings, &t.crings, sizeof(int));
+            t.rings[t.nrings] = (int)u.str;
+            t.nrings += 1;
+        }
+        t.marks[r] = (u8)((m < 0 ? old | MARK_ON : old ^ MARK_ODD) | MARK_SEEN);
+    }
+    return t.marks;
+}
+
+fn slab_of(t: Slabs*, y: f64) -> usize {
+    let k: f64 = (y - t.y0) * t.scale;
+    return k <= 0.0 ? (usize)0 : (k >= (f64)(t.n - 1) ? t.n - 1 : (usize)k);
+}
+
+/// Builds the slabs, with about 8 items for each edge at most.
+fn edges_slabs(e: Edges*) {
+    let t = &e.slabs;
+    let n: usize = 0;
+    let lo: f64 = (f64)INFINITY;
+    let hi: f64 = -(f64)INFINITY;
+    let sum: f64 = 0.0;
+    for k in 0..e.nstrs {
+        let r = &e.strs[k];
+        if (!r.area) { continue; }
+        for i in r.first..r.first + r.n {
+            let y: f64 = e.pts[i].y;
+            lo = min_of(lo, y);
+            hi = max_of(hi, y);
+            if (i > r.first) { sum += fabs(y - e.pts[i - 1].y); }
+            n += 1;
+        }
+    }
+    if (n == 0) { return; }
+    t.n = sum > 0.0 ? (usize)min_of((f64)n, 1.0 + 7.0 * (f64)n * ((hi - lo) / sum)) : 1;
+    t.y0 = lo;
+    t.scale = hi > lo ? (f64)t.n / (hi - lo) : 0.0;
+    t.start = (u32*)calloc(t.n + 2, sizeof(u32));
+    if (t.start == NULL) { abort(); }
+    // Count the items of each slab, then put them in their place.
+    for pass in 0..2 {
+        for k in 0..e.nstrs {
+            let r = &e.strs[k];
+            if (!r.area) { continue; }
+            for i in r.first..(r.n == 1 ? r.first + 1 : r.first + r.n - 1) {
+                let j = r.n == 1 ? i : i + 1;
+                let ya: f64 = e.pts[i].y;
+                let yb: f64 = e.pts[j].y;
+                for b in slab_of(t, min_of(ya, yb))..slab_of(t, max_of(ya, yb)) + 1 {
+                    if (pass == 0) { t.start[b + 2] += 1; continue; }
+                    t.items[t.start[b + 1]] = RayEdge { a: (u32)(r.rev ? j : i), b: (u32)(r.rev ? i : j), str: (u32)k };
+                    t.start[b + 1] += 1;
+                }
+            }
+        }
+        if (pass == 1) { break; }
+        for b in 0..t.n { t.start[b + 2] += t.start[b + 1]; }
+        t.items = (RayEdge*)geom_grow(NULL, (usize)t.start[t.n + 1] * sizeof(RayEdge));
+    }
+}
+
+fn clear_marks(s: Side*) {
+    let t = s.tmp;
+    for i in 0..t.nrings { t.marks[s.ix.strs[t.rings[i]].src] = (u8)0; }
+    t.nrings = 0;
+}
+
+fn on_indexed_line(s: Side*, q: Pt) -> bool {
+    let e = s.ix;
+    let t = s.tmp;
+    t.nsegs = 0;
+    if (e.tree.n > 0) { segs_near(e, e.tree.n - 1, q, t); }
+    for k in 0..t.nsegs {
+        let u = t.segs[k].ref;
+        let l = &e.strs[u.str];
+        if (!l.area && (l.n == 1 ? pt_eq(q, e.pts[u.i]) : on_segment(q, e.pts[u.i], e.pts[u.i + 1]))) { return true; }
+    }
+    return false;
 }

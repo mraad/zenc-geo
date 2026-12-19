@@ -20,8 +20,9 @@ fn is_rectangle(g: Geom*) -> bool {
     return true;
 }
 
-/// True if the rectangle g and the geometry o have a point in common.
-fn rectangle_meets(g: Geom*, o: Geom*) -> bool {
+/// True if the rectangle g and the geometry o have a point in common. `side` is NULL or the
+/// prepared form of o.
+fn rectangle_meets(g: Geom*, o: Geom*, side: Side*) -> bool {
     let b = g.elems[0].box;
     if (!box_meets(b, o.elems[0].box)) { return false; }
     // From the boxes alone: the element is inside, or it goes from side to side.
@@ -32,11 +33,27 @@ fn rectangle_meets(g: Geom*, o: Geom*) -> bool {
         if (e.box.y0 >= b.y0 && e.box.y1 <= b.y1) { return true; }
     }
     // A corner is in a polygon.
+    if (side != NULL) {
+        for k in 0..4 {
+            let q = geom_pt(g, k);
+            if (!box_has(o.elems[0].box, q.x, q.y)) { continue; }
+            let marks = cast_ray(side, q);
+            let in = false;
+            for i in 0..side.tmp.nrings {
+                let e = &o.elems[side.ix.strs[side.tmp.rings[i]].id];
+                in = in || locate_in_polygon(o, e, q, marks) != LOC_EXTERIOR;
+            }
+            clear_marks(side);
+            if (in) { return true; }
+        }
+        let t = &side.ix.tree;
+        return t.n > 0 && rectangle_meets_tree(g, o, side.ix, t.n - 1);
+    }
     for i in 0..o.nelems {
         let e = &o.elems[i];
         if (e.kind != G_POLYGON || !box_meets(b, e.box)) { continue; }
         for k in 0..4 {
-            if (locate_in_polygon(o, e, geom_pt(g, k)) != LOC_EXTERIOR) { return true; }
+            if (locate_in_polygon(o, e, geom_pt(g, k), NULL) != LOC_EXTERIOR) { return true; }
         }
     }
     // An edge meets an edge.
@@ -51,6 +68,30 @@ fn rectangle_meets(g: Geom*, o: Geom*) -> bool {
                     if (h.n > 0) { return true; }
                 }
             }
+        }
+    }
+    return false;
+}
+
+fn rectangle_meets_tree(g: Geom*, o: Geom*, e: Edges*, n: usize) -> bool {
+    let m = &e.tree.nodes[n];
+    let b = g.elems[0].box;
+    if (!box_meets(b, m.box)) { return false; }
+    if (m.end > 0) {
+        for k in m.first..m.end { if (rectangle_meets_tree(g, o, e, k)) { return true; } }
+        return false;
+    }
+    let c = &e.chains[m.first];
+    let r = &e.strs[c.str];
+    if (!box_meets(b, o.elems[r.id].box)) { return false; }
+    let last = c.first == c.last ? c.last + 1 : c.last;
+    for j in c.first..last {
+        let p = e.pts[j];
+        let q = c.first == c.last ? p : e.pts[j + 1];
+        if (!boxes_meet(p, q, Pt { x: b.x0, y: b.y0 }, Pt { x: b.x1, y: b.y1 })) { continue; }
+        for k in 1..5 {
+            let h = r.rev ? seg_hit(geom_pt(g, k - 1), geom_pt(g, k), q, p) : seg_hit(geom_pt(g, k - 1), geom_pt(g, k), p, q);
+            if (h.n > 0) { return true; }
         }
     }
     return false;

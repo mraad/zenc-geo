@@ -18,6 +18,7 @@ def R_ERROR: int = 2;
 def R_UNSUPPORTED: int = 3;
 def R_CRASH: int = 4;
 def R_HANG: int = 5;
+def R_PREPARED: int = 6;    // ours only: a prepared A gives another result
 def R_MATRIX: int = 16;
 
 let g_op_names: const char*[11] = ["intersects", "disjoint", "equals", "touches", "crosses",
@@ -49,7 +50,7 @@ fn result_text(r: int, out: char*) {
         return;
     }
     let t: const char* = r == 0 ? "false" : (r == 1 ? "true" : (r == R_ERROR ? "ERROR"
-        : (r == R_UNSUPPORTED ? "unsupported" : (r == R_CRASH ? "CRASH" : (r == R_HANG ? "HANG" : "?")))));
+        : (r == R_UNSUPPORTED ? "unsupported" : (r == R_CRASH ? "CRASH" : (r == R_HANG ? "HANG" : "PREP DIFFERS")))));
     snprintf(out, 16, "%s", t);
 }
 

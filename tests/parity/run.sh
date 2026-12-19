@@ -8,7 +8,7 @@
 #   run.sh --fuzz N [--seed S] [--from I]
 #                                   random pairs from case I on, split over the processors
 #
-# Other options (--as, --show, --nonfinite) go to the parity program.
+# Other options (--as, --show, --nonfinite, --big) go to the parity program.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ZC=${ZC:-../zenc-lang/zc}
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
 	--fuzz | --primitives) mode=$1; n=$2; shift ;;
 	--seed) seed=$2; shift ;;
 	--from) base=$2; shift ;;
-	--nonfinite) opts+=("$1") ;;
+	--nonfinite | --big) opts+=("$1") ;;
 	--as | --show) opts+=("$1" "$2"); shift ;;
 	*) echo "run.sh: unknown option $1" >&2; exit 3 ;;
 	esac

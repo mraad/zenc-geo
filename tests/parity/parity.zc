@@ -2,7 +2,7 @@
 //
 //     parity [--as native|geos|planted] [--show N] <cases file>
 //     parity --primitives N --seed S [--from I]
-//     parity [--as ...] --fuzz N --seed S [--from I] [--nonfinite] [--dump FILE]
+//     parity [--as ...] --fuzz N --seed S [--from I] [--nonfinite] [--big] [--dump FILE]
 //
 // Each case runs in a child process. If a call crashes, the parent records CRASH for that
 // call and starts a new child, which continues with the next call. A call that takes too
@@ -65,18 +65,27 @@ let g_show: int = 20;
 let g_seed: u64;
 let g_from: u64;
 let g_nonfinite: bool;
+let g_big: bool;
 let g_dump: FILE*;      // --dump: every GEOS result, to compare two machines
 
 let g_scratch: Scratch*;
 
+fn code_of_run(op: int, r: int) -> int {
+    if (op != REL_RELATE || r != REL_TRUE) { return r; }
+    let m: char[16];
+    rel_matrix(g_scratch, &m[0]);
+    return matrix_code(&m[0]);
+}
+
+/// Our result, with and without a prepared A.
 fn native_call(op: int, a: Geom*, b: Geom*) -> int {
-    if (op == REL_RELATE) {
-        let m: char[16];
-        let r = rel_relate(a, b, &m[0], g_scratch);
-        return r == REL_TRUE ? matrix_code(&m[0]) : r;
-    }
-    if (op >= REL_PATTERN) { return rel_relate_pattern(a, b, g_patterns[op - REL_PATTERN], g_scratch); }
-    return rel_op(op, a, b, NULL, g_scratch);
+    let o = op < REL_PATTERN ? op : REL_PATTERN;
+    let pattern: const char* = op < REL_PATTERN ? NULL : g_patterns[op - REL_PATTERN];
+    let r = code_of_run(op, rel_op(o, a, b, pattern, g_scratch));
+    let p = rel_prepare(a);
+    let q = code_of_run(op, rel_prepared_op(o, p, b, pattern, g_scratch));
+    rel_prepared_free(p);
+    return r == q ? r : R_PREPARED;
 }
 
 fn ours_call(ctx: GEOSContextHandle_t, op: int, a: Geom*, b: Geom*) -> int {
@@ -346,7 +355,7 @@ fn same_copy(ctx: GEOSContextHandle_t, g: Geom*, want: const GEOSGeometry*) -> b
 /// Both geometries of the current case. False if GEOS refuses one of them.
 fn build(ctx: GEOSContextHandle_t, a: Geom**, b: Geom**, ga: GEOSGeometry**, gb: GEOSGeometry**) -> bool {
     if (g_cases == NULL) {
-        fuzz_pair(g_seed, g_from + (u64)g_run.i, g_nonfinite, a, b);
+        fuzz_pair(g_seed, g_from + (u64)g_run.i, g_nonfinite, g_big, a, b);
         *ga = geos_from_geom(ctx, *a);
         *gb = geos_from_geom(ctx, *b);
         let refused = *ga == NULL || *gb == NULL;
@@ -491,6 +500,7 @@ fn main(argc: int, argv: char**) -> int {
         let arg = argv[i];
         let val: char* = i + 1 < argc ? argv[i + 1] : NULL;
         if (strcmp(arg, "--nonfinite") == 0) { g_nonfinite = true; i += 1; continue; }
+        if (strcmp(arg, "--big") == 0) { g_big = true; i += 1; continue; }
         if (arg[0] != '-') { file = arg; i += 1; continue; }
         if (val == NULL) { fprintf(stderr, "parity: %s needs a value\n", arg); return 3; }
         if (strcmp(arg, "--as") == 0) {

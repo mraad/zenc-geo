@@ -405,7 +405,64 @@ The code changed after the join runs of section 8.8 and the compiler runs of sec
 - **Linux.** All tests pass on xeon96 (gcc 13.3) and e5 (gcc 11.4), and with gcc 13.3 in an Ubuntu 24.04 container on arm64.
 - All checksums of section 6 are the same with the current code.
 
-### 8.12 Conclusion
+### 8.12 Spatial predicates: the algorithm makes the difference, not the language
+
+`bench-relate.sh` compares `relate/` (section 10.3) with GEOS 3.15.1 and with the Rust crate `geo` 0.33.1. All three programs read the same file, and give the same checksum for every row. They take turns: 3 rounds, with 2 warm-up passes and 10 timed passes each. A value is the median. The machines are xeon96, xeon48 and e5, with gcc. Other jobs ran on e5. The Mac is not here: other work used all its processors.
+
+The polygons are stars with random radius. "Prepared" includes the time to prepare: 1,000 calls for each prepared polygon. For `geo`, each row uses the fastest public function: the `Intersects` and `Contains` traits, or else `relate`.
+
+**Time of Zen C ÷ time of GEOS.** Lowest and highest value of the three machines; less than 1 is faster than GEOS.
+
+| Workload | Operation | 10 vertices | 100 vertices | 1,000 vertices | 10,000 vertices |
+|---|---|--:|--:|--:|--:|
+| polygon-polygon | intersects | 0.29 | 0.44 to 0.47 | 0.42 to 0.52 | 0.42 to 0.5 |
+| polygon-polygon | contains | 0.46 to 0.48 | 0.41 to 0.49 | 0.38 to 0.49 | 0.31 to 0.4 |
+| polygon-polygon | touches | 0.28 to 0.29 | 0.24 to 0.47 | 0.41 to 0.51 | 0.45 to 0.5 |
+| polygon-polygon | relate | 0.34 to 0.41 | 0.4 to 0.47 | 0.36 to 0.4 | 0.35 to 0.36 |
+| line-polygon | intersects | 0.31 to 0.34 | 0.49 to 0.54 | 0.44 to 0.54 | 0.38 to 0.62 |
+| line-polygon | crosses | 0.44 to 0.5 | 0.36 to 0.39 | 0.43 to 0.5 | 0.35 to 0.55 |
+| line-polygon | relate | 0.34 to 0.47 | 0.39 to 0.46 | 0.44 to 0.51 | 0.28 to 0.46 |
+| polygon-points | contains | 0.23 to 0.29 | 0.32 to 0.39 | 0.43 to 0.44 | 0.27 to 0.47 |
+| polygon-points prepared | contains | 0.74 to 0.91 | 0.58 to 0.76 | 0.4 to 0.54 | 0.33 to 0.37 |
+| polygon-small | intersects | 0.31 to 0.32 | 0.37 to 0.38 | 0.49 to 0.53 | 0.37 to 0.69 |
+| polygon-small prepared | intersects | 0.72 to 0.74 | 0.57 to 0.72 | 0.36 to 0.42 | 0.19 to 0.23 |
+| polygon-small prepared | contains | 0.91 to 1.1 | 0.77 to 0.86 | 0.66 to 0.67 | 0.39 to 0.62 |
+| polygon-small prepared | relate | 0.4 to 0.44 | 0.44 | 0.43 to 0.49 | 0.28 to 0.47 |
+
+**Time of Zen C ÷ time of Rust `geo`.**
+
+| Workload | Operation | 10 vertices | 100 vertices | 1,000 vertices | 10,000 vertices |
+|---|---|--:|--:|--:|--:|
+| polygon-polygon | intersects | 0.95 to 1.1 | 0.074 to 0.11 | 0.0059 to 0.011 | 0.0011 to 0.003 |
+| polygon-polygon | contains | 0.076 to 0.078 | 0.017 to 0.02 | 0.0065 to 0.0072 | 0.0018 |
+| polygon-polygon | touches | 0.065 to 0.074 | 0.031 to 0.039 | 0.011 to 0.013 | 0.0044 to 0.0047 |
+| polygon-polygon | relate | 0.23 to 0.27 | 0.1 to 0.13 | 0.2 to 0.21 | 0.51 to 0.61 |
+| line-polygon | intersects | 0.91 to 1.9 | 0.14 to 0.15 | 0.013 to 0.025 | 0.0011 to 0.0016 |
+| line-polygon | crosses | 0.23 to 0.27 | 0.082 to 0.097 | 0.088 to 0.1 | 0.13 to 0.15 |
+| line-polygon | relate | 0.34 to 0.4 | 0.14 to 0.17 | 0.21 to 0.23 | 0.58 to 0.71 |
+| polygon-points | contains | 2.3 to 4.8 | 1.7 to 2.9 | 1.5 to 2.1 | 1.5 to 2.1 |
+| polygon-points prepared | contains | 0.093 to 0.097 | 0.1 | 0.13 to 0.14 | 0.081 to 0.086 |
+| polygon-small | intersects | 1.3 to 1.4 | 0.34 to 0.36 | 0.28 to 0.3 | 0.34 to 0.44 |
+| polygon-small prepared | intersects | 0.094 to 0.1 | 0.1 to 0.11 | 0.08 to 0.089 | 0.05 to 0.055 |
+| polygon-small prepared | contains | 0.16 to 0.17 | 0.15 | 0.22 to 0.27 | 0.25 to 0.26 |
+| polygon-small prepared | relate | 0.26 to 0.29 | 0.28 to 0.29 | 0.49 to 0.59 | 0.53 to 0.56 |
+
+- **`relate` is faster than GEOS in all groups but one**, usually 2 to 3 times, with the same results. The one exception is prepared `contains` with 10 vertices on e5, at 1.05.
+- **Rust `geo` is faster for one point in one polygon** (Zen C takes 1.5 to 4.8 times as long), and for some `intersects` calls with 10 vertices. It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
+- **Memory.** For the 48,000 polygons with 10 vertices and 24,000 lines, the peak is 71 MB for Zen C, 45 MB for GEOS and 33 MB for `geo`. Each small `Geom` has four allocations with spare room. For 10,000 vertices it is 59 MB, 74 MB and 29 MB.
+
+**Is Zen C itself faster than C++ or Rust? No.** `bench-relate/kernel/` has one function, the ray-crossing count with the orientation filter, written line by line in the three languages. This is the lowest time of 5 rounds, in ms for 2,000 points and a ring with 10,000 edges:
+
+| | Zen C | C++ | Rust | Rust without bounds checks |
+|---|--:|--:|--:|--:|
+| xeon48, gcc 13.3 | 49.7 | 49.8 | | |
+| xeon48, clang 18 (Rust: LLVM 22) | 40.3 | 40.0 | 40.7 | 40.2 |
+| e5, gcc 11.4 | 39.1 | 40.3 | | |
+| e5, clang (Rust: LLVM 23) | 37.0 | 36.7 | 35.0 | 33.9 |
+
+With the same compiler family, the three languages are within 3 % on xeon48, and within 9 % on e5. The change from gcc to clang makes more difference: 24 % on xeon48. This is as expected: Zen C becomes C, and the same compilers make the machine code. So the speed against GEOS and `geo` comes from the algorithm and the data layout: flat arrays, one scratch memory for all calls, no object for each node, and contacts inside one geometry only where they can change the result.
+
+### 8.13 Conclusion
 
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
@@ -500,6 +557,10 @@ let s = rel_scratch();               // one for each thread, for all calls
 let r = rel_intersects(g, other, s); // 1 true, 0 false, 2 error
 let m: char[16];
 rel_relate(g, other, &m[0], s);      // "0FFFFF212"
+
+let p = rel_prepare(g);              // for many calls with the same g; threads can share p
+r = rel_prepared_op(REL_CONTAINS, p, other, NULL, s);
+rel_prepared_free(p);
 ```
 
 The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its errors. The tests compare each call in both argument orders:
@@ -507,12 +568,13 @@ The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its 
 | Test | Pairs | Equal results | Mismatches |
 |---|--:|--:|--:|
 | GEOS and JTS test files, and hand-written cases | 4,735 | 197,858 | 0 |
-| Random pairs | 80,000,000 | 3,359,960,192 | 0 |
-| Random pairs with NaN and infinity | 40,000,000 | 1,572,026,850 | 0 |
+| Random pairs | 80,000,000 | 3,359,959,492 | 0 |
+| Random pairs with NaN and infinity | 16,000,000 | 628,801,708 | 0 |
+| Large random pairs (30 to 179 vertices in each ring) | 2,000,000 | 83,999,004 | 0 |
 
-The random pairs ran on four Linux machines (`farm.sh 80000000 101` and `farm.sh 40000000 102 --nonfinite`). In 2,570,309 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
+Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
 
-There is one planned difference, in 59,980 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`PLAN.md`](PLAN.md) has the design and the sources. [`tests/parity/known.md`](tests/parity/known.md) has the decisions.
+There is one planned difference, in 49,604 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`PLAN.md`](PLAN.md) has the design and the sources. [`tests/parity/known.md`](tests/parity/known.md) has the decisions.
 
 The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LICENSE-JTS.txt`](relate/LICENSE-JTS.txt)).
 
@@ -686,11 +748,13 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |
 | `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |
+| `bench-relate.sh`, `bench-relate.zc`, `bench-relate/` | Benchmark of the predicates with GEOS and Rust `geo`, and one kernel in three languages (section 8.12). |
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
 | `dist.sh` | Runs one join on more than one machine over `ssh`. |
 | `zenc.json` | Tells `zc` that the GEOS C types are C types. |
-| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. `results-compilers.csv` has the compiler runs of section 8.9. |
+| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` has the join runs of section 8.8. `results-relate-*.csv` and `results-kernel.csv` have the runs of section 8.12. `results-compilers.csv` has the compiler runs of section 8.9. |
 | `docs/summarize.py` | Prints the tables of section 6 from one results file, or the tables of section 7 from four. |
+| `docs/relate_table.py` | Prints the tables of section 8.12. |
 | `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
 | `docs/zc-findings/` | Small programs that show the Zen C compiler problems of section 11. |
 

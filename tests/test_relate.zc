@@ -239,3 +239,42 @@ test "nan_and_infinity" {
     geom_free(x); geom_free(y);
     rel_scratch_free(s);
 }
+
+test "prepared" {
+    let s = rel_scratch();
+    let a = geom_new();
+    geom_begin(a, G_MULTIPOLYGON);
+    add_square(a, 0.0, 0.0, 4.0);
+    add_square(a, 6.0, 0.0, 2.0);
+    geom_end(a);
+    assert(geom_done(a), "valid input");
+    let p = rel_prepare(a);
+    // Points, a line and a square at all places of a grid: the same results as without it.
+    let same = true;
+    for i in 0..20 {
+        for j in 0..12 {
+            let x: f64 = -1.0 + 0.5 * (f64)i;
+            let y: f64 = -1.0 + 0.5 * (f64)j;
+            let l: f64[4] = [x, y, x + 2.0, y + 1.0];
+            let b: Geom*[3] = [shape(G_POINT, 1, &l[0]), shape(G_LINE, 2, &l[0]), geom_new()];
+            add_square(b[2], x, y, 1.0);
+            assert(geom_done(b[2]), "valid input");
+            for k in 0..3 {
+                for op in 0..REL_PATTERN {
+                    let m: char[16];
+                    let n: char[16];
+                    let r = rel_op(op, a, b[k], NULL, s);
+                    rel_matrix(s, &m[0]);
+                    let q = rel_prepared_op(op, p, b[k], NULL, s);
+                    rel_matrix(s, &n[0]);
+                    same = same && r == q && (op != REL_RELATE || strcmp(&m[0], &n[0]) == 0);
+                }
+                geom_free(b[k]);
+            }
+        }
+    }
+    assert(same, "a prepared geometry gives the same results");
+    rel_prepared_free(p);
+    geom_free(a);
+    rel_scratch_free(s);
+}
