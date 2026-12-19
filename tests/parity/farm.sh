@@ -2,14 +2,15 @@
 # Splits one fuzz run over remote Linux machines. Each machine gets its own range of cases,
 # in proportion to its processors, so no case runs twice.
 #
-#   farm.sh N SEED [parity options]
+#   farm.sh N SEED [options of run.sh]
+#   MODE=--primitives farm.sh N SEED
 #
 # HOSTS lists the machines (ssh names). Each needs ~/zenc-geo-bench/zenc-lang with a built
 # zc, and GEOS 3.15.1 in ~/.local/geos-3.15.1. The tree is copied to ~/zenc-geo-bench/zenc-relate.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOSTS=${HOSTS:-xeon192 xeon96 xeon48 e5}
-[ $# -ge 2 ] || { sed -n '2,9p' "$0"; exit 3; }
+[ $# -ge 2 ] || { sed -n '2,10p' "$0"; exit 3; }
 n=$1 seed=$2
 shift 2
 mkdir -p target/farm
@@ -32,7 +33,7 @@ for i in "${!hosts[@]}"; do
 	(
 		rsync -az --exclude .git --exclude target --exclude data ./ "$h:zenc-geo-bench/zenc-relate/"
 		ssh "$h" "G=\$HOME/.local/geos-3.15.1; export PATH=\$G/bin:\$PATH LD_LIBRARY_PATH=\$G/lib ZC=\$HOME/zenc-geo-bench/zenc-lang/zc
-			cd ~/zenc-geo-bench/zenc-relate && tests/parity/run.sh --fuzz $((to - from)) --from $from --seed $seed $*"
+			cd ~/zenc-geo-bench/zenc-relate && tests/parity/run.sh ${MODE:---fuzz} $((to - from)) --from $from --seed $seed $*"
 	) > "target/farm/$h.log" 2>&1 &
 	pids+=($!)
 	from=$to

@@ -1,0 +1,53 @@
+// relate/robust: orientation, segment intersection and ring tests with known answers.
+// tests/parity/run.sh --primitives compares the same functions with GEOS.
+
+import "../relate/robust.zc"
+
+fn p(x: f64, y: f64) -> Pt { return Pt { x: x, y: y }; }
+
+test "orientation_signs" {
+    assert(orient(p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)) == 1, "left of the segment");
+    assert(orient(p(0.0, 0.0), p(1.0, 0.0), p(0.0, -1.0)) == -1, "right of the segment");
+    assert(orient(p(0.0, 0.0), p(3.0, 3.0), p(7.0, 7.0)) == 0, "collinear");
+}
+
+test "orientation_needs_more_than_double" {
+    // One unit in the last place off the diagonal: plain doubles give 0 here.
+    let a = p(12.0, 12.0);
+    let b = p(24.0, 24.0);
+    assert(orient(a, b, p(0.5, nextafter(0.5, 1.0))) == 1, "above the diagonal");
+    assert(orient(a, b, p(0.5, nextafter(0.5, 0.0))) == -1, "below the diagonal");
+}
+
+test "nan_and_infinity_are_errors_for_the_third_point_only" {
+    g_rel_fail = false;
+    orient(p((f64)NAN, 0.0), p(1.0, 1.0), p(2.0, 2.0));
+    assert(!g_rel_fail, "the first point is not checked");
+    orient(p(0.0, 0.0), p(1.0, 1.0), p((f64)INFINITY, 2.0));
+    assert(g_rel_fail, "an infinite third point is an error");
+    g_rel_fail = false;
+}
+
+test "segments" {
+    let h = seg_hit(p(0.0, 0.0), p(2.0, 2.0), p(0.0, 2.0), p(2.0, 0.0));
+    assert(h.n == 1 && h.proper && h.a.x == 1.0 && h.a.y == 1.0, "proper crossing at (1, 1)");
+    h = seg_hit(p(0.0, 0.0), p(2.0, 0.0), p(1.0, 0.0), p(1.0, 5.0));
+    assert(h.n == 1 && !h.proper && h.a.x == 1.0 && h.a.y == 0.0, "an end point on the other segment");
+    h = seg_hit(p(0.0, 0.0), p(4.0, 0.0), p(2.0, 0.0), p(6.0, 0.0));
+    assert(h.n == 2 && h.a.x == 2.0 && h.b.x == 4.0, "collinear overlap from 2 to 4");
+    h = seg_hit(p(0.0, 0.0), p(4.0, 0.0), p(4.0, 0.0), p(6.0, 0.0));
+    assert(h.n == 1 && !h.proper && h.a.x == 4.0, "collinear contact in one point");
+    h = seg_hit(p(0.0, 0.0), p(1.0, 1.0), p(3.0, 0.0), p(0.0, 3.1));
+    assert(h.n == 0, "boxes meet, segments do not");
+}
+
+test "ring_direction_and_location" {
+    let xs: f64[5] = [0.0, 2.0, 2.0, 0.0, 0.0];
+    let ys: f64[5] = [0.0, 0.0, 2.0, 2.0, 0.0];
+    assert(ring_ccw(&xs[0], &ys[0], 5), "counter-clockwise square");
+    assert(!ring_ccw(&ys[0], &xs[0], 5), "clockwise square");
+    assert(locate_in_ring(p(1.0, 1.0), &xs[0], &ys[0], 5) == LOC_INTERIOR, "inside");
+    assert(locate_in_ring(p(2.0, 1.0), &xs[0], &ys[0], 5) == LOC_BOUNDARY, "on an edge");
+    assert(locate_in_ring(p(0.0, 0.0), &xs[0], &ys[0], 5) == LOC_BOUNDARY, "on a vertex");
+    assert(locate_in_ring(p(-1.0, 0.0), &xs[0], &ys[0], 5) == LOC_EXTERIOR, "outside, level with an edge");
+}

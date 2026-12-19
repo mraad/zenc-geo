@@ -1,6 +1,7 @@
 // Compares the relate engine with GEOS, call by call (PLAN.md, section 5).
 //
 //     parity [--as native|geos|planted] [--show N] <cases file>
+//     parity --primitives N --seed S [--from I]
 //     parity [--as ...] --fuzz N --seed S [--from I] [--nonfinite] [--dump FILE]
 //
 // Each case runs in a child process. If a call crashes, the parent records CRASH for that
@@ -10,6 +11,7 @@
 
 import "oracle.zc"
 import "fuzz.zc"
+import "primitives.zc"
 
 include <unistd.h>
 include <signal.h>
@@ -474,6 +476,7 @@ fn main(argc: int, argv: char**) -> int {
     }
     let file: char* = NULL;
     let n: usize = 0;
+    let prims = false;
     let i = 1;
     while (i < argc) {
         let arg = argv[i];
@@ -487,6 +490,7 @@ fn main(argc: int, argv: char**) -> int {
             else if (strcmp(val, "native") != 0) { fprintf(stderr, "parity: unknown --as %s\n", val); return 3; }
         }
         else if (strcmp(arg, "--fuzz") == 0) { n = (usize)strtoull(val, NULL, 10); }
+        else if (strcmp(arg, "--primitives") == 0) { prims = true; n = (usize)strtoull(val, NULL, 10); }
         else if (strcmp(arg, "--seed") == 0) { g_seed = (u64)strtoull(val, NULL, 10); }
         else if (strcmp(arg, "--from") == 0) { g_from = (u64)strtoull(val, NULL, 10); }
         else if (strcmp(arg, "--dump") == 0) {
@@ -497,6 +501,7 @@ fn main(argc: int, argv: char**) -> int {
         else { fprintf(stderr, "parity: unknown option %s\n", arg); return 3; }
         i += 2;
     }
+    if (prims) { return primitives(n, g_seed, g_from, g_show); }
     if (file != NULL) { read_cases(file); n = g_ncases; }
     if (n == 0) { fprintf(stderr, "parity: give a cases file or --fuzz N\n"); return 3; }
 

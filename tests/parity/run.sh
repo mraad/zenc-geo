@@ -3,6 +3,8 @@
 #
 #   run.sh --self-test              checks the harness: GEOS against GEOS, and planted errors
 #   run.sh --suite                  GEOS and JTS test files, and cases/*.txt
+#   run.sh --primitives N [--seed S] [--from I]
+#                                   orientation, segments and rings, compared bit for bit
 #   run.sh --fuzz N [--seed S] [--from I]
 #                                   random pairs from case I on, split over the processors
 #
@@ -18,7 +20,7 @@ mode=""; n=0; seed=1; base=0; opts=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--self-test | --suite) mode=$1 ;;
-	--fuzz) mode=$1; n=$2; shift ;;
+	--fuzz | --primitives) mode=$1; n=$2; shift ;;
 	--seed) seed=$2; shift ;;
 	--from) base=$2; shift ;;
 	--nonfinite) opts+=("$1") ;;
@@ -27,7 +29,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ -n "$mode" ] || { sed -n '2,9p' "$0"; exit 3; }
+[ -n "$mode" ] || { sed -n '2,11p' "$0"; exit 3; }
 
 mkdir -p target
 "$ZC" build tests/parity/parity.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o "$P"
@@ -52,7 +54,8 @@ suite() {
 
 # fuzz <total> <seed> [options]: blocks of cases, one process each; prints the added counts.
 fuzz() {
-	local total=$1 s=$2 jobs block rc=0
+	local total=$1 s=$2 jobs block rc=0 mode_flag=--fuzz
+	[ "$mode" != --primitives ] || mode_flag=--primitives
 	shift 2
 	jobs=$(getconf _NPROCESSORS_ONLN)
 	block=$((total / (jobs * 8) + 1))
@@ -60,9 +63,9 @@ fuzz() {
 	seq 0 $(((total - 1) / block)) | xargs -P "$jobs" -I{} sh -c '
 		from=$(($1 * $2)); left=$(($3 - from))
 		[ "$left" -lt "$2" ] || left=$2
-		i=$1; logs=$4; bin=$5; seed=$6; base=$7; shift 7
-		"$bin" --fuzz "$left" --seed "$seed" --from "$((base + from))" "$@" > "$logs/$(printf %06d "$i")"' \
-		sh {} "$block" "$total" "$logs" "$P" "$s" "$base" "$@" || rc=1
+		i=$1; logs=$4; bin=$5; seed=$6; base=$7; kind=$8; shift 8
+		"$bin" "$kind" "$left" --seed "$seed" --from "$((base + from))" "$@" > "$logs/$(printf %06d "$i")"' \
+		sh {} "$block" "$total" "$logs" "$P" "$s" "$base" "$mode_flag" "$@" || rc=1
 	cat "$logs"/* | grep -v '^cases ' | head -200 || true
 	cat "$logs"/* | awk '/^cases /{for(i=1;i<NF;i+=2) if($i!="hash"){if(!($i in v))k[++m]=$i; v[$i]+=$(i+1)} else h=h $(i+1)}
 		END{for(i=1;i<=m;i++) printf "%s %d  ",k[i],v[k[i]]; print ""; print h > "'"$logs"'/hash"}'
@@ -79,7 +82,7 @@ case $mode in
 	cat target/suite.txt tests/parity/cases/*.txt > target/cases.txt
 	"$P" ${opts[@]+"${opts[@]}"} target/cases.txt
 	;;
---fuzz)
+--fuzz | --primitives)
 	fuzz "$n" "$seed" ${opts[@]+"${opts[@]}"}
 	;;
 --self-test)

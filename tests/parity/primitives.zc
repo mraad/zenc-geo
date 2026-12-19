@@ -1,0 +1,97 @@
+// Compares the functions of relate/robust.zc with the same GEOS functions, bit for bit.
+
+import "oracle.zc"
+import "fuzz.zc"
+import "../../relate/robust.zc"
+
+fn same_bits(a: f64, b: f64) -> bool {
+    return memcmp(&a, &b, sizeof(f64)) == 0;
+}
+
+/// A point near the line through a and b: on it up to rounding, or a few units off.
+fn near_line(g: Gen*, a: Pt, b: Pt) -> Pt {
+    let t = (f64)(pick(g, 41) - 8) / (f64)(1 + pick(g, 30));
+    let q = Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    let k = pick(g, 4);
+    if (k == 0 || k == 2) { q.x = nudge(g, q.x); }
+    if (k == 1 || k == 2) { q.y = nudge(g, q.y); }
+    return q;
+}
+
+fn lattice(g: Gen*) -> Pt {
+    let q = Pt { x: 0.0, y: 0.0 };
+    let i = pick(g, g.size);
+    let j = pick(g, g.size);
+    map_xy(g, i, j, &q.x, &q.y);
+    return q;
+}
+
+fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
+    let ctx = geos_init();
+    let bad: usize = 0;
+    let near: usize = 0;     // orientations that the filter does not decide
+    let hits: usize = 0;
+    let proper: usize = 0;
+    for i in 0..n {
+        let g = Gen { s: seed * 0xD1342543DE82EF95 + (from + (u64)i) * 0x2545F4914F6CDD1D, map: 0, size: 0, other: NULL, nonfinite: false };
+        g.map = pick(&g, 12);
+        g.size = 3 + pick(&g, 12);
+        g.nonfinite = pick(&g, 50) == 0;
+        let a = lattice(&g);
+        let b = lattice(&g);
+        let c: Pt = pick(&g, 4) == 0 ? lattice(&g) : near_line(&g, a, b);
+        let d: Pt = pick(&g, 2) == 0 ? lattice(&g) : near_line(&g, a, b);
+
+        g_rel_fail = false;
+        let o = orient(a, b, c);
+        if (g_rel_fail) { o = 2; }
+        let w: int = GEOSOrientationIndex_r(ctx, a.x, a.y, b.x, b.y, c.x, c.y);
+        let l: f64 = (a.x - c.x) * (b.y - c.y);
+        let r: f64 = (a.y - c.y) * (b.x - c.x);
+        if (!(fabs(l - r) >= fabs(l + r) * 3.3306690621773724e-16)) { near += 1; }
+        let ok = o == w;
+
+        g_rel_fail = false;
+        let h = seg_hit(a, b, c, d);
+        let x = 0.0;
+        let y = 0.0;
+        let k: int = GEOSSegmentIntersection_r(ctx, a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, &x, &y);
+        let mine = g_rel_fail ? 0 : (h.n == 0 ? -1 : 1);
+        ok = ok && mine == k && (k != 1 || (same_bits(h.a.x, x) && same_bits(h.a.y, y)));
+        if (k == 1) { hits += 1; }
+        if (h.proper) { proper += 1; }
+
+        // A ring of 3 to 6 vertices from the same points.
+        let xs: f64[8];
+        let ys: f64[8];
+        let m = 3 + pick(&g, 4);
+        for v in 0..m {
+            let q: Pt = v == 0 ? a : (v == 1 ? b : (v == 2 ? c : (v == 3 ? d : lattice(&g))));
+            xs[v] = q.x;
+            ys[v] = q.y;
+        }
+        xs[m] = xs[0];
+        ys[m] = ys[0];
+        let cs: GEOSCoordSequence* = GEOSCoordSeq_create_r(ctx, (c_uint)(m + 1), 2);
+        for v in 0..m + 1 { GEOSCoordSeq_setXY_r(ctx, cs, (c_uint)v, xs[v], ys[v]); }
+        let want: char = (char)0;
+        let got_ok: int = GEOSCoordSeq_isCCW_r(ctx, cs, &want);
+        GEOSCoordSeq_destroy_r(ctx, cs);
+        g_rel_fail = false;
+        let ccw = ring_ccw(&xs[0], &ys[0], (usize)(m + 1));
+        ok = ok && (got_ok == 0) == g_rel_fail && (g_rel_fail || ccw == (want == (char)1));
+
+        if (!ok) {
+            bad += 1;
+            if (bad <= (usize)show) {
+                printf("MISMATCH primitives --seed %lu --from %lu: orientation %d GEOS %d, segments %d GEOS %d\n"
+                    , (c_ulong)seed, (c_ulong)(from + (u64)i), o, w, mine, k);
+                printf("    %a %a  %a %a  %a %a  %a %a\n    ours %a %a  GEOS %a %a\n", a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, h.a.x, h.a.y, x, y);
+            }
+        }
+    }
+    g_rel_fail = false;
+    geos_finish(ctx);
+    printf("cases %zu  mismatch %zu  near %zu  hits %zu  proper %zu\n", n, bad, near, hits, proper);
+    return bad == 0 ? 0 : 1;
+}

@@ -209,7 +209,7 @@ tests/parity/farm.sh 10000000 1              # the same, split over the Linux ma
 - **Risk → fallback:** `cflags` fails from an imported file → pass the flag in the build scripts. `f64x2` fails → plain loops that the C compiler can vectorize.
 - **Commit:** `relate: add the GEOS parity harness and compiler probes`
 
-### [ ] Phase 2: robust arithmetic
+### [x] Phase 2: robust arithmetic
 - **Goal:** orientation, segment intersection, point on segment, point in ring, ring direction.
 - **Files:** `relate/robust.zc`, `tests/test_robust.zc`, `tests/parity/parity.zc`.
 - **Algorithm:** filter of Ozaki et al. plus double-double, as in [CGAlgorithmsDD](https://github.com/libgeos/geos/blob/3.15.1/src/algorithm/CGAlgorithmsDD.cpp) and [LineIntersector](https://github.com/libgeos/geos/blob/3.15.1/include/geos/algorithm/LineIntersector.h).

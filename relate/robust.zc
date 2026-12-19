@@ -1,0 +1,321 @@
+// Arithmetic of the relate engine: orientation, segment intersection, ring direction and
+// ray crossing. Every result must have the same bits as in GEOS 3.15.1, so the order of the
+// floating-point operations matters and no operation may be fused or reordered.
+//
+// The algorithms come from the JTS Topology Suite: CGAlgorithmsDD, DD, RobustLineIntersector,
+// Orientation, RayCrossingCounter and Distance (Copyright (c) Martin Davis, Vivid Solutions
+// and others, used under the Eclipse Distribution License 1.0; see relate/LICENSE-JTS.txt).
+// Double-double numbers are not exact. An exact predicate (Shewchuk) would be more correct
+// and would give other results than GEOS on near-degenerate input.
+
+include <math.h>
+include <float.h>
+
+raw {
+    // zc ignores `//> cflags:` in an imported file. First clang, then gcc.
+    #if defined(__clang__)
+    #pragma STDC FP_CONTRACT OFF
+    #elif defined(__GNUC__)
+    #pragma GCC optimize("fp-contract=off")
+    #endif
+    #if defined(__FAST_MATH__)
+    #error "relate needs strict floating-point arithmetic"
+    #endif
+}
+
+/// Set when an operation fails as in GEOS, where it throws. The engine checks it after each
+/// step and then returns an error, so the value that the operation returned is not used.
+@thread_local static let g_rel_fail: bool = false;
+
+struct Pt {
+    x: f64;
+    y: f64;
+}
+
+fn pt_eq(a: Pt, b: Pt) -> bool {
+    return a.x == b.x && a.y == b.y;
+}
+
+// Double-double: the unevaluated sum hi + lo, about 32 decimal digits.
+struct DD {
+    hi: f64;
+    lo: f64;
+}
+
+def DD_SPLIT: f64 = 134217729.0;   // 2^27 + 1
+
+fn dd(x: f64) -> DD {
+    return DD { hi: x, lo: 0.0 };
+}
+
+fn dd_add(a: DD, b: DD) -> DD {
+    let S: f64 = a.hi + b.hi;
+    let T: f64 = a.lo + b.lo;
+    let e: f64 = S - a.hi;
+    let f: f64 = T - a.lo;
+    let s: f64 = S - e;
+    let t: f64 = T - f;
+    s = (b.hi - e) + (a.hi - s);
+    t = (b.lo - f) + (a.lo - t);
+    e = s + T;
+    let H: f64 = S + e;
+    let h: f64 = e + (S - H);
+    e = t + h;
+    let hi: f64 = H + e;
+    return DD { hi: hi, lo: e + (H - hi) };
+}
+
+fn dd_sub(a: DD, b: DD) -> DD {
+    return dd_add(a, DD { hi: -1.0 * b.hi, lo: -1.0 * b.lo });
+}
+
+fn dd_mul(a: DD, b: DD) -> DD {
+    let C: f64 = DD_SPLIT * a.hi;
+    let hx: f64 = C - a.hi;
+    let c: f64 = DD_SPLIT * b.hi;
+    hx = C - hx;
+    let tx: f64 = a.hi - hx;
+    let hy: f64 = c - b.hi;
+    C = a.hi * b.hi;
+    hy = c - hy;
+    let ty: f64 = b.hi - hy;
+    c = ((((hx * hy - C) + hx * ty) + tx * hy) + tx * ty) + (a.hi * b.lo + a.lo * b.hi);
+    let hi: f64 = C + c;
+    hx = C - hi;
+    return DD { hi: hi, lo: c + hx };
+}
+
+fn dd_div(a: DD, b: DD) -> DD {
+    let C: f64 = a.hi / b.hi;
+    let c: f64 = DD_SPLIT * C;
+    let hc: f64 = c - C;
+    let u: f64 = DD_SPLIT * b.hi;
+    hc = c - hc;
+    let tc: f64 = C - hc;
+    let hy: f64 = u - b.hi;
+    let U: f64 = C * b.hi;
+    hy = u - hy;
+    let ty: f64 = b.hi - hy;
+    u = (((hc * hy - U) + hc * ty) + tc * hy) + tc * ty;
+    c = ((((a.hi - U) - u) + a.lo) - C * b.lo) / b.hi;
+    u = C + c;
+    return DD { hi: u, lo: (C - u) + c };
+}
+
+/// Side of `q` as seen along a->b, in double-double arithmetic.
+@noinline
+fn orient_dd(a: Pt, b: Pt, q: Pt) -> int {
+    let dx1 = dd_add(dd(b.x), dd(-a.x));
+    let dy1 = dd_add(dd(b.y), dd(-a.y));
+    let dx2 = dd_add(dd(q.x), dd(-b.x));
+    let dy2 = dd_add(dd(q.y), dd(-b.y));
+    let d = dd_sub(dd_mul(dx1, dy2), dd_mul(dy1, dx2));
+    if (d.hi < 0.0 || (d.hi == 0.0 && d.lo < 0.0)) { return -1; }
+    if (d.hi > 0.0 || (d.hi == 0.0 && d.lo > 0.0)) { return 1; }
+    return 0;
+}
+
+/// 1 if q is left of a->b, -1 if it is right, 0 if the three are collinear. A NaN or
+/// infinite q is an error; a and b are not checked, as in GEOS.
+fn orient(a: Pt, b: Pt, q: Pt) -> int {
+    if (!isfinite(q.x) || !isfinite(q.y)) {
+        g_rel_fail = true;
+        return 0;
+    }
+    // Filter of Ozaki et al. 2016: a determinant above the error bound has the right sign.
+    let l: f64 = (a.x - q.x) * (b.y - q.y);
+    let r: f64 = (a.y - q.y) * (b.x - q.x);
+    let det: f64 = l - r;
+    if (fabs(det) >= fabs(l + r) * 3.3306690621773724e-16) {
+        return det > 0.0 ? 1 : (det < 0.0 ? -1 : 0);
+    }
+    return orient_dd(a, b, q);
+}
+
+/// True if q is in the box of a and b.
+fn in_box(a: Pt, b: Pt, q: Pt) -> bool {
+    return q.x >= (a.x < b.x ? a.x : b.x) && q.x <= (a.x > b.x ? a.x : b.x)
+        && q.y >= (a.y < b.y ? a.y : b.y) && q.y <= (a.y > b.y ? a.y : b.y);
+}
+
+// std::min and std::max: with a NaN the result is the first argument.
+fn min_of(a: f64, b: f64) -> f64 {
+    return b < a ? b : a;
+}
+
+fn max_of(a: f64, b: f64) -> f64 {
+    return a < b ? b : a;
+}
+
+/// True if the boxes of two segments meet.
+fn boxes_meet(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> bool {
+    return !(min_of(p1.x, p2.x) > max_of(q1.x, q2.x) || max_of(p1.x, p2.x) < min_of(q1.x, q2.x)
+        || min_of(p1.y, p2.y) > max_of(q1.y, q2.y) || max_of(p1.y, p2.y) < min_of(q1.y, q2.y));
+}
+
+fn on_segment(q: Pt, a: Pt, b: Pt) -> bool {
+    if (!in_box(a, b, q)) { return false; }
+    if (pt_eq(q, a)) { return true; }
+    return orient(a, b, q) == 0;
+}
+
+fn pt_dist(a: Pt, b: Pt) -> f64 {
+    let dx: f64 = a.x - b.x;
+    let dy: f64 = a.y - b.y;
+    return sqrt(dx * dx + dy * dy);
+}
+
+fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
+    if (pt_eq(a, b)) { return pt_dist(p, a); }
+    let len2: f64 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y);
+    let r: f64 = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / len2;
+    if (r <= 0.0) { return pt_dist(p, a); }
+    if (r >= 1.0) { return pt_dist(p, b); }
+    let s: f64 = ((a.y - p.y) * (b.x - a.x) - (a.x - p.x) * (b.y - a.y)) / len2;
+    return fabs(s) * sqrt(len2);
+}
+
+/// The end point that is nearest to the other segment; the first one wins a tie.
+fn nearest_end(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
+    let best = p1;
+    let min: f64 = seg_dist(p1, q1, q2);
+    let d: f64 = seg_dist(p2, q1, q2);
+    if (d < min) { min = d; best = p2; }
+    d = seg_dist(q1, p1, p2);
+    if (d < min) { min = d; best = q1; }
+    d = seg_dist(q2, p1, p2);
+    if (d < min) { best = q2; }
+    return best;
+}
+
+/// The rounded crossing point of two segments that cross in their interiors.
+@noinline
+fn crossing_point(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
+    let px = dd_sub(dd(p1.y), dd(p2.y));
+    let py = dd_sub(dd(p2.x), dd(p1.x));
+    let pw = dd_sub(dd_mul(dd(p1.x), dd(p2.y)), dd_mul(dd(p2.x), dd(p1.y)));
+    let qx = dd_sub(dd(q1.y), dd(q2.y));
+    let qy = dd_sub(dd(q2.x), dd(q1.x));
+    let qw = dd_sub(dd_mul(dd(q1.x), dd(q2.y)), dd_mul(dd(q2.x), dd(q1.y)));
+    let x = dd_sub(dd_mul(py, qw), dd_mul(qy, pw));
+    let y = dd_sub(dd_mul(qx, pw), dd_mul(px, qw));
+    let w = dd_sub(dd_mul(px, qy), dd_mul(qx, py));
+    if (!(w.hi == 0.0 && w.lo == 0.0)) {
+        let xw = dd_div(x, w);
+        let yw = dd_div(y, w);
+        let c = Pt { x: xw.hi + xw.lo, y: yw.hi + yw.lo };
+        if (in_box(p1, p2, c) && in_box(q1, q2, c)) { return c; }
+    }
+    return nearest_end(p1, p2, q1, q2);
+}
+
+struct Hit {
+    n: int;          // 0 no contact, 1 one point, 2 a common part from a to b
+    proper: bool;    // the interiors cross at a
+    a: Pt;
+    b: Pt;
+}
+
+fn collinear_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
+    let q1p = in_box(p1, p2, q1);
+    let q2p = in_box(p1, p2, q2);
+    let p1q = in_box(q1, q2, p1);
+    let p2q = in_box(q1, q2, p2);
+    if (q1p && q2p) { return Hit { n: 2, proper: false, a: q1, b: q2 }; }
+    if (p1q && p2q) { return Hit { n: 2, proper: false, a: p1, b: p2 }; }
+    if (q1p && p1q) { return Hit { n: pt_eq(q1, p1) && !q2p && !p2q ? 1 : 2, proper: false, a: q1, b: p1 }; }
+    if (q1p && p2q) { return Hit { n: pt_eq(q1, p2) && !q2p && !p1q ? 1 : 2, proper: false, a: q1, b: p2 }; }
+    if (q2p && p1q) { return Hit { n: pt_eq(q2, p1) && !q1p && !p2q ? 1 : 2, proper: false, a: q2, b: p1 }; }
+    if (q2p && p2q) { return Hit { n: pt_eq(q2, p2) && !q1p && !p1q ? 1 : 2, proper: false, a: q2, b: p2 }; }
+    return Hit { n: 0, proper: false, a: p1, b: p1 };
+}
+
+fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
+    let none = Hit { n: 0, proper: false, a: p1, b: p1 };
+    if (!boxes_meet(p1, p2, q1, q2)) { return none; }
+    let pq1 = orient(p1, p2, q1);
+    let pq2 = orient(p1, p2, q2);
+    if (pq1 * pq2 > 0) { return none; }
+    let qp1 = orient(q1, q2, p1);
+    let qp2 = orient(q1, q2, p2);
+    if (qp1 * qp2 > 0) { return none; }
+    if (pq1 == 0 && pq2 == 0 && qp1 == 0 && qp2 == 0) { return collinear_hit(p1, p2, q1, q2); }
+    if (pq1 != 0 && pq2 != 0 && qp1 != 0 && qp2 != 0) {
+        return Hit { n: 1, proper: true, a: crossing_point(p1, p2, q1, q2), b: p1 };
+    }
+    // An end point is on the other segment. Equal end points come first: an orientation can
+    // be zero for a point that is only very near.
+    let p = p2;
+    if (pt_eq(p1, q1) || pt_eq(p1, q2)) { p = p1; }
+    else if (pt_eq(p2, q1) || pt_eq(p2, q2)) { p = p2; }
+    else if (pq1 == 0) { p = q1; }
+    else if (pq2 == 0) { p = q2; }
+    else if (qp1 == 0) { p = p1; }
+    return Hit { n: 1, proper: false, a: p, b: p };
+}
+
+/// True if the closed ring of n points turns counter-clockwise. Flat rings give false.
+fn ring_ccw(xs: f64*, ys: f64*, n: usize) -> bool {
+    if (n < 4) { return false; }
+    let m = n - 1;
+    // The last rising segment that reaches the highest y, then the next falling one.
+    let hi: usize = 0;
+    let hy: f64 = ys[0];
+    let prev: f64 = ys[0];
+    for i in 1..m + 1 {
+        let y: f64 = ys[i];
+        if (y > prev && y >= hy) { hi = i; hy = y; }
+        prev = y;
+    }
+    if (hi == 0) { return false; }
+    let low = hi;
+    while (true) {
+        low = (low + 1) % m;
+        if (low == hi || ys[low] != hy) { break; }
+    }
+    let up = Pt { x: xs[hi], y: ys[hi] };
+    let up_low = Pt { x: xs[hi - 1], y: ys[hi - 1] };
+    let down_low = Pt { x: xs[low], y: ys[low] };
+    let k = low > 0 ? low - 1 : m - 1;
+    let down = Pt { x: xs[k], y: ys[k] };
+    if (pt_eq(up, down)) {
+        if (pt_eq(up_low, up) || pt_eq(down_low, up) || pt_eq(up_low, down_low)) { return false; }
+        return orient(up_low, up, down_low) == 1;
+    }
+    return down.x - up.x < 0.0;
+}
+
+// Locations, and the row and column order of the DE-9IM matrix.
+def LOC_INTERIOR: int = 0;
+def LOC_BOUNDARY: int = 1;
+def LOC_EXTERIOR: int = 2;
+
+/// One step of the ray-crossing count for a ray from q to the right: 1 for a crossing,
+/// 0 for none, -1 if q is on the segment.
+fn ray_step(q: Pt, a: Pt, b: Pt) -> int {
+    if (a.x < q.x && b.x < q.x) { return 0; }
+    if (q.x == b.x && q.y == b.y) { return -1; }
+    if (a.y == q.y && b.y == q.y) {
+        let lo: f64 = a.x > b.x ? b.x : a.x;
+        let hi: f64 = a.x > b.x ? a.x : b.x;
+        return q.x >= lo && q.x <= hi ? -1 : 0;
+    }
+    if ((a.y > q.y && b.y <= q.y) || (b.y > q.y && a.y <= q.y)) {
+        let s = orient(a, b, q);
+        if (s == 0) { return -1; }
+        if (b.y < a.y) { s = -s; }
+        return s > 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+/// Location of q relative to the area inside a closed ring of n points.
+fn locate_in_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
+    let odd = 0;
+    for i in 1..n {
+        let s = ray_step(q, Pt { x: xs[i - 1], y: ys[i - 1] }, Pt { x: xs[i], y: ys[i] });
+        if (s < 0) { return LOC_BOUNDARY; }
+        odd = odd ^ s;
+    }
+    return odd == 1 ? LOC_INTERIOR : LOC_EXTERIOR;
+}
