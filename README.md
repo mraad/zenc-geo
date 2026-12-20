@@ -2,6 +2,8 @@
 
 > **This is an experiment.** It is not a library for production use. It adds the Zen C language to the [hare-geo](https://github.com/mraad/hare-geo) experiment: how fast is 2D geometry code in Zen C, compared with Rust and with GEOS? The results apply to four machines and one synthetic data set.
 
+To use the code in a program, start with the [examples](#127-run-the-examples).
+
 ## 1. Summary
 
 This project compares four implementations of the same geometry operations:
@@ -560,7 +562,7 @@ Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It 
 5. Without crossings, a point-in-polygon test gives within, contains or disjoint. If the boundaries only meet, each edge is cut at its contacts. The side of each piece then gives touches, within or contains.
 6. If the boundaries meet and the interiors cross, the result is `Err`. The caller decides.
 
-The function returns the area and the relation. It uses one scratch buffer that grows and is used again, so a join makes no allocation for each pair.
+The function returns the area and the relation. It uses one scratch buffer that grows and is used again, so a join makes no allocation for each pair. See [`examples/intersection.zc`](examples/intersection.zc).
 
 ### 10.2 Buffer
 
@@ -578,7 +580,7 @@ A negative distance can remove the polygon. Then the result has area 0 and no ri
 - The distance is larger than the inradius of a triangle.
 - The ring has fewer than 9 points, and no point of its curve is at the buffer distance from the ring.
 
-The function returns the area and the number of rings. The rings are in the scratch buffers. A distance of 0, NaN or infinity gives `Err`.
+The function returns the area and the number of rings. The rings are in the scratch buffers. A distance of 0, NaN or infinity gives `Err`. See [`examples/buffer_zone.zc`](examples/buffer_zone.zc).
 
 ### 10.3 Spatial predicates
 
@@ -604,7 +606,7 @@ r = rel_prepared_op(REL_CONTAINS, p, other, NULL, s);
 rel_prepared_free(p);
 ```
 
-`relate/batch.zc` runs many pairs on threads. `out[i]` is the result for `as[i]` and `bs[i]`, and is the same for every number of threads. The last argument is the largest number of threads; small batches use fewer.
+[`examples/predicates.zc`](examples/predicates.zc) is a full program. `relate/batch.zc` runs many pairs on threads, as in [`examples/geofence.zc`](examples/geofence.zc). `out[i]` is the result for `as[i]` and `bs[i]`, and is the same for every number of threads. The last argument is the largest number of threads; small batches use fewer.
 
 ```zc
 import "relate/batch.zc"
@@ -726,7 +728,7 @@ The links go to the reports in the older repository, which have a small program 
    ```
 
 3. Make sure that each test file ends with `0 test(s) failed`.
-4. Make sure that the last line starts with `join: geos, native and raster agree`. This test needs `python3`.
+4. Make sure that the last two lines start with `examples: 6 programs give the expected output` and `join: geos, native and raster agree`. The join test needs `python3`.
 
 ### 12.5 Run the benchmark
 
@@ -774,6 +776,49 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 
 `dist.sh` compares the SHA-256 of the file on all machines, and stops if one is different. To run one join on more than one machine, see `dist.sh` and `docs/index.html`, section 6.
 
+### 12.7 Run the examples
+
+The folder `examples/` has six small programs. Each uses shapes with an answer that you can calculate by hand.
+
+| Program | What it shows | Needs GEOS |
+|---|---|---|
+| [`measure.zc`](examples/measure.zc) | Reads a polygon from WKB. Gives the area, the centroid, the hull area, and point in polygon. | No |
+| [`intersection.zc`](examples/intersection.zc) | Gives the relation, the common area and the result ring of two simple polygons. Shows an input that gives an error. | No |
+| [`buffer_zone.zc`](examples/buffer_zone.zc) | Makes a buffer with a positive and a negative distance. One polygon becomes two, then none. | No |
+| [`predicates.zc`](examples/predicates.zc) | Makes a polygon with a hole. Compares it with points, lines and a polygon: the predicates, the DE-9IM matrix and a pattern. | No |
+| [`geofence.zc`](examples/geofence.zc) | Finds which of 10,000 positions are in a zone, with a prepared geometry and threads. | No |
+| [`geos_wkt.zc`](examples/geos_wkt.zc) | Calls GEOS: WKT input and output, an intersection, and an error message. | Yes |
+
+1. Go to the `zenc-geo` directory.
+2. Run a program. These commands need only `zc` and a C compiler:
+
+   ```sh
+   mkdir -p target
+   ../zenc/zc run examples/predicates.zc -q -o target/predicates
+   ```
+
+   The output is:
+
+   ```text
+   tree: 0F2FF1FF2 contains covers
+   duck: FF2FF10F2 disjoint
+   shore: FF2101FF2 covers touches
+   path: 1F20F1102 crosses
+   plot: FF2F11212 touches
+   plot: next to the park
+   open ring: a ring is not closed
+   ```
+
+3. Run the program that needs GEOS:
+
+   ```sh
+   ../zenc/zc run examples/geos_wkt.zc -q -o target/geos_wkt $(geos-config --cflags) $(geos-config --clibs)
+   ```
+
+[`examples/expected.txt`](examples/expected.txt) has the output of all programs. `tests/test_examples.sh` compares the programs with it.
+
+To use a module in your own program, import it with the path from your file: `import "../zenc-geo/relate/relate.zc"`. Do not import `relate/` and `overlay.zc` or `buffer.zc` in one program (section 14).
+
 ## 13. Project layout
 
 | Path | Contents |
@@ -793,6 +838,8 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 random intersection pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates). |
 | `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
 | `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
+| `examples/` | Six small programs that show how to use the modules (section 12.7), and their output. |
+| `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |
 | `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |

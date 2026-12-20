@@ -1,0 +1,81 @@
+// Examine how geometries relate: the predicates, the DE-9IM matrix and a pattern.
+//
+// The park is a 10 x 10 square. Its lake is a hole of 2 x 2 in the middle.
+
+import "std/io.zc"
+import "../relate/relate.zc"
+
+fn add_ring(g: Geom*, xy: f64*, n: usize) {
+    geom_ring(g);
+    for i in 0..n { geom_xy(g, xy[2 * i], xy[2 * i + 1]); }
+}
+
+/// A point, a line or a polygon without holes, from n points.
+fn shape(kind: int, xy: f64*, n: usize) -> Geom* {
+    let g = geom_new();
+    geom_begin(g, kind);
+    add_ring(g, xy, n);
+    geom_end(g);
+    return g;
+}
+
+fn show(name: const char*, park: Geom*, g: Geom*, s: Scratch*) {
+    let m: char[16];
+    // Each call gives 1 (true), 0 (false) or 2 (error).
+    if (rel_relate(park, g, &m[0], s) == REL_ERROR) {
+        println(f"{name}: error");
+        return;
+    }
+    print(f"{name}: {&m[0]}");
+    if (rel_contains(park, g, s) == REL_TRUE) { print(" contains"); }
+    if (rel_covers(park, g, s) == REL_TRUE) { print(" covers"); }
+    if (rel_touches(park, g, s) == REL_TRUE) { print(" touches"); }
+    if (rel_crosses(park, g, s) == REL_TRUE) { print(" crosses"); }
+    if (rel_disjoint(park, g, s) == REL_TRUE) { print(" disjoint"); }
+    println("");
+}
+
+fn main() -> int {
+    let edge: f64[10] = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 0.0, 0.0];
+    let lake: f64[10] = [4.0, 4.0, 4.0, 6.0, 6.0, 6.0, 6.0, 4.0, 4.0, 4.0];
+    let park = geom_new();
+    geom_begin(park, G_POLYGON);
+    add_ring(park, &edge[0], 5);    // the shell comes first
+    add_ring(park, &lake[0], 5);    // then the holes
+    geom_end(park);
+    if (!geom_done(park)) {
+        println(f"park: {park.err}");
+        return 1;
+    }
+
+    let tree_xy: f64[2] = [2.0, 3.0];
+    let duck_xy: f64[2] = [5.0, 5.0];
+    let shore_xy: f64[4] = [4.0, 4.5, 4.0, 5.5];
+    let path_xy: f64[4] = [-2.0, 2.0, 12.0, 2.0];
+    let plot_xy: f64[10] = [10.0, 0.0, 14.0, 0.0, 14.0, 10.0, 10.0, 10.0, 10.0, 0.0];
+    let tree = shape(G_POINT, &tree_xy[0], 1);
+    let duck = shape(G_POINT, &duck_xy[0], 1);
+    let shore = shape(G_LINE, &shore_xy[0], 2);
+    let path = shape(G_LINE, &path_xy[0], 2);
+    let plot = shape(G_POLYGON, &plot_xy[0], 5);
+
+    // Make one scratch memory for each thread, and use it for all calls.
+    let s = rel_scratch();
+    show("tree", park, tree, s);
+    show("duck", park, duck, s);
+    show("shore", park, shore, s);
+    show("path", park, path, s);
+    show("plot", park, plot, s);
+
+    // The interiors do not meet (F), and the boundaries share a line (1).
+    if (rel_relate_pattern(park, plot, "F***1****", s) == REL_TRUE) { println("plot: next to the park"); }
+
+    // A geometry that breaks a rule: geom_done is false, and err has the cause.
+    let open = shape(G_POLYGON, &edge[0], 4);
+    if (!geom_done(open)) { println(f"open ring: {open.err}"); }
+
+    geom_free(park); geom_free(tree); geom_free(duck); geom_free(shore);
+    geom_free(path); geom_free(plot); geom_free(open);
+    rel_scratch_free(s);
+    return 0;
+}

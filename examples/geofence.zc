@@ -1,0 +1,55 @@
+// Find which of 10,000 positions are in a zone, with a prepared geometry and threads.
+//
+// The positions are the cell centers of a 100 x 100 grid. The zone is an L that covers three
+// quarters of the grid, so it contains 7,500 of them.
+
+import "std/io.zc"
+import "../relate/batch.zc"
+
+def SIDE: usize = 100;
+
+fn main() -> int {
+    let corners: f64[14] = [0.0, 0.0, 100.0, 0.0, 100.0, 50.0, 50.0, 50.0, 50.0, 100.0, 0.0, 100.0, 0.0, 0.0];
+    let zone = geom_new();
+    geom_begin(zone, G_POLYGON);
+    geom_ring(zone);
+    for i in 0..7 { geom_xy(zone, corners[2 * i], corners[2 * i + 1]); }
+    geom_end(zone);
+    if (!geom_done(zone)) {
+        println(f"zone: {zone.err}");
+        return 1;
+    }
+
+    let n: usize = SIDE * SIDE;
+    let positions = alloc_n<Geom*>(n);
+    for i in 0..n {
+        let g = geom_new();
+        geom_begin(g, G_POINT);
+        geom_ring(g);
+        geom_xy(g, (f64)(i % SIDE) + 0.5, (f64)(i / SIDE) + 0.5);
+        geom_end(g);
+        positions[i] = g;
+    }
+
+    // One position: a prepared geometry with the normal call.
+    let p = rel_prepare(zone);
+    let s = rel_scratch();
+    println(f"first position: {rel_prepared_op(REL_CONTAINS, p, positions[0], NULL, s)}");
+
+    // All positions, on 8 threads at most. out[i] is 1, 0 or 2 (error) for positions[i], and it
+    // is the same for each number of threads.
+    let out = alloc_n<u8>(n);
+    rel_prepared_batch(REL_CONTAINS, p, positions, n, NULL, out, NULL, 8);
+
+    let count: usize[3] = [0, 0, 0];
+    for i in 0..n { count[(usize)out[i]] += 1; }
+    println(f"inside {count[1]}, outside {count[0]}, errors {count[2]}");
+
+    for i in 0..n { geom_free(positions[i]); }
+    dealloc<Geom*>(positions);
+    dealloc<u8>(out);
+    rel_scratch_free(s);
+    rel_prepared_free(p);    // before geom_free: the prepared geometry uses the zone
+    geom_free(zone);
+    return 0;
+}

@@ -210,7 +210,7 @@
 <pre><code>../zenc/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc</code></pre></li>
   <li>Run the tests:
 <pre><code>./tests.sh</code></pre>
-  Each of the four test files ends with <code>0 test(s) failed</code>. The last line starts with <code>join: geos, native and raster agree</code>.</li>
+  Each test file ends with <code>0 test(s) failed</code>. The line before the last starts with <code>examples: 6 programs give the expected output</code>. The last line starts with <code>join: geos, native and raster agree</code>.</li>
 </ol>
 <p>On macOS, the linker can show <code>ld: warning: reducing alignment of section __DATA,__common</code>. This warning comes from the Zen C standard library. It has no effect on the results.</p>
 
@@ -286,8 +286,39 @@ r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
   <li>For many pairs, use a batch. The last argument is the largest number of threads:
 <pre><code>rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);</code></pre></li>
 </ol>
-<p><code>README.md</code>, section 10.3, has a full example.</p>
+<p>The programs <code>examples/predicates.zc</code> and <code>examples/geofence.zc</code> do all these steps (<a href="#usage-examples">6.5</a>).</p>
 <p>To compare the predicates with GEOS, run <code>tests/parity/run.sh --suite</code>. Then run <code>tests/parity/run.sh --fuzz 200000 --seed 1</code>. The last line must show <code>mismatch 0</code>. On a Mac, the second command can show a small number of mismatches, because the Mac build of GEOS sorts equal angles differently.</p>
+
+<h3 id="usage-examples">6.5 Examples</h3>
+<p>The folder <code>examples/</code> has six small programs. Each uses shapes with an answer that you can calculate by hand. The file <code>examples/expected.txt</code> has their output.</p>
+<table>
+  <tr><th>Program</th><th>What it shows</th><th>Needs GEOS</th></tr>
+  <tr><td><code>measure.zc</code></td><td>Reads a polygon from WKB. Gives the area, the centroid, the hull area, and point in polygon.</td><td>No</td></tr>
+  <tr><td><code>intersection.zc</code></td><td>Gives the relation, the common area and the result ring of two simple polygons. Shows an input that gives an error.</td><td>No</td></tr>
+  <tr><td><code>buffer_zone.zc</code></td><td>Makes a buffer with a positive and a negative distance. One polygon becomes two, then none.</td><td>No</td></tr>
+  <tr><td><code>predicates.zc</code></td><td>Makes a polygon with a hole. Compares it with points, lines and a polygon: the predicates, the DE-9IM matrix and a pattern.</td><td>No</td></tr>
+  <tr><td><code>geofence.zc</code></td><td>Finds which of 10,000 positions are in a zone, with a prepared geometry and threads.</td><td>No</td></tr>
+  <tr><td><code>geos_wkt.zc</code></td><td>Calls GEOS: WKT input and output, an intersection, and an error message.</td><td>Yes</td></tr>
+</table>
+<ol>
+  <li>Go to the <code>zenc-geo</code> directory.</li>
+  <li>Make the output directory:
+<pre><code>mkdir -p target</code></pre></li>
+  <li>Run a program:
+<pre><code>../zenc/zc run examples/intersection.zc -q -o target/intersection</code></pre>
+  The output is:
+<pre><code>flood: overlaps, area 4.0
+    4.0 3.0
+    2.0 3.0
+    2.0 1.0
+    4.0 1.0
+shed: contains, area 1.0
+road: touches, area 0.0
+copy: error: degenerate overlay: boundaries meet at a vertex or edge</code></pre></li>
+  <li>For <code>geos_wkt.zc</code>, add the GEOS flags:
+<pre><code>../zenc/zc run examples/geos_wkt.zc -q -o target/geos_wkt $(geos-config --cflags) $(geos-config --clibs)</code></pre></li>
+</ol>
+<p>The last line of <code>intersection.zc</code> is a correct result. The edges of the two polygons lie on each other, and <code>intersect</code> does not process this case (<a href="#limits">section 9</a>).</p>
 
 <h2 id="performance">7. Measured performance</h2>
 <p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
@@ -452,6 +483,8 @@ r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
   <tr><td><code>relate/</code></td><td>Spatial predicates, prepared geometry and batch calls.</td></tr>
   <tr><td><code>bench-relate.sh</code>, <code>bench-batch.sh</code></td><td>Benchmarks of the predicates against GEOS and Rust <code>geo</code>.</td></tr>
   <tr><td><code>tests/parity/</code></td><td>Comparison of the predicates with GEOS.</td></tr>
+  <tr><td><code>examples/</code></td><td>Six small programs that use the modules, and their output.</td></tr>
+  <tr><td><code>tests/test_examples.sh</code></td><td>The output of the examples against <code>examples/expected.txt</code>.</td></tr>
   <tr><td><code>tests/test_overlay.zc</code></td><td>Tests with shapes that have known answers.</td></tr>
   <tr><td><code>tests/test_geos.zc</code></td><td>Native results against GEOS: 3,000 random pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates.</td></tr>
   <tr><td><code>tests/test_join.sh</code></td><td>The three join methods on 2,000 polygons, and a polygon outside the tiles.</td></tr>

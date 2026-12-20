@@ -1,0 +1,45 @@
+// Measure a polygon that comes from a database as WKB: area, centroid, hull, point in polygon.
+//
+// The lot has the shape of an L: 20 x 10 at the bottom and 10 x 20 above its left half.
+
+import "std/io.zc"
+import "../native.zc"
+
+// SELECT ST_AsBinary(geom) gives these bytes, here as hexadecimal text.
+raw {
+static const char LOT_HEX[] =
+    "0103000000010000000700000000000000000000000000000000000000000000"
+    "0000003440000000000000000000000000000034400000000000002440000000"
+    "0000002440000000000000244000000000000024400000000000003E40000000"
+    "00000000000000000000003E4000000000000000000000000000000000";
+}
+
+fn main() -> int {
+    let wkb: u8[256];
+    let n: usize = strlen(LOT_HEX) / 2;
+    for i in 0..n {
+        let byte: u32 = 0;
+        sscanf(&LOT_HEX[2 * i], "%2x", &byte);
+        wkb[i] = (u8)byte;
+    }
+
+    let r = parse_polygon(&wkb[0], n);
+    if (r.is_err()) {
+        println(f"bad WKB: {r.err}");
+        return 1;
+    }
+    let lot = r.unwrap();
+
+    let c = centroid(lot);
+    println(f"area     {area(lot):.1f}");
+    println(f"centroid {c.x:.1f} {c.y:.1f}");
+    println(f"hull     {hull_area(lot):.1f}");
+    println(f"(5, 25)  {contains(lot, 5.0, 25.0)}");
+    println(f"(15, 20) {contains(lot, 15.0, 20.0)}");
+    lot.free();
+
+    // Half of the bytes: parse_polygon finds the error.
+    let bad = parse_polygon(&wkb[0], n / 2);
+    if (bad.is_err()) { println(f"error    {bad.err}"); }
+    return 0;
+}

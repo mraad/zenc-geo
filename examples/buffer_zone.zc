@@ -1,0 +1,32 @@
+// Make a zone around a polygon, and shrink a polygon, with a positive and a negative distance.
+//
+// The building has the shape of a dumbbell: two 10 x 10 rooms and a corridor, 10 long and 2 wide.
+
+import "std/io.zc"
+import "../buffer.zc"
+
+fn show(g: Polygon, distance: f64, s: BufScratch*) {
+    let r = buffer_polygon(g, distance, s);
+    if (r.is_err()) {
+        println(f"{distance:.1f}: error: {r.err}");
+        return;
+    }
+    let b = r.unwrap();
+    println(f"{distance:.1f}: area {b.area:.2f}, rings {b.rings}");
+    // Ring k is open and goes from s.rs[k] to s.rs[k + 1]. The next call replaces the rings.
+    for k in 0..b.rings { println(f"    ring {k}: {s.rs[k + 1] - s.rs[k]} vertices"); }
+}
+
+fn main() {
+    let xy: f64[26] = [0.0, 0.0, 10.0, 0.0, 10.0, 4.0, 20.0, 4.0, 20.0, 0.0, 30.0, 0.0,
+                       30.0, 10.0, 20.0, 10.0, 20.0, 6.0, 10.0, 6.0, 10.0, 10.0, 0.0, 10.0, 0.0, 0.0];
+    let building = Polygon { p: &xy[0], len: 26 };
+    println(f"building: area {area(building):.2f}");
+
+    let s = buf_scratch_new();
+    show(building, 1.0, &s);
+    show(building, -2.0, &s);    // the corridor goes away: two rooms of about 6 x 6
+    show(building, -6.0, &s);    // nothing stays: area 0, no error
+    show(building, 0.0, &s);
+    buf_scratch_free(&s);
+}

@@ -1,0 +1,45 @@
+// Intersect two simple polygons: the relation, the common area and the ring of the result.
+
+import "std/io.zc"
+import "../overlay.zc"
+
+fn rel_name(rel: int) -> const char* {
+    if (rel == REL_DISJOINT) { return "disjoint"; }
+    if (rel == REL_TOUCHES) { return "touches"; }
+    if (rel == REL_WITHIN) { return "within"; }
+    if (rel == REL_CONTAINS) { return "contains"; }
+    return "overlaps";
+}
+
+fn show(name: const char*, a: Polygon, b: Polygon, s: Scratch*) {
+    let r = intersect(a, b, s);
+    if (r.is_err()) {
+        println(f"{name}: error: {r.err}");
+        return;
+    }
+    let i = r.unwrap();
+    println(f"{name}: {rel_name(i.rel)}, area {i.area:.1f}");
+    if (i.rel == REL_OVERLAPS) {
+        // Only an overlap leaves a ring in the scratch memory. The next call replaces it.
+        for k in 0..s.rn { println(f"    {s.rx[k]:.1f} {s.ry[k]:.1f}"); }
+    }
+}
+
+fn main() {
+    // A closed ring as x, y, x, y. The last point is the first point again.
+    let field: f64[10] = [0.0, 0.0, 4.0, 0.0, 4.0, 4.0, 0.0, 4.0, 0.0, 0.0];
+    let flood: f64[10] = [2.0, 1.0, 6.0, 1.0, 6.0, 3.0, 2.0, 3.0, 2.0, 1.0];
+    let shed: f64[10] = [1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 1.0, 1.0];
+    let road: f64[10] = [4.0, 0.0, 5.0, 0.0, 5.0, 4.0, 4.0, 4.0, 4.0, 0.0];
+    let copy: f64[10] = [2.0, 0.0, 6.0, 0.0, 6.0, 4.0, 2.0, 4.0, 2.0, 0.0];
+    let a = Polygon { p: &field[0], len: 10 };
+
+    // Make one scratch memory for each thread, and use it for all calls.
+    let s = scratch_new();
+    show("flood", a, Polygon { p: &flood[0], len: 10 }, &s);
+    show("shed", a, Polygon { p: &shed[0], len: 10 }, &s);
+    show("road", a, Polygon { p: &road[0], len: 10 }, &s);
+    // The top and bottom edges lie on those of the field: this is an error, not a wrong area.
+    show("copy", a, Polygon { p: &copy[0], len: 10 }, &s);
+    scratch_free(&s);
+}

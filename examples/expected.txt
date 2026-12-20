@@ -1,0 +1,40 @@
+== examples/buffer_zone.zc
+building: area 220.00
+1.0: area 318.24, rings 1
+    ring 0: 76 vertices
+-2.0: area 72.37, rings 2
+    ring 0: 11 vertices
+    ring 1: 11 vertices
+-6.0: area 0.00, rings 0
+0.0: error: buffer distance must be finite and not zero
+== examples/geofence.zc
+first position: 1
+inside 7500, outside 2500, errors 0
+== examples/geos_wkt.zc
+area 4.0
+POLYGON ((2 1, 2 3, 4 3, 4 1, 2 1))
+error: ParseException: Expected word but encountered end of stream
+== examples/intersection.zc
+flood: overlaps, area 4.0
+    4.0 3.0
+    2.0 3.0
+    2.0 1.0
+    4.0 1.0
+shed: contains, area 1.0
+road: touches, area 0.0
+copy: error: degenerate overlay: boundaries meet at a vertex or edge
+== examples/measure.zc
+area     400.0
+centroid 7.5 12.5
+hull     500.0
+(5, 25)  true
+(15, 20) false
+error    invalid WKB polygon length
+== examples/predicates.zc
+tree: 0F2FF1FF2 contains covers
+duck: FF2FF10F2 disjoint
+shore: FF2101FF2 covers touches
+path: 1F20F1102 crosses
+plot: FF2F11212 touches
+plot: next to the park
+open ring: a ring is not closed

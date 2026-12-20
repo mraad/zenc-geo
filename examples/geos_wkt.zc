@@ -1,0 +1,41 @@
+// Use GEOS from Zen C: the wrappers of geos.zc, and a direct call for a function without one.
+
+import "std/io.zc"
+import "../geos.zc"
+
+fn main() -> int {
+    let ctx = geos_init();    // one context for each thread
+    let a = geos_from_wkt(ctx, "POLYGON ((0 0, 4 0, 4 4, 0 4, 0 0))");
+    let b = geos_from_wkt(ctx, "POLYGON ((2 1, 6 1, 6 3, 2 3, 2 1))");
+    if (a == NULL || b == NULL) {
+        println(f"bad WKT: {geos_lasterr()}");
+        return 1;
+    }
+
+    let both = geos_intersection(ctx, a, b);
+    if (both == NULL) {
+        println(f"intersection: {geos_lasterr()}");
+        return 1;
+    }
+    let size: f64 = 0.0;
+    geos_area(ctx, both, &size);
+    println(f"area {size:.1f}");
+
+    // geos.zc has no wrapper for these functions. Call the C API directly.
+    GEOSNormalize_r(ctx, both);
+    let writer = GEOSWKTWriter_create_r(ctx);
+    let text: char* = GEOSWKTWriter_write_r(ctx, writer, both);
+    println(f"{text}");
+    GEOSFree_r(ctx, text);
+    GEOSWKTWriter_destroy_r(ctx, writer);
+
+    // A wrapper that makes a geometry returns NULL on an error.
+    let bad = geos_from_wkt(ctx, "POLYGON ((0 0, 1 1");
+    if (bad == NULL) { println(f"error: {geos_lasterr()}"); }
+
+    geos_destroy(ctx, both);
+    geos_destroy(ctx, a);
+    geos_destroy(ctx, b);
+    geos_finish(ctx);
+    return 0;
+}
