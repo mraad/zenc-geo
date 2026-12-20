@@ -11,15 +11,6 @@ include <string.h>
 include <stdint.h>
 include <time.h>
 
-raw {
-    #ifdef PROBE_IMPORTED_CFLAGS
-    static int probe_flag_seen(void) { return 1; }
-    #else
-    static int probe_flag_seen(void) { return 0; }
-    #endif
-}
-extern fn probe_flag_seen() -> c_int;
-
 comptime {
     code("let g_table: int[4] = [");
     for let i = 0; i < 4; i += 1 {
@@ -44,11 +35,6 @@ struct Sq {
 
 impl Area for Sq {
     fn area(self) -> f64 { return self.s * self.s; }
-}
-
-test "cflags in an imported file are ignored" {
-    let seen: int = (int)probe_flag_seen();
-    assert(seen == 0, "zc now applies them: the pragmas in probe_flags.zc can go");
 }
 
 test "pragmas in an imported file stop fused multiply-add" {
@@ -92,8 +78,8 @@ test "f64x2 unaligned load" {
 test "f64x2 comparison mask" {
     let a = f64x2 { 1.0, 5.0 };
     let b = f64x2 { v: 3.0 };
-    // An untyped local gets the type int, and the C compiler then stops with an error.
-    let m: i64x2 = a < b;
+    // zc takes the type of a < b for bool. The type and the cast are both necessary.
+    let m: i64x2 = (i64x2)(a < b);
     let bits: u64[2];
     memcpy(&bits[0], &m, 16);
     assert(bits[0] == 0xFFFFFFFFFFFFFFFF && bits[1] == 0, "all ones or all zeros");

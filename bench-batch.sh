@@ -13,7 +13,7 @@ if [ $# = 0 ]; then
 	for ((t = 1; t < all; t *= 2)); do set -- "$@" "$t"; done
 	set -- "$@" "$all"
 fi
-ZC=${ZC:-../zenc-lang/zc}
+ZC=${ZC:-../zenc/zc}
 IMPLS=${IMPLS:-zenc geos geo}
 mkdir -p target data/relate
 # shellcheck disable=SC2046

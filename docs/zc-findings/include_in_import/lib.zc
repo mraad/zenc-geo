@@ -1,2 +1,0 @@
-include "helper.h"
-fn two_plus() -> int { return two() + 0; }

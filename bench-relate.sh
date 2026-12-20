@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 rounds=${1:-3} passes=${2:-10}
 shift $(($# > 2 ? 2 : $#))
 [ $# -gt 0 ] || set -- 10 100 1000 10000
-ZC=${ZC:-../zenc-lang/zc}
+ZC=${ZC:-../zenc/zc}
 IMPLS=${IMPLS:-zenc geos geo}
 mkdir -p target data/relate
 # shellcheck disable=SC2046

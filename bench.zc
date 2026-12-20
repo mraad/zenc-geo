@@ -251,11 +251,14 @@ fn main(argc: int, argv: char**) -> int {
     }
     let reps = atoi(argv[3]);
     if (reps < 1) { die("reps must be at least 1"); }
-    let path: char[4096];
-    snprintf(&path[0], 4096, "%s/polys.bin", argv[2]);
-    g_polys = read_records(&path[0], &g_npolys);
-    snprintf(&path[0], 4096, "%s/points.bin", argv[2]);
-    g_pts = read_records(&path[0], &g_npts);
+    // On the heap: with a local array, zc takes the result of read_records for a pointer into it.
+    let path: char* = (char*)malloc(4096);
+    if (path == NULL) { die("out of memory"); }
+    snprintf(path, 4096, "%s/polys.bin", argv[2]);
+    g_polys = read_records(path, &g_npolys);
+    snprintf(path, 4096, "%s/points.bin", argv[2]);
+    g_pts = read_records(path, &g_npts);
+    free(path);
     if (g_npolys == 0 || g_npts % g_npolys != 0) { die("points must be a multiple of polygons"); }
     g_per = g_npts / g_npolys;
     if (strcmp(argv[1], "geos") == 0) {

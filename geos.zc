@@ -3,10 +3,6 @@
 // adds checked wrappers, like hare-geo's geos/geos.ha. A wrapper that makes a
 // geometry returns NULL on failure; the others return false or -1. The last
 // GEOS error message is then in geos_lasterr().
-//
-// Locals that hold a GEOS C return value have an explicit type: in a program
-// that uses Result<T>, zc 0.5 can infer such a local as Result<T> instead of
-// the C return type (README, Zen C findings).
 
 import "std/core.zc"
 
@@ -28,7 +24,7 @@ fn geos_lasterr() -> char* {
 fn geos_init() -> GEOSContextHandle_t {
     let ctx = GEOS_init_r();
     if (ctx == NULL) {
-        !"GEOS_init_r failed";
+        fprintf(stderr, "GEOS_init_r failed\n");
         exit(1);
     }
     g_geos_lasterr[0] = (char)0;

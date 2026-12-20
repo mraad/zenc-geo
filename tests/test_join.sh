@@ -3,7 +3,7 @@
 # relation counts, and a polygon outside the tiles must be an error. Called by tests.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ZC=${ZC:-../zenc-lang/zc}
+ZC=${ZC:-../zenc/zc}
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 mkdir -p target "$D/ok" "$D/off"
 "$ZC" build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o target/test_join

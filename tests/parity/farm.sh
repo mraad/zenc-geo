@@ -5,7 +5,7 @@
 #   farm.sh N SEED [options of run.sh]
 #   MODE=--primitives farm.sh N SEED
 #
-# HOSTS lists the machines (ssh names). Each needs ~/zenc-geo-bench/zenc-lang with a built
+# HOSTS lists the machines (ssh names). Each needs ~/zenc-geo-bench/zenc with a built
 # zc, and GEOS 3.15.1 in ~/.local/geos-3.15.1. The tree is copied to ~/zenc-geo-bench/zenc-relate.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -32,7 +32,7 @@ for i in "${!hosts[@]}"; do
 	echo "$h: cases $from to $((to - 1))"
 	(
 		rsync -az --exclude .git --exclude target --exclude data ./ "$h:zenc-geo-bench/zenc-relate/"
-		ssh "$h" "G=\$HOME/.local/geos-3.15.1; export PATH=\$G/bin:\$PATH LD_LIBRARY_PATH=\$G/lib ZC=\$HOME/zenc-geo-bench/zenc-lang/zc
+		ssh "$h" "G=\$HOME/.local/geos-3.15.1; export PATH=\$G/bin:\$PATH LD_LIBRARY_PATH=\$G/lib ZC=\$HOME/zenc-geo-bench/zenc/zc
 			cd ~/zenc-geo-bench/zenc-relate && tests/parity/run.sh ${MODE:---fuzz} $((to - from)) --from $from --seed $seed $*"
 	) > "target/farm/$h.log" 2>&1 &
 	pids+=($!)

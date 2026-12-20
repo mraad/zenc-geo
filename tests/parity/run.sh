@@ -11,7 +11,7 @@
 # Other options (--as, --show, --nonfinite, --big) go to the parity program.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-ZC=${ZC:-../zenc-lang/zc}
+ZC=${ZC:-../zenc/zc}
 GEOS_SHA=355bdf141fbe22ba87d80c8324fc23213bfe7bcd   # tag 3.15.1
 JTS_SHA=2bedbab61d007fbeb0d61696fdc8cf50bf05edeb
 P=target/parity

@@ -184,7 +184,7 @@
 <table>
   <tr><th>Item</th><th>Version used</th></tr>
   <tr><td>Operating system</td><td>macOS (arm64), Ubuntu 22.04 and 24.04 (x86_64)</td></tr>
-  <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>c754b389</code> of <code>mraad/zenc-lang</code></td></tr>
+  <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>2b23e31a</code> of <code>zenc-lang-ce/zenc</code>. The measurements on this page used commit <code>c754b389</code> of <code>mraad/zenc-lang</code>.</td></tr>
   <tr><td>GEOS with <code>libgeos_c</code> and <code>geos-config</code></td><td>3.15.1</td></tr>
   <tr><td>C compiler</td><td>Apple clang (Mac), gcc 11.4 (e5), gcc 13.3 (xeon96, xeon48)</td></tr>
   <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Only for the data generator and the Rust benchmark.</td></tr>
@@ -205,9 +205,9 @@
 <ol>
   <li>Go to the <code>zenc-geo</code> directory.</li>
   <li>Build the benchmark program:
-<pre><code>../zenc-lang/zc build bench.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o bench-zenc</code></pre></li>
+<pre><code>../zenc/zc build bench.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o bench-zenc</code></pre></li>
   <li>Build the join program:
-<pre><code>../zenc-lang/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc</code></pre></li>
+<pre><code>../zenc/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc</code></pre></li>
   <li>Run the tests:
 <pre><code>./tests.sh</code></pre>
   Each of the four test files ends with <code>0 test(s) failed</code>. The last line starts with <code>join: geos, native and raster agree</code>.</li>
@@ -218,7 +218,7 @@
 <h3>5.1 Environment variables</h3>
 <table>
   <tr><th>Name</th><th>Type</th><th>Default</th><th>Effect</th></tr>
-  <tr><td><code>ZC</code></td><td>path</td><td><code>../zenc-lang/zc</code></td><td>Zen C compiler for <code>run.sh</code> and <code>tests.sh</code>.</td></tr>
+  <tr><td><code>ZC</code></td><td>path</td><td><code>../zenc/zc</code></td><td>Zen C compiler for <code>run.sh</code> and <code>tests.sh</code>.</td></tr>
   <tr><td><code>HARE_GEO</code></td><td>path</td><td><code>../hare-geo</code></td><td>Source of the data generator and the Rust benchmark (<code>run.sh</code>).</td></tr>
   <tr><td><code>CAL</code></td><td>integer</td><td><code>100000</code></td><td>Polygons in the calibration run of <code>dist.sh</code>. The maximum is the number of polygons.</td></tr>
   <tr><td><code>REMOTE_DIR</code></td><td>path</td><td><code>zenc-geo-bench/zenc-geo</code></td><td>zenc-geo directory on each remote machine, relative to its home directory (<code>dist.sh</code>).</td></tr>

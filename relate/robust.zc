@@ -12,7 +12,7 @@ include <math.h>
 include <float.h>
 
 raw {
-    // zc ignores `//> cflags:` in an imported file. First clang, then gcc.
+    // Not `//> cflags:`, which applies to the whole program. First clang, then gcc.
     #if defined(__clang__)
     #pragma STDC FP_CONTRACT OFF
     #elif defined(__GNUC__)
@@ -34,10 +34,8 @@ raw {
 
 /// Set when an operation fails as in GEOS, where it throws. The engine checks it after each
 /// step and then returns an error, so the value that the operation returned is not used.
-/// It is raw C because zc ignores `@thread_local` on a global without a message (zenc-lang #559).
 /// tests/test_batch.zc fails if the threads share it.
-raw { static _Thread_local _Bool g_rel_fail; }
-extern let g_rel_fail: bool;
+@thread_local let g_rel_fail: bool = false;
 
 struct Pt {
     x: f64;

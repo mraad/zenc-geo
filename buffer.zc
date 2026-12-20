@@ -12,9 +12,6 @@
 //    into rings (shells, and holes where a bay closes). A negative distance can give
 //    several shells, or none.
 //
-// Locals that take the result of a C function have an explicit type: without it, zc can use
-// the type of a variable with the same name in another function (README 11.2).
-//
 // Not robust: plain floating point, as overlay.zc. A contact without a crossing returns Err.
 
 import "overlay.zc"

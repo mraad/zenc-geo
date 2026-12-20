@@ -1,6 +1,5 @@
-// Imported by probe.zc. zc ignores `//> cflags:` in an imported file, so the module turns
-// fused multiply-add off with pragmas: the first is for clang, the second for gcc.
-//> cflags: -DPROBE_IMPORTED_CFLAGS=1
+// Imported by probe.zc. The module turns fused multiply-add off with pragmas, as
+// relate/robust.zc does: the first is for clang, the second for gcc.
 
 raw {
     #if defined(__clang__)

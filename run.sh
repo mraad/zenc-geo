@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 ROUNDS=${1:-3}; REPS=${2:-10}; shift $(( $# > 2 ? 2 : $# )) || true
 SIZES=("${@:-10000 100000}"); SIZES=(${SIZES[@]})
 POINTS=1000000
-ZC=${ZC:-../zenc-lang/zc}
+ZC=${ZC:-../zenc/zc}
 HARE_GEO=${HARE_GEO:-../hare-geo}
 
 # hare-geo's data generator and Rust benchmark, built here so hare-geo is not written to.

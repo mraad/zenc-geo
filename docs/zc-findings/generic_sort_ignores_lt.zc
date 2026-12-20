@@ -1,4 +1,5 @@
-// Upstream issue Zuhaitz-dev/zenc-lang#554: sort__P is never emitted, so the C compiler stops.
+// Issue zenc-lang-ce/zenc#685: sort compares the structs with a raw `<`, so the C compiler stops.
+import "std/io.zc"
 import "std/sort.zc"
 struct P { x: f64; }
 impl P {
@@ -6,7 +7,7 @@ impl P {
 }
 fn main() {
     let a: P[3] = [P{x: 3.0}, P{x: 1.0}, P{x: 2.0}];
-    println "a[1] < a[0]: {a[1] < a[0]}";
+    println(f"a[1] < a[0]: {a[1] < a[0]}");
     sort(&a[0], 3);
-    println "{a[0].x} {a[1].x} {a[2].x}";
+    println(f"{a[0].x} {a[1].x} {a[2].x}");
 }

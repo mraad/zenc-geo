@@ -3,7 +3,7 @@
 #   CCS="gcc clang-18" kernel.sh [rounds]
 set -euo pipefail
 cd "$(dirname "$0")"
-ZC=${ZC:-../../../zenc-lang/zc}
+ZC=${ZC:-../../../zenc/zc}
 out=../../target/kernel; mkdir -p "$out"
 "$ZC" transpile kernel.zc -o "$out/zenc.c" > /dev/null
 progs=()

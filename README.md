@@ -26,13 +26,13 @@ The main results:
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
 10. **The ten OGC predicates and the DE-9IM matrix are native too, with the GEOS results.** 98,000,000 random pairs and the GEOS and JTS test files give 0 mismatches (section 10.3). The calls usually take 0.3× to 0.5× the GEOS time (section 8.12), and they scale over threads (section 8.13).
 11. **Zen C is not faster than C++ or Rust by itself.** The same function in the three languages takes the same time within 9 %. The gains come from the algorithm and the data layout (section 8.12).
-12. **The compiler has problems.** The port found five `zc` bugs and one documentation error (section 11). They are filed upstream as [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554) to [#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559). Each has a workaround. Two of them can change a result without a message (sections 11.2 and 11.6). They change no result in this report.
+12. **The compiler has one open problem for this project.** The port found five `zc` bugs and one documentation error. The active compiler repository, [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), has corrected all but one of them (section 11). They change no result in this report.
 
 ## 2. Terms
 
 | Term | Meaning |
 |---|---|
-| Zen C | A systems programming language that compiles to C. Its compiler, `zc`, writes C code and then calls a C compiler (here clang or gcc). The tests used `zc` at commit `c754b389`: upstream `main` (`b3f550e9`) plus three fixes for macOS tests and the standard library. None of these files is used by zenc-geo. |
+| Zen C | A systems programming language that compiles to C. Its compiler, `zc`, writes C code and then calls a C compiler (here clang or gcc). The tests used `zc` at commit `c754b389`: upstream `main` (`b3f550e9`) plus three fixes for macOS tests and the standard library. None of these files is used by zenc-geo. The code now builds with [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) at commit `2b23e31a`, which continues the development (section 11.1). |
 | GEOS | A C++ library for 2D geometry. It supplies a C API, `libgeos_c`. PostGIS, QGIS and Shapely use it. |
 | `geo` | The main pure-Rust geometry crate from the georust project. |
 | hare-geo | The parent experiment. It compares Rust, Hare, Mojo and Inko on the same operations. |
@@ -269,7 +269,7 @@ A value of 1× means the same speed. A value below 1× means that Zen C is faste
 - `zenc-native` convex hull takes 0.82× to 1.22× the Rust time.
 - The sort compares points with a small function. The C compiler inlines it into the sort (examined in the Mac binary: `sort_points` has no call to `point_lt`).
 - Compare hare-geo: Hare takes 6.7× the Rust time, because its sort calls the compare function through a pointer.
-- Zen C's own generic sort (`std/sort.zc`) cannot sort a struct (section 11.1). The port uses a copy of the same quicksort for points.
+- Zen C's own generic sort (`std/sort.zc`) cannot sort a struct (section 11.2). The port uses a copy of the same quicksort for points.
 
 ### 8.4 On Linux, load measures the allocator
 
@@ -508,7 +508,7 @@ With the same compiler family, the three languages are within 3 % on xeon48, and
 - A GEOS binding in Zen C is one `include` line and approximately 100 lines of wrappers. It is as fast as the Rust binding.
 - Native Zen C geometry code is as fast as C, because it is C. A simple native intersection, with a grid index and threads, joins a million polygons in under a second on one cloud machine. It is near Rust `geo` and faster than GEOS for simple operations, on all four machines.
 - Zen C has no bounds checks and no compile-time memory safety. Thus the speed comes with the risks of C. Rust `geo` has the same speed with full safety.
-- The Zen C compiler is new. The port found five bugs. Three give an error or a warning at compile time. Two can give a wrong result without a message (sections 11.2 and 11.6).
+- The Zen C compiler is new. The port found five bugs. Three gave an error or a warning at compile time. Two could give a wrong result without a message. All but one are corrected (section 11).
 
 ## 9. How the binding works
 
@@ -630,55 +630,45 @@ The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LI
 
 ## 11. Zen C findings
 
-The port found five problems in `zc` and one error in its documentation. Each has a workaround. Each is filed in the upstream repository, and still occurs on upstream `main` (`b3f550e9`). The folder `docs/zc-findings/` has a small program for each compiler problem.
+### 11.1 The compiler repository
 
-### 11.1 The generic sort cannot sort a struct ([#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554))
+The results in this report used `zc` from `Zuhaitz-dev/zenc-lang`. That repository has no new commits since 2026-10-25. The development continues in [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), and zenc-geo now needs that compiler. With the older compiler, `tests/test_batch.zc` fails, because `@thread_local` on a global has no effect there.
 
-- `std/sort.zc` compares elements with `<`. Zen C lets a struct define `lt`, and in normal code `a < b` then calls `lt`.
-- If the struct defines `lt`, `zc` does not make the `sort` instance: the C compiler stops with "call to undeclared function 'sort__P'".
-- If the struct does not define `lt`, the generated C compares two structs, and the C compiler stops with "invalid operands to binary expression". `zc` gives no error of its own.
+The two compilers were compared at commit `2b23e31a`:
+
+| Check | Result |
+|---|---|
+| GEOS and JTS test files (Mac) | 197,858 equal results, 0 mismatches |
+| 11,000,000 random pairs (xeon96) | 0 mismatches |
+| 1,000,000 random pairs (Mac) | 294 mismatches, the same with the two compilers. They come from GEOS on the Mac ([`known.md`](tests/parity/known.md)) |
+| Time, new compiler / older compiler, 59 operations (xeon96) | 0.985 to 1.029, median 1.00. All checksums are equal |
+
+The tables in the other sections were not measured again.
+
+### 11.2 Open: the generic sort cannot sort a struct ([#685](https://github.com/zenc-lang-ce/zenc/issues/685))
+
+- `std/sort.zc` compares elements with `<`. Zen C lets a struct define `lt`, and in normal code `a < b` then calls `lt`. In `sort`, the generated C compares two structs, and the C compiler stops with "invalid operands to binary expression".
 - Workaround: `native.zc` has `sort_points`, a copy of the std quicksort that calls `point_lt`.
 - Program: `docs/zc-findings/generic_sort_ignores_lt.zc`.
 
-### 11.2 A local can get the wrong type from a C function ([#555](https://github.com/Zuhaitz-dev/zenc-lang/issues/555))
+### 11.3 Corrected in `zenc-lang-ce/zenc`
 
-- A local without a type, set from a C function that a header declares, can get the type of a `Result<T>` instance. This occurs when the program uses `Result<T>` anywhere.
-- Example: in the repro program, `let r = thing_flag(...)` gets the type `Result<int>`, not `int`. The comparison `r == 0` then calls `Result__int32_t__Eq__eq`, which does not exist, and the C compiler stops.
-- In `geos.zc`, the same problem occurred for `GEOSPreparedContains_r` and `GEOSGetCentroid_r`.
-- The cause is more general: the local gets the type of a variable with the same name in a different function. In the example above, a variable `r` exists elsewhere. If the local has a unique name, the program compiles and is correct.
-- **This can give a wrong result without a message.** In the second program, `let d = fabs(x)` gets its type from a `d: char` in a different function. Then `let tol = d / 2.0` is a `char`, and the program prints 2, not 2.5.
-- This occurred in a test program for the buffer: the simplification tolerance became 0. At distance 20, some areas were different from GEOS by more than 4 %. It did not occur in the benchmark programs. To examine this, the generated C of each program was compiled with `-Wfloat-conversion`. There were no warnings, and the second program gave one.
-- Workaround: give the type: `let r: char = GEOSPreparedContains_r(...)`.
-- Programs: `docs/zc-findings/inferred_c_return_becomes_result.zc` and `docs/zc-findings/inferred_type_from_other_function.zc`. The second program is in a [comment](https://github.com/Zuhaitz-dev/zenc-lang/issues/555#issuecomment-7858068126) on the upstream issue.
+The links go to the reports in the older repository, which have a small program for each problem.
 
-### 11.3 A local drops `const` ([#556](https://github.com/Zuhaitz-dev/zenc-lang/issues/556))
+| Problem in the older compiler | Report |
+|---|---|
+| A local without a type, set from a C function, could get the type of a variable in a different function. **This could give a wrong result without a message.** | [#555](https://github.com/Zuhaitz-dev/zenc-lang/issues/555) |
+| A local dropped `const` from the type of its value. | [#556](https://github.com/Zuhaitz-dev/zenc-lang/issues/556) |
+| An `include` in an imported file was not found, if the output was in a different directory. | [#557](https://github.com/Zuhaitz-dev/zenc-lang/issues/557) |
+| `ZC_ROOT` did not set the location of the standard library, but the documentation said so. | [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558) |
+| `@thread_local` on a global had no effect, and all threads shared the variable. **This could give a wrong result without a message.** The thread sanitizer found it in `relate/`. | [#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559) |
+| `(i64)-1` became `i64 - 1`, and the C compiler stopped. | Not reported |
 
-- `let p = f()`, where `f` returns `const T*`, gives `T* p` in the generated C. The C compiler warns that the assignment discards the qualifier.
-- Workaround: give the type: `let p: const T* = f()`.
-- Program: `docs/zc-findings/inferred_type_drops_const.zc`.
+### 11.4 Other points
 
-### 11.4 An include in an imported file is not found ([#557](https://github.com/Zuhaitz-dev/zenc-lang/issues/557))
-
-- `include "x.h"` in an imported `.zc` file goes into the generated C without a change. The C compiler then looks for `x.h` next to the generated `.c` file, not next to the `.zc` file.
-- `zc run tests/test_native.zc -o target/...` then fails, because `native.zc` includes `minmax.h`.
-- Workaround: `tests.sh` gives `-I.` to `zc`.
-- Program: `docs/zc-findings/include_in_import/`.
-
-### 11.5 `ZC_ROOT` does not set the standard library ([#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558))
-
-The Zen C README says that `ZC_ROOT` sets the location of the standard library. In the code, `ZC_ROOT` only locates `zenc.json`. `zc` finds `std/` from the location of its own executable. zenc-geo does not use `ZC_ROOT`.
-
-### 11.6 `@thread_local` on a global has no effect ([#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559))
-
-- `zc` accepts `@thread_local static let g: int = 0;`, but the generated C has a normal variable. There is no message. All threads then share the variable. A `static` local in a function is correct.
-- **This can give a wrong result without a message.** In `relate/`, one thread could see the error of a different thread. The thread sanitizer found it.
-- Workaround: `relate/robust.zc` declares the variable in a `raw` block with `_Thread_local`.
-- Program: `docs/zc-findings/thread_local_global_is_shared.zc`. It prints 2, and the correct result is 1.
-
-### 11.7 Other points
-
-- `(i64)-1` becomes `i64 - 1`, and the C compiler stops. Use a typed local: `let none: i64 = -1;`.
 - `zc` does not know C typedefs from a header, for example `GEOSGeometry`. It warns for each use. A `zenc.json` file with a `c_types` list stops the warnings (section 9).
+- The type of a comparison of two SIMD vectors is `bool` for `zc`. Give the local a type and use a cast: `let m: i64x2 = (i64x2)(a < b);`.
+- `zc` warns if a function gets a pointer to a local array and its result goes into a global, also if the result does not point into the array. `bench.zc` has its path on the heap for this reason. From version 0.6, these warnings will be errors.
 - Zen C's `Time::now` gives milliseconds only. `bench.zc` uses `clock_gettime` from C directly.
 
 ## 12. Reproduce the results
@@ -689,14 +679,14 @@ The Zen C README says that `ZC_ROOT` sets the location of the standard library. 
 - A C compiler (clang or gcc) and `make`, to build `zc`.
 - GEOS 3.15.1 with `libgeos_c` and `geos-config`.
 - Rust 1.85 or later with `cargo`.
-- The `zenc-lang` and `hare-geo` repositories, next to this directory.
+- The `zenc` and `hare-geo` repositories, next to this directory.
 
 ### 12.2 Get the code
 
 1. Clone the three repositories into one directory:
 
    ```sh
-   git clone https://github.com/Zuhaitz-dev/zenc-lang.git
+   git clone https://github.com/zenc-lang-ce/zenc.git
    git clone https://github.com/mraad/hare-geo.git
    git clone <this repository> zenc-geo
    ```
@@ -704,13 +694,13 @@ The Zen C README says that `ZC_ROOT` sets the location of the standard library. 
 2. Build the Zen C compiler:
 
    ```sh
-   git -C zenc-lang checkout b3f550e9
-   make -C zenc-lang
+   git -C zenc checkout 2b23e31a
+   make -C zenc
    ```
 
-   The results used commit `c754b389`, on the branch `fix/macos-test-runner-and-stdlib` of `mraad/zenc-lang`. It is `b3f550e9` plus three fixes, to the test scripts, `std/sync.zc` and `std/sys/info.zc`. zenc-geo does not use these files.
+   The results in this report used an older compiler: commit `c754b389`, on the branch `fix/macos-test-runner-and-stdlib` of `mraad/zenc-lang`. It is `b3f550e9` plus three fixes, to the test scripts, `std/sync.zc` and `std/sys/info.zc`. zenc-geo does not use these files. To build with that compiler, use the zenc-geo commit `f137629`.
 
-`run.sh` uses `../zenc-lang/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables.
+`run.sh` uses `../zenc/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables.
 
 ### 12.3 Install GEOS
 
@@ -767,7 +757,7 @@ The Zen C README says that `ZC_ROOT` sets the location of the standard library. 
 3. Build the join program:
 
    ```sh
-   ../zenc-lang/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc
+   ../zenc/zc build join.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o join-zenc
    ```
 
 4. Run the join benchmark. Give a name for the machine and the number of threads:
@@ -815,7 +805,7 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 | `docs/summarize.py` | Prints the tables of section 6 from one results file, or the tables of section 7 from four. |
 | `docs/relate_table.py`, `docs/batch_table.py` | Print the tables of sections 8.12 and 8.13. |
 | `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
-| `docs/zc-findings/` | Small programs that show the Zen C compiler problems of section 11. |
+| `docs/zc-findings/` | A small program that shows the open Zen C compiler problem of section 11.2. |
 
 ## 14. Limits
 

@@ -43,7 +43,9 @@ Compiler: `zc v0.4.4-676-gb3f550e9-dirty`, local commit `c754b389`. Upstream `ma
 | `@thread_local` on a global | Error flag of the engine | **Does not work**: `zc` ignores it without a message. The probe of phase 1 had one thread and did not show this. `relate/` declares the variable in raw C |
 | Built-in atomics | Not planned; fixed block assignment is enough | Not found in a search of the lexer, parser, std and README |
 
-**Known compiler problems** (all five still open):
+**Update, 2026-12-19:** zenc-geo now uses the compiler from [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc). There, `@thread_local` on a global works, and `//> cflags:` in an imported file applies to the whole program. The problems below are corrected, but not #554 ([#685](https://github.com/zenc-lang-ce/zenc/issues/685) there). The table above and this list show the older compiler.
+
+**Known compiler problems** (older compiler):
 - [#555](https://github.com/Zuhaitz-dev/zenc-lang/issues/555): an untyped local set from a C function can get the wrong type. Rule: give every such local an explicit type. The API returns plain integers, not `Result<T>`.
 - [#554](https://github.com/Zuhaitz-dev/zenc-lang/issues/554): the generic sort fails for structs. Reuse the sort approach in `native.zc`.
 - [#557](https://github.com/Zuhaitz-dev/zenc-lang/issues/557): `include "x.h"` in an imported file resolves from the wrong folder. Keep `relate/` in `.zc` files only.
