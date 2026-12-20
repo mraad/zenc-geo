@@ -30,45 +30,45 @@ fn check(a: Polygon, b: Polygon, rel: int, area: f64, what: const char*) {
 }
 
 test "overlapping_squares" {
-    check(rect(0.0, 0.0, 2.0, 2.0), rect(1.0, 1.0, 3.0, 3.0), REL_OVERLAPS, 1.0,
+    check(rect(0.0, 0.0, 2.0, 2.0), rect(1.0, 1.0, 3.0, 3.0), OV_OVERLAPS, 1.0,
           "two 2x2 squares offset by (1, 1) should overlap with area 1");
 }
 
 test "orientation_does_not_matter" {
     let cw: f64[8] = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
-    check(ring(&cw[0], 4), rect(1.0, 1.0, 3.0, 3.0), REL_OVERLAPS, 1.0,
+    check(ring(&cw[0], 4), rect(1.0, 1.0, 3.0, 3.0), OV_OVERLAPS, 1.0,
           "a clockwise square should give the same intersection as a counterclockwise one");
 }
 
 test "inside_and_contains" {
-    check(rect(1.0, 1.0, 2.0, 2.0), rect(0.0, 0.0, 4.0, 4.0), REL_WITHIN, 1.0,
+    check(rect(1.0, 1.0, 2.0, 2.0), rect(0.0, 0.0, 4.0, 4.0), OV_WITHIN, 1.0,
           "a small square inside a large one should be within, with its own area");
-    check(rect(0.0, 0.0, 4.0, 4.0), rect(1.0, 1.0, 2.0, 2.0), REL_CONTAINS, 1.0,
+    check(rect(0.0, 0.0, 4.0, 4.0), rect(1.0, 1.0, 2.0, 2.0), OV_CONTAINS, 1.0,
           "a large square around a small one should contain it");
-    check(rect(0.0, 0.0, 1.0, 1.0), rect(0.0, 0.0, 4.0, 4.0), REL_WITHIN, 1.0,
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(0.0, 0.0, 4.0, 4.0), OV_WITHIN, 1.0,
           "a square inside another, sharing a corner and two edges, should be within");
 }
 
 test "disjoint" {
-    check(rect(0.0, 0.0, 1.0, 1.0), rect(5.0, 5.0, 6.0, 6.0), REL_DISJOINT, 0.0,
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(5.0, 5.0, 6.0, 6.0), OV_DISJOINT, 0.0,
           "squares with disjoint envelopes should be disjoint");
     // An L shape and a square in its notch: envelopes overlap, the shapes do not.
     let l: f64[12] = [0.0, 0.0, 3.0, 0.0, 3.0, 1.0, 1.0, 1.0, 1.0, 3.0, 0.0, 3.0];
-    check(ring(&l[0], 6), rect(2.0, 2.0, 2.5, 2.5), REL_DISJOINT, 0.0,
+    check(ring(&l[0], 6), rect(2.0, 2.0, 2.5, 2.5), OV_DISJOINT, 0.0,
           "a square in the notch of an L should be disjoint although the envelopes overlap");
 }
 
 test "touches" {
-    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 0.0, 2.0, 1.0), REL_TOUCHES, 0.0,
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 0.0, 2.0, 1.0), OV_TOUCHES, 0.0,
           "squares that share an edge should touch");
-    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 1.0, 2.0, 2.0), REL_TOUCHES, 0.0,
+    check(rect(0.0, 0.0, 1.0, 1.0), rect(1.0, 1.0, 2.0, 2.0), OV_TOUCHES, 0.0,
           "squares that share only a corner should touch");
 }
 
 test "two_piece_result" {
     // A U shape cut by a bar across both prongs: two 1x1 pieces.
     let u: f64[16] = [0.0, 0.0, 3.0, 0.0, 3.0, 3.0, 2.0, 3.0, 2.0, 1.0, 1.0, 1.0, 1.0, 3.0, 0.0, 3.0];
-    check(ring(&u[0], 8), rect(-1.0, 1.5, 4.0, 2.5), REL_OVERLAPS, 2.0,
+    check(ring(&u[0], 8), rect(-1.0, 1.5, 4.0, 2.5), OV_OVERLAPS, 2.0,
           "a bar across both prongs of a U should give two unit pieces");
 }
 
@@ -84,7 +84,7 @@ test "interlocking_shapes" {
     // two 0.5 x 0.5 pieces where the top bar y 3.5..4 meets the prongs = 4.5.
     let m: f64[16] = [-0.5, 4.5, -0.5, -0.5, 0.5, -0.5, 0.5, 3.5, 3.5, 3.5, 3.5, -0.5, 4.5, -0.5, 4.5, 4.5];
     let v = intersect(ring(&u[0], 8), ring(&m[0], 8), &s).unwrap();
-    expect(v.rel == REL_OVERLAPS, "the shifted interlocking shapes should overlap");
+    expect(v.rel == OV_OVERLAPS, "the shifted interlocking shapes should overlap");
     expect(fabs(v.area - 4.5) < 1e-12, "the shifted interlocking shapes should intersect in area 4.5");
     scratch_free(&s);
 }
@@ -115,5 +115,37 @@ test "shared_slanted_edge" {
     // The midpoint of a slanted edge is not exact, so the shared edge must be found by its end points.
     let a: f64[6] = [0.1, 0.2, 0.7, 1.3, 0.0, 1.1];
     let b: f64[6] = [0.1, 0.2, 1.5, 0.3, 0.7, 1.3];
-    check(ring(&a[0], 3), ring(&b[0], 3), REL_TOUCHES, 0.0, "triangles that share a slanted edge should touch");
+    check(ring(&a[0], 3), ring(&b[0], 3), OV_TOUCHES, 0.0, "triangles that share a slanted edge should touch");
+}
+
+// A shape with n border vertices on a north-south zigzag line, moved by dx. `right`: east of the line.
+fn zigzag(n: usize, dx: f64, right: bool) -> Polygon {
+    let xy = alloc_n<f64>(2 * n + 4);
+    for i in 0..n {
+        xy[2 * i] = (f64)((i * 7919) % 101) / 128.0 + dx;
+        xy[2 * i + 1] = (f64)i;
+    }
+    let far = right ? 50.0 : -50.0;
+    xy[2 * n] = far; xy[2 * n + 1] = (f64)(n - 1);
+    xy[2 * n + 2] = far; xy[2 * n + 3] = 0.0;
+    let p = ring(xy, n + 2);
+    dealloc<f64>(xy);
+    return p;
+}
+
+test "large_shapes_with_a_north_south_border" {
+    // Large shapes in a tall box are turned for the sweep: the result must not show it.
+    let n: usize = 1000;
+    check(zigzag(n, 0.0, false), zigzag(n, 0.0, true), OV_TOUCHES, 0.0, "neighbours with a common border of 1,000 vertices should touch");
+    let a = zigzag(n, 0.0, false);
+    check(zigzag(n, -2.0, false), a, OV_WITHIN, area(zigzag(n, -2.0, false)), "a shape with common edges should be within");
+    let s = scratch_new();
+    let v = intersect(a, rect(-2.0, -5.0, 60.0, (f64)n + 5.0), &s).unwrap();
+    expect(v.rel == OV_OVERLAPS, "a tall box over the border should overlap");
+    expect(fabs(v.area - (area(a) - 48.0 * (f64)(n - 1))) < 1e-9, "the box should cut off a strip 48 wide");
+    expect(fabs(ring_area2(s.rx, s.ry, s.rn) / 2.0 - v.area) < 1e-9, "the result ring is counterclockwise and has the area");
+    let lo = s.rx[0]; let hi = s.rx[0]; let top = s.ry[0];
+    for i in 0..s.rn { lo = dmin(lo, s.rx[i]); hi = dmax(hi, s.rx[i]); top = dmax(top, s.ry[i]); }
+    expect(fabs(lo + 2.0) < 1e-12 && hi == 100.0 / 128.0 && top == (f64)(n - 1), "the result ring is at the place of the shapes");
+    scratch_free(&s);
 }

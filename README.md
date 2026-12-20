@@ -556,13 +556,22 @@ Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It 
 `overlay.zc` intersects two simple polygons (no holes, no self-intersection). It is based on the Greiner-Hormann clipping algorithm, with the entry and exit labels of Foster, Hormann and Popa (2019), and with the envelope short cut of the GEOS OverlayNG code.
 
 1. If the envelopes do not meet, the polygons are disjoint.
-2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings.
+2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings. With more than 256 vertices, the sweep goes along the longer side of the common envelope.
 3. Each crossing is inserted into both rings and labeled entry or exit.
 4. The result rings are traced from the entry nodes. The intersection of two simple polygons has no holes.
 5. Without crossings, a point-in-polygon test gives within, contains or disjoint. If the boundaries only meet, each edge is cut at its contacts. The side of each piece then gives touches, within or contains.
 6. If the boundaries meet and the interiors cross, the result is `Err`. The caller decides.
 
 The function returns the area and the relation. It uses one scratch buffer that grows and is used again, so a join makes no allocation for each pair. See [`examples/intersection.zc`](examples/intersection.zc).
+
+Time for one pair with 34,000 vertices in each polygon and a jagged north-south border (Mac, in use, 2026-12-20, one run):
+
+| Pair | Before | Now |
+|---|--:|--:|
+| Neighbours with a common border | 5.8 s to 11.1 s | 14 ms |
+| Polygons that overlap | 2.8 s to 5.9 s | 3 ms |
+
+The earlier code always sorted along x, so almost all border edges were compared with each other.
 
 ### 10.2 Buffer
 
@@ -818,7 +827,7 @@ The folder `examples/` has six small programs with simple shapes, and one progra
 
 [`examples/expected.txt`](examples/expected.txt) has the output of all programs. `tests/test_examples.sh` compares the programs with it.
 
-To use a module in your own program, import it with the path from your file: `import "../zenc-geo/relate/relate.zc"`. Do not import `relate/` and `overlay.zc` or `buffer.zc` in one program (section 14).
+To use a module in your own program, import it with the path from your file: `import "../zenc-geo/relate/relate.zc"`. One program can import all modules. The relations of `overlay.zc` have names that start with `OV_`. Those of `relate/` start with `REL_`.
 
 ## 13. Project layout
 
@@ -839,6 +848,7 @@ To use a module in your own program, import it with the path from your file: `im
 | `tests/test_native.zc` | Tests for the native port. |
 | `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 random intersection pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates). |
 | `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
+| `tests/test_together.zc` | Test that one program can import `relate/`, `overlay.zc` and `buffer.zc`. |
 | `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
 | `examples/` | Programs that show how to use the modules (section 12.7), their output, and a guide. `examples/pip/` is the point in polygon analysis. |
 | `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
@@ -866,7 +876,7 @@ To use a module in your own program, import it with the path from your file: `im
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
 - **Not measured:** memory use of the benchmark in section 6. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
 - **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. If boundaries meet at a vertex or along an edge, they can return an error.
-- **`overlay.zc` or `buffer.zc`, and `relate/`, not in one program.** Both define `Scratch` and some `REL_*` names. `zc` stops with an error.
+- **The intersection can be slow for some large polygons.** The sweep compares most edge pairs if most edges overlap along the longer side of the common box. Also, polygons that touch at thousands of separate points need a search of the whole ring for each point.
 - **`relate/` takes coordinates or little-endian WKB, not WKT.** Z, M and SRID are not supported. Longitude and latitude are plane coordinates: an edge is a straight line in degrees.
 - **Shapes on a grid give many errors.** In the test with shapes that share grid vertices and edges, the native intersection refused 2,428 of 6,000 pairs (2,507 in the x86_64 test). It gave a result for only 67 overlapping pairs. The native buffer by 0.5 refused 607 of 2,000 shapes. No result was wrong. For data such as building footprints or parcels, use GEOS when the native code returns an error.
 - **Some tables show the earlier code:** the `zenc-native` rows of the Mac and xeon48, the join and the compilers (section 8.11).

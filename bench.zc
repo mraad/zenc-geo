@@ -27,7 +27,7 @@ let g_gpolys: GEOSGeometry**;
 let g_gpts: GEOSGeometry**;
 let g_native: Polygon*;
 let g_points: Point*;
-let g_scratch: Scratch;
+let g_scratch: OverlayScratch;
 let g_bscratch: BufScratch;
 
 fn bench(imp: const char*, op: const char*, reps: int, f: fn*() -> f64) {

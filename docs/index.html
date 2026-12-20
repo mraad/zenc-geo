@@ -480,8 +480,7 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
   <li>If the raw offset curve touches itself without a crossing, <code>buffer_polygon</code> gives an error.</li>
   <li>The GEOS join uses one thread. GEOS supports one context per thread, but this was not measured.</li>
   <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>
-  <li>The edge sort uses insertion sort. It is slow for polygons with thousands of vertices.</li>
-  <li>A program cannot import <code>overlay.zc</code> and <code>relate/</code> together. Both define <code>Scratch</code>.</li>
+  <li><code>intersect</code> can be slow for large polygons if most edges overlap along the longer side of the common box, or if the polygons touch at thousands of separate points.</li>
   <li>The data is synthetic: star polygons with 64 vertices and a square tile lattice.</li>
   <li>The Mac was in use during the runs (<a href="#performance">section 7</a>).</li>
 </ul>
@@ -497,7 +496,7 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
 <h3>11.1 Files</h3>
 <table>
   <tr><th>Path</th><th>Contents</th></tr>
-  <tr><td><code>overlay.zc</code></td><td><code>intersect</code>, <code>Isect</code>, <code>Scratch</code>, relation constants <code>REL_*</code>.</td></tr>
+  <tr><td><code>overlay.zc</code></td><td><code>intersect</code>, <code>Isect</code>, <code>OverlayScratch</code>, relation constants <code>OV_*</code>.</td></tr>
   <tr><td><code>buffer.zc</code></td><td>Native buffer.</td></tr>
   <tr><td><code>join.zc</code></td><td>Join program.</td></tr>
   <tr><td><code>join.sh</code></td><td>Join benchmark on one machine.</td></tr>
@@ -511,17 +510,18 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
   <tr><td><code>examples/</code></td><td>Programs that use the modules, and their output. <code>examples/pip/</code> is the point in polygon analysis.</td></tr>
   <tr><td><code>tests/test_examples.sh</code></td><td>The output of the examples against <code>examples/expected.txt</code>.</td></tr>
   <tr><td><code>tests/test_overlay.zc</code></td><td>Tests with shapes that have known answers.</td></tr>
+  <tr><td><code>tests/test_together.zc</code></td><td>Test that one program can import <code>relate/</code>, <code>overlay.zc</code> and <code>buffer.zc</code>.</td></tr>
   <tr><td><code>tests/test_geos.zc</code></td><td>Native results against GEOS: 3,000 random pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates.</td></tr>
   <tr><td><code>tests/test_join.sh</code></td><td>The three join methods on 2,000 polygons, and a polygon outside the tiles.</td></tr>
 </table>
 <h3>11.2 Relation values of <code>intersect</code></h3>
 <table>
   <tr><th>Constant</th><th class="n">Value</th><th>Meaning</th></tr>
-  <tr><td><code>REL_DISJOINT</code></td><td class="n">0</td><td>No common point.</td></tr>
-  <tr><td><code>REL_TOUCHES</code></td><td class="n">1</td><td>Boundaries meet. Interiors do not meet.</td></tr>
-  <tr><td><code>REL_WITHIN</code></td><td class="n">2</td><td><code>a</code> is inside <code>b</code>.</td></tr>
-  <tr><td><code>REL_CONTAINS</code></td><td class="n">3</td><td><code>b</code> is inside <code>a</code>.</td></tr>
-  <tr><td><code>REL_OVERLAPS</code></td><td class="n">4</td><td>Interiors meet. Neither polygon is inside the other.</td></tr>
+  <tr><td><code>OV_DISJOINT</code></td><td class="n">0</td><td>No common point.</td></tr>
+  <tr><td><code>OV_TOUCHES</code></td><td class="n">1</td><td>Boundaries meet. Interiors do not meet.</td></tr>
+  <tr><td><code>OV_WITHIN</code></td><td class="n">2</td><td><code>a</code> is inside <code>b</code>.</td></tr>
+  <tr><td><code>OV_CONTAINS</code></td><td class="n">3</td><td><code>b</code> is inside <code>a</code>.</td></tr>
+  <tr><td><code>OV_OVERLAPS</code></td><td class="n">4</td><td>Interiors meet. Neither polygon is inside the other.</td></tr>
 </table>
 <h3>11.3 Sources</h3>
 <ul>

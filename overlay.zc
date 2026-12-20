@@ -5,6 +5,8 @@
 // from JTS/GEOS OverlayNG: a disjoint-envelope short cut, and edges outside
 // the envelope overlap are never tested. Candidate edge pairs come from a
 // sweep and prune over edges sorted by min x, not from all n * m pairs.
+// shortcut: the sweep is O(n * m) if most edges overlap along the longer side of the common
+// box, use a tree (relate/index.zc) if such large polygons turn up.
 //
 // Degenerate input (a vertex on the other boundary, or collinear edges) is
 // classified when no edges cross properly (touches, within, contains). When
@@ -12,18 +14,18 @@
 
 import "native.zc"
 
-def REL_DISJOINT: int = 0;
-def REL_TOUCHES: int = 1;
-def REL_WITHIN: int = 2;   // a is inside b
-def REL_CONTAINS: int = 3; // b is inside a
-def REL_OVERLAPS: int = 4; // interiors intersect, neither inside the other
+def OV_DISJOINT: int = 0;
+def OV_TOUCHES: int = 1;
+def OV_WITHIN: int = 2;   // a is inside b
+def OV_CONTAINS: int = 3; // b is inside a
+def OV_OVERLAPS: int = 4; // interiors intersect, neither inside the other
 
 struct Isect {
     rel: int;
     area: f64;
 }
 
-/// One proper crossing of edge ea of a and edge eb of b.
+/// One proper crossing of edge ea of a and edge eb of b. For ring_sides: a pair of edges that can meet.
 struct Cross {
     ea: usize;
     ta: f64;      // position along edge ea, 0..1
@@ -40,7 +42,7 @@ struct Cross {
 
 /// Reusable buffers: one per thread, so the hot path does not allocate.
 /// Every pointer is listed in scratch_free and in one of the two grow functions.
-struct Scratch {
+struct OverlayScratch {
     cap_v: usize;   // vertices of both polygons plus their crossings
     cap_x: usize;   // crossings
     ax: f64*; ay: f64*; aj: isize*;   // a's node list (vertices and crossings); aj = crossing or -1
@@ -56,8 +58,8 @@ struct Scratch {
     ord: usize*; okey: f64*;          // crossing order along one ring
 }
 
-fn scratch_new() -> Scratch {
-    return Scratch {
+fn scratch_new() -> OverlayScratch {
+    return OverlayScratch {
         cap_v: 0, cap_x: 0,
         ax: NULL, ay: NULL, aj: NULL, bx: NULL, by: NULL, bj: NULL, sx: NULL, sy: NULL,
         qx: NULL, qy: NULL, ea: NULL, eb: NULL, ka: NULL, kb: NULL, act_a: NULL, act_b: NULL,
@@ -65,7 +67,7 @@ fn scratch_new() -> Scratch {
     };
 }
 
-fn scratch_free(s: Scratch*) {
+fn scratch_free(s: OverlayScratch*) {
     dealloc<f64>(s.ax); dealloc<f64>(s.ay); dealloc<isize>(s.aj);
     dealloc<f64>(s.bx); dealloc<f64>(s.by); dealloc<isize>(s.bj);
     dealloc<f64>(s.sx); dealloc<f64>(s.sy); dealloc<f64>(s.qx); dealloc<f64>(s.qy);
@@ -79,7 +81,7 @@ fn scratch_free(s: Scratch*) {
 
 // Vertex buffers hold up to cap_v nodes. Growing keeps the contents:
 // intersect() grows them after the vertices are copied in.
-fn scratch_need_v(s: Scratch*, n: usize) {
+fn scratch_need_v(s: OverlayScratch*, n: usize) {
     if (n <= s.cap_v) { return; }
     let o = s.cap_v;
     let c = n * 2;
@@ -94,7 +96,7 @@ fn scratch_need_v(s: Scratch*, n: usize) {
     s.cap_v = c;
 }
 
-fn scratch_need_x(s: Scratch*, n: usize) {
+fn scratch_need_x(s: OverlayScratch*, n: usize) {
     if (n <= s.cap_x) { return; }
     let c = n * 2;
     s.cr = realloc_n<Cross>(s.cr, s.cap_x, c);
@@ -114,8 +116,8 @@ fn ring_area2(x: f64*, y: f64*, n: usize) -> f64 {
     return s;
 }
 
-// Copies the n open-ring vertices of g into (x, y) in counterclockwise order.
-fn load_ccw(g: Polygon, x: f64*, y: f64*) -> usize {
+// Copies the n open-ring vertices of g into (x, y) in counterclockwise order. `turn`: by -90 degrees.
+fn load_ccw(g: Polygon, x: f64*, y: f64*, turn: bool) -> usize {
     let n = g.len / 2 - 1;
     let p = g.p;
     let s = 0.0;
@@ -124,8 +126,8 @@ fn load_ccw(g: Polygon, x: f64*, y: f64*) -> usize {
     }
     for i in 0..n {
         let k = (s >= 0.0) ? i : n - 1 - i;
-        x[i] = p[2 * k];
-        y[i] = p[2 * k + 1];
+        x[i] = turn ? p[2 * k + 1] : p[2 * k];
+        y[i] = turn ? -p[2 * k] : p[2 * k + 1];
     }
     return n;
 }
@@ -151,9 +153,7 @@ fn locate(x: f64*, y: f64*, n: usize, px: f64, py: f64) -> int {
     return inside ? 1 : -1;
 }
 
-// Insertion sort of idx[0..n] by key; n is at most the vertex count of one polygon.
-// shortcut: O(n^2) worst case; fine for the 64-vertex rings here, use a
-// quicksort for polygons with thousands of vertices.
+// Insertion sort of idx[0..n] by key: for short lists, and for lists that are almost in order.
 fn sort_by_key(idx: usize*, key: f64*, n: usize) {
     for i in 1..n {
         let ki = key[i];
@@ -167,6 +167,35 @@ fn sort_by_key(idx: usize*, key: f64*, n: usize) {
         key[j] = ki;
         idx[j] = vi;
     }
+}
+
+/// Heap sort of idx by key: O(n log n), for long lists.
+fn heap_sort(idx: usize*, key: f64*, n: usize) {
+    if (n < 2) { return; }
+    let start = n / 2;
+    let end = n;
+    while (end > 1) {
+        if (start > 0) {
+            start -= 1;
+        } else {
+            end -= 1;
+            let k = key[0]; key[0] = key[end]; key[end] = k;
+            let v = idx[0]; idx[0] = idx[end]; idx[end] = v;
+        }
+        let root = start;
+        while (2 * root + 1 < end) {
+            let child = 2 * root + 1;
+            if (child + 1 < end && key[child] < key[child + 1]) { child += 1; }
+            if (key[root] >= key[child]) { break; }
+            let k = key[root]; key[root] = key[child]; key[child] = k;
+            let v = idx[root]; idx[root] = idx[child]; idx[child] = v;
+            root = child;
+        }
+    }
+}
+
+fn sort_keys(idx: usize*, key: f64*, n: usize) {
+    if (n > 64) { heap_sort(idx, key, n); } else { sort_by_key(idx, key, n); }
 }
 
 // Edges of an open ring (vertex i to i + 1) whose box meets the clip box, sorted by min x.
@@ -185,23 +214,28 @@ fn candidate_edges(x: f64*, y: f64*, n: usize, x0: f64, y0: f64, x1: f64, y1: f6
             k += 1;
         }
     }
-    sort_by_key(out, key, k);
+    sort_keys(out, key, k);
     return k;
+}
+
+struct Counts {
+    proper: usize;
+    contact: usize;
+    near: bool;     // record each pair of edges that can meet, in place of the crossings
 }
 
 def SIDE_IN: int = 1;
 def SIDE_OUT: int = 2;
 
-// Where t (0..1 along edge p-q) lies on an edge of the other ring that is collinear with
+// Where t (0..1 along edge p-q) lies on one of the k edges e that is collinear with
 // p-q. The collinear test is exact at the end points; a midpoint of a slanted edge is not.
-fn on_collinear_edge(px: f64, py: f64, qx: f64, qy: f64, t: f64, ox: f64*, oy: f64*, m: usize) -> bool {
+fn on_collinear_edge(px: f64, py: f64, qx: f64, qy: f64, t: f64, ox: f64*, oy: f64*, m: usize, e: usize*, k: usize) -> bool {
     let dx = qx - px;
     let dy = qy - py;
     let l2 = dx * dx + dy * dy;
-    let j = m - 1;
-    for k in 0..m {
-        let ax = ox[j]; let ay = oy[j]; let bx = ox[k]; let by = oy[k];
-        j = k;
+    for i in 0..k {
+        let j = (e[i] + 1 == m) ? 0 : e[i] + 1;
+        let ax = ox[e[i]]; let ay = oy[e[i]]; let bx = ox[j]; let by = oy[j];
         if ((orient(px, py, qx, qy, ax, ay) == 0.0 && orient(px, py, qx, qy, bx, by) == 0.0)
             || (orient(ax, ay, bx, by, px, py) == 0.0 && orient(ax, ay, bx, by, qx, qy) == 0.0)) {
             let ta = ((ax - px) * dx + (ay - py) * dy) / l2;
@@ -212,13 +246,32 @@ fn on_collinear_edge(px: f64, py: f64, qx: f64, qy: f64, t: f64, ox: f64*, oy: f
     return false;
 }
 
-// Sides of the other ring (SIDE_IN, SIDE_OUT) on which the boundary of ring x/y lies, for
+// Sides of the other ring (SIDE_IN, SIDE_OUT) on which the boundary of a (on_a) or b lies, for
 // rings that meet without a proper crossing. Vertices are not enough: an edge can pass
 // through the other polygon between two contacts. Each edge is cut at the vertices of the
 // other ring that lie on it; then each piece is on one side, and its midpoint shows which.
-fn ring_sides(x: f64*, y: f64*, n: usize, ox: f64*, oy: f64*, m: usize) -> int {
+// s.cr has the `pairs` edge pairs that can meet. An edge in no pair is on the side of the piece before it.
+// shortcut: a search of the whole ring for each piece beside a contact, use an index if rings
+// with thousands of vertices touch at thousands of separate points.
+fn ring_sides(s: OverlayScratch*, on_a: bool, n: usize, m: usize, pairs: usize) -> int {
+    // The types are necessary: without them, zc makes dx and dy integers.
+    let x: f64* = on_a ? s.sx : s.bx;
+    let y: f64* = on_a ? s.sy : s.by;
+    let ox: f64* = on_a ? s.bx : s.sx;
+    let oy: f64* = on_a ? s.by : s.sy;
+    for q in 0..pairs {
+        s.ord[q] = on_a ? s.cr[q].eb : s.cr[q].ea;
+        s.okey[q] = (f64)(on_a ? s.cr[q].ea : s.cr[q].eb);
+    }
+    sort_keys(s.ord, s.okey, pairs);
     let sides: int = 0;
+    let last: int = 0;    // locate of the piece before, 0 if not known
+    let q: usize = 0;
     for i in 0..n {
+        let near = s.ord + q;
+        let k: usize = 0;
+        while (q < pairs && s.okey[q] == (f64)i) { q += 1; k += 1; }
+        if (k == 0 && last != 0) { continue; }
         let j = (i + 1 == n) ? 0 : i + 1;
         let dx = x[j] - x[i];
         let dy = y[j] - y[i];
@@ -226,30 +279,28 @@ fn ring_sides(x: f64*, y: f64*, n: usize, ox: f64*, oy: f64*, m: usize) -> int {
         let t = 0.0;
         while (t < 1.0) {
             let next = 1.0;
-            for k in 0..m {
-                if (orient(x[i], y[i], x[j], y[j], ox[k], oy[k]) == 0.0) {
-                    let u = ((ox[k] - x[i]) * dx + (oy[k] - y[i]) * dy) / l2;
+            for c in 0..2 * k {
+                let v = near[c / 2] + c % 2;
+                if (v == m) { v = 0; }
+                if (orient(x[i], y[i], x[j], y[j], ox[v], oy[v]) == 0.0) {
+                    let u = ((ox[v] - x[i]) * dx + (oy[v] - y[i]) * dy) / l2;
                     if (u > t && u < next) { next = u; }
                 }
             }
             let mid = (t + next) / 2.0;
             t = next;
-            if (on_collinear_edge(x[i], y[i], x[j], y[j], mid, ox, oy, m)) { continue; }
-            let r = locate(ox, oy, m, x[i] + mid * dx, y[i] + mid * dy);
-            if (r > 0) { sides |= SIDE_IN; }
-            if (r < 0) { sides |= SIDE_OUT; }
+            last = 0;
+            if (on_collinear_edge(x[i], y[i], x[j], y[j], mid, ox, oy, m, near, k)) { continue; }
+            last = locate(ox, oy, m, x[i] + mid * dx, y[i] + mid * dy);
+            if (last > 0) { sides |= SIDE_IN; }
+            if (last < 0) { sides |= SIDE_OUT; }
         }
     }
     return sides;
 }
 
-struct Counts {
-    proper: usize;
-    contact: usize;
-}
-
 // Tests edge ea of a against edge eb of b. A proper crossing is recorded in s.
-fn test_pair(s: Scratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*) {
+fn test_pair(s: OverlayScratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*) {
     let ia = (ea + 1 == na) ? 0 : ea + 1;
     let ib = (eb + 1 == nb) ? 0 : eb + 1;
     let a0x = s.sx[ea]; let a0y = s.sy[ea]; let a1x = s.sx[ia]; let a1y = s.sy[ia];
@@ -257,6 +308,20 @@ fn test_pair(s: Scratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*
     if (dmax(a0y, a1y) < dmin(b0y, b1y) || dmin(a0y, a1y) > dmax(b0y, b1y)) { return; }
     let d1: f64 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
     let d2: f64 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
+    if (c.near) {
+        if (dmax(a0x, a1x) < dmin(b0x, b1x) || dmin(a0x, a1x) > dmax(b0x, b1x)) { return; }
+        let e3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
+        let e4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
+        let apart = (d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0) || (e3 > 0.0 && e4 > 0.0) || (e3 < 0.0 && e4 < 0.0);
+        // With rounding, edges on one line can seem apart from one of the two sides.
+        let in_line = (d1 == 0.0 && d2 == 0.0) || (e3 == 0.0 && e4 == 0.0);
+        if (apart && !in_line) { return; }
+        scratch_need_x(s, c.contact + 1);
+        s.cr[c.contact].ea = ea;
+        s.cr[c.contact].eb = eb;
+        c.contact += 1;
+        return;
+    }
     if ((d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0)) { return; }
     let d3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
     let d4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
@@ -281,7 +346,7 @@ fn test_pair(s: Scratch*, na: usize, nb: usize, ea: usize, eb: usize, c: Counts*
 }
 
 // Sweep and prune over the two sorted candidate lists.
-fn find_crossings(s: Scratch*, na: usize, nb: usize, ca: usize, cb: usize, c: Counts*) {
+fn find_crossings(s: OverlayScratch*, na: usize, nb: usize, ca: usize, cb: usize, c: Counts*) {
     let i: usize = 0;
     let j: usize = 0;
     let n_act_a: usize = 0;
@@ -330,13 +395,13 @@ fn find_crossings(s: Scratch*, na: usize, nb: usize, ca: usize, cb: usize, c: Co
 
 // Builds the node list of ring a (on_a) or b, with the crossings inserted in
 // order along each edge, and records each crossing's node index.
-fn insert_nodes(s: Scratch*, on_a: bool, vx: f64*, vy: f64*, n: usize, k: usize,
+fn insert_nodes(s: OverlayScratch*, on_a: bool, vx: f64*, vy: f64*, n: usize, k: usize,
                 ox: f64*, oy: f64*, oj: isize*) -> usize {
     for q in 0..k {
         s.ord[q] = q;
         s.okey[q] = on_a ? (f64)s.cr[q].ea + s.cr[q].ta : (f64)s.cr[q].eb + s.cr[q].tb;
     }
-    sort_by_key(s.ord, s.okey, k);
+    sort_keys(s.ord, s.okey, k);
     let m: usize = 0;
     let q: usize = 0;
     for v in 0..n {
@@ -358,7 +423,7 @@ fn insert_nodes(s: Scratch*, on_a: bool, vx: f64*, vy: f64*, n: usize, k: usize,
 }
 
 // Entry flags: walking the ring from node 0, each crossing toggles inside.
-fn label(s: Scratch*, on_a: bool, oj: isize*, m: usize, start_inside: bool) {
+fn label(s: OverlayScratch*, on_a: bool, oj: isize*, m: usize, start_inside: bool) {
     let inside = start_inside;
     for i in 0..m {
         if (oj[i] >= 0) {
@@ -370,7 +435,7 @@ fn label(s: Scratch*, on_a: bool, oj: isize*, m: usize, start_inside: bool) {
 
 /// Area of a ∩ b and the relation of a to b. `s` holds reusable buffers. For an
 /// overlap, the result rings are left in s.rx/s.ry (s.rn vertices, rings one after another).
-fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
+fn intersect(a: Polygon, b: Polygon, s: OverlayScratch*) -> Result<Isect> {
     let pa = a.p;
     let pb = b.p;
     let na0 = a.len / 2 - 1;
@@ -387,17 +452,25 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
         by0 = dmin(by0, pb[2 * i + 1]); by1 = dmax(by1, pb[2 * i + 1]);
     }
     if (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) {
-        return Result<Isect>::Ok(Isect { rel: REL_DISJOINT, area: 0.0 });
+        return Result<Isect>::Ok(Isect { rel: OV_DISJOINT, area: 0.0 });
     }
     scratch_need_v(s, na0 + nb0 + 2);
-    // sx/sy hold a; bx/by hold b while edges are searched.
-    let na = load_ccw(a, s.sx, s.sy);
-    let nb = load_ccw(b, s.bx, s.by);
     let cx0 = dmax(ax0, bx0); let cx1 = dmin(ax1, bx1);
     let cy0 = dmax(ay0, by0); let cy1 = dmin(ay1, by1);
+    // The sweep goes along x. If the common box is taller than wide, large polygons are turned:
+    // otherwise almost all edges of a north-south border are active at the same time.
+    let turn = na0 + nb0 > 256 && cy1 - cy0 > cx1 - cx0;
+    if (turn) {
+        let x0 = cx0; let x1 = cx1;
+        cx0 = cy0; cx1 = cy1;
+        cy0 = -x1; cy1 = -x0;
+    }
+    // sx/sy hold a; bx/by hold b while edges are searched.
+    let na = load_ccw(a, s.sx, s.sy, turn);
+    let nb = load_ccw(b, s.bx, s.by, turn);
     let ca = candidate_edges(s.sx, s.sy, na, cx0, cy0, cx1, cy1, s.ea, s.ka);
     let cb = candidate_edges(s.bx, s.by, nb, cx0, cy0, cx1, cy1, s.eb, s.kb);
-    let c = Counts { proper: 0, contact: 0 };
+    let c = Counts { proper: 0, contact: 0, near: false };
     find_crossings(s, na, nb, ca, cb, &c);
 
     if (c.proper == 0) {
@@ -405,24 +478,26 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
         let area_b = ring_area2(s.bx, s.by, nb) / 2.0;
         if (c.contact == 0) {
             if (locate(s.bx, s.by, nb, s.sx[0], s.sy[0]) > 0) {
-                return Result<Isect>::Ok(Isect { rel: REL_WITHIN, area: area_a });
+                return Result<Isect>::Ok(Isect { rel: OV_WITHIN, area: area_a });
             }
             if (locate(s.sx, s.sy, na, s.bx[0], s.by[0]) > 0) {
-                return Result<Isect>::Ok(Isect { rel: REL_CONTAINS, area: area_b });
+                return Result<Isect>::Ok(Isect { rel: OV_CONTAINS, area: area_b });
             }
-            return Result<Isect>::Ok(Isect { rel: REL_DISJOINT, area: 0.0 });
+            return Result<Isect>::Ok(Isect { rel: OV_DISJOINT, area: 0.0 });
         }
         // Boundaries meet but do not cross: each ring must lie on one side of the other.
-        let sa = ring_sides(s.sx, s.sy, na, s.bx, s.by, nb);
-        let sb = ring_sides(s.bx, s.by, nb, s.sx, s.sy, na);
+        let w = Counts { proper: 0, contact: 0, near: true };
+        find_crossings(s, na, nb, ca, cb, &w);
+        let sa = ring_sides(s, true, na, nb, w.contact);
+        let sb = ring_sides(s, false, nb, na, w.contact);
         if (sa == SIDE_OUT && sb == SIDE_OUT) {
-            return Result<Isect>::Ok(Isect { rel: REL_TOUCHES, area: 0.0 });
+            return Result<Isect>::Ok(Isect { rel: OV_TOUCHES, area: 0.0 });
         }
         if (sa == SIDE_IN) {
-            return Result<Isect>::Ok(Isect { rel: REL_WITHIN, area: area_a });
+            return Result<Isect>::Ok(Isect { rel: OV_WITHIN, area: area_a });
         }
         if (sb == SIDE_IN) {
-            return Result<Isect>::Ok(Isect { rel: REL_CONTAINS, area: area_b });
+            return Result<Isect>::Ok(Isect { rel: OV_CONTAINS, area: area_b });
         }
         return Result<Isect>::Err("degenerate overlay: boundaries meet at a vertex or edge");
     }
@@ -475,8 +550,8 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
                 ring += ((px - x0) + (ox[pos] - x0)) * (oy[pos] - py);
                 px = ox[pos];
                 py = oy[pos];
-                s.rx[s.rn] = px;
-                s.ry[s.rn] = py;
+                s.rx[s.rn] = turn ? -py : px;
+                s.ry[s.rn] = turn ? px : py;
                 s.rn += 1;
                 steps += 1;
                 if (oj[pos] >= 0) { break; }
@@ -490,5 +565,5 @@ fn intersect(a: Polygon, b: Polygon, s: Scratch*) -> Result<Isect> {
         }
         total += ring;
     }
-    return Result<Isect>::Ok(Isect { rel: REL_OVERLAPS, area: total / 2.0 });
+    return Result<Isect>::Ok(Isect { rel: OV_OVERLAPS, area: total / 2.0 });
 }

@@ -34,6 +34,7 @@ struct Table {
 struct Found {
     zone: usize;     // the first zone
     count: usize;    // more than 1 if the point is on a common edge, or if zones overlap
+    hash: u64;       // of all the zones in order, to compare them with those of GEOS
 }
 
 fn die(what: const char*, why: const char*) {
@@ -41,16 +42,14 @@ fn die(what: const char*, why: const char*) {
     exit(1);
 }
 
-/// Changes hexadecimal text to bytes, in place. Returns the number of bytes.
+/// Changes hexadecimal text to bytes, in place. Returns the number of bytes, or 0 if the text is not valid.
 fn from_hex(text: char*) -> usize {
     let n: usize = strlen(text) / 2;
+    if (text[strspn(text, "0123456789abcdefABCDEF")] != (char)0 || strlen(text) % 2 != 0) { return 0; }
     let out = (u8*)text;
     for i in 0..n {
         let pair: char[3] = [text[2 * i], text[2 * i + 1], (char)0];
-        let end: char* = NULL;
-        let v: long = strtol(&pair[0], &end, 16);
-        if (end != &pair[2]) { return 0; }
-        out[i] = (u8)v;
+        out[i] = (u8)strtol(&pair[0], NULL, 16);
     }
     return n;
 }
@@ -91,6 +90,7 @@ fn read_table(dir: const char*, name: const char*) -> Table {
 fn add_zone(f: Found*, zone: usize) {
     if (f.count == 0) { f.zone = zone; }
     f.count += 1;
+    f.hash = f.hash * 1000003 + (u64)zone + 1;
 }
 
 /// Puts the numbers of the points in the box into out, from tree node k down. Returns the new count.
@@ -206,6 +206,7 @@ fn main(argc: int, argv: char**) -> int {
     let zones = read_table(argv[1], "zones.csv");
     let points = read_table(argv[1], "points.csv");
     if (zones.n == 0) { die("zones.csv", "no zones"); }
+    if (points.n == 0) { die("points.csv", "no points"); }
     for i in 0..points.n {
         let g = points.rows[i].g;
         if (g.elems[0].kind != G_POINT || g.npts != 1) { die(points.rows[i].id, "not a point"); }
@@ -226,7 +227,7 @@ fn main(argc: int, argv: char**) -> int {
         let b = geos[i];
         if (a.count > 0) { inside += 1; }
         if (a.count > 1) { many += 1; }
-        if (a.count != b.count || a.zone != b.zone) {
+        if (a.count != b.count || a.zone != b.zone || a.hash != b.hash) {
             geos_diff += 1;
             println(f"point {points.rows[i].id}: GEOS gives a different zone");
         }

@@ -7,15 +7,15 @@ import "std/io.zc"
 import "../overlay.zc"
 
 fn rel_name(rel: int) -> const char* {
-    if (rel == REL_DISJOINT) { return "disjoint"; }
-    if (rel == REL_TOUCHES) { return "touches"; }
-    if (rel == REL_WITHIN) { return "within"; }
-    if (rel == REL_CONTAINS) { return "contains"; }
+    if (rel == OV_DISJOINT) { return "disjoint"; }
+    if (rel == OV_TOUCHES) { return "touches"; }
+    if (rel == OV_WITHIN) { return "within"; }
+    if (rel == OV_CONTAINS) { return "contains"; }
     return "overlaps";
 }
 
 /// Intersects a and b and prints the result. The relation is that of a to b.
-fn show(name: const char*, a: Polygon, b: Polygon, s: Scratch*) {
+fn show(name: const char*, a: Polygon, b: Polygon, s: OverlayScratch*) {
     let r = intersect(a, b, s);
     if (r.is_err()) {
         println(f"{name}: error: {r.err}");
@@ -23,7 +23,7 @@ fn show(name: const char*, a: Polygon, b: Polygon, s: Scratch*) {
     }
     let i = r.unwrap();
     println(f"{name}: {rel_name(i.rel)}, area {i.area:.1f}");
-    if (i.rel == REL_OVERLAPS) {
+    if (i.rel == OV_OVERLAPS) {
         // Only an overlap leaves a ring in the scratch memory. The next call replaces it.
         for k in 0..s.rn { println(f"    {s.rx[k]:.1f} {s.ry[k]:.1f}"); }
     }

@@ -673,7 +673,9 @@ fn rel_prepared_free(p: Prepared*) {
 
 /// rel_op with a prepared A. The result is always that of rel_op.
 fn rel_prepared_op(op: int, p: Prepared*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
-    if (!p.g.tame || !b.tame) { return rel_op(op, p.g, b, pattern, s); }
+    // Lines without length need a list of points that rel_prepare does not make.
+    let short_lines = p.side.has_l && p.side.dim_real == 0;
+    if (!p.g.tame || !b.tame || short_lines) { return rel_op(op, p.g, b, pattern, s); }
     g_rel_fail = false;
     if (!pred_init(&s.p, op, pattern)) { return REL_ERROR; }
     let r = rel_run(s, p.g, b, p, false);

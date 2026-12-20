@@ -36,7 +36,7 @@ struct BufXing {
     y: f64;
 }
 
-/// Reusable buffers, as Scratch in overlay.zc.
+/// Reusable buffers, as OverlayScratch in overlay.zc.
 struct BufScratch {
     cap_v: usize;                 // input vertices
     cap_c: usize;                 // curve vertices, and result vertices
@@ -110,31 +110,6 @@ fn buf_need_x(s: BufScratch*, n: usize) {
     s.out = realloc_n<isize>(s.out, o, c);
     s.seen = realloc_n<bool>(s.seen, 2 * o, 2 * c);
     s.cap_x = c;
-}
-
-/// Heap sort of idx by key: O(n log n), for the curve edges and the events.
-fn heap_sort(idx: usize*, key: f64*, n: usize) {
-    if (n < 2) { return; }
-    let start = n / 2;
-    let end = n;
-    while (end > 1) {
-        if (start > 0) {
-            start -= 1;
-        } else {
-            end -= 1;
-            let k = key[0]; key[0] = key[end]; key[end] = k;
-            let v = idx[0]; idx[0] = idx[end]; idx[end] = v;
-        }
-        let root = start;
-        while (2 * root + 1 < end) {
-            let child = 2 * root + 1;
-            if (child + 1 < end && key[child] < key[child + 1]) { child += 1; }
-            if (key[root] >= key[child]) { break; }
-            let k = key[root]; key[root] = key[child]; key[child] = k;
-            let v = idx[root]; idx[root] = idx[child]; idx[child] = v;
-            root = child;
-        }
-    }
 }
 
 fn sign_of(v: f64) -> int {

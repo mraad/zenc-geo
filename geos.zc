@@ -9,7 +9,8 @@ import "std/core.zc"
 include <geos_c.h>
 include <stdio.h>
 
-// GEOS sends its messages to a callback; the wrappers read the last one.
+// GEOS sends its messages to a callback; the wrappers read the last one of their thread.
+@thread_local
 let g_geos_lasterr: char[512];
 
 fn geos_on_error(msg: const char*, _userdata: void*) {

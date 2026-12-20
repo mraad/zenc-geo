@@ -297,4 +297,4 @@ import "../zenc-geo/relate/relate.zc"
 ```
 
 - Make one scratch memory for each thread, and use it again for all calls.
-- Do not import `relate/` together with `overlay.zc` or `buffer.zc`. They use the same names, and `zc` stops with an error.
+- One program can import `relate/`, `overlay.zc` and `buffer.zc`.

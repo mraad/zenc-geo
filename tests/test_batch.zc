@@ -63,3 +63,44 @@ test "same_bytes_for_every_number_of_threads" {
     free(as); free(bs); free(want); free(want_m); free(out); free(m);
     rel_scratch_free(s);
 }
+
+fn add_point(g: Geom*, x: f64) {
+    geom_begin(g, G_POINT);
+    geom_ring(g);
+    geom_xy(g, x, 0.0);
+    geom_end(g);
+}
+
+test "threads_share_prepared_points" {
+    // Each call with points on both sides sorted the shared list of A again.
+    let n: usize = 5000;
+    let bs = (Geom**)malloc(n * sizeof(Geom*));
+    for i in 0..n { bs[i] = geom_new(); add_point(bs[i], (f64)(i % 1000) + (i % 2 == 0 ? 0.0 : 0.5)); }
+    let out = (u8*)calloc(n, 1);
+    for k in 0..2 {
+        let a = geom_new();
+        geom_begin(a, k == 0 ? G_MULTIPOINT : G_COLLECTION);
+        for i in 0..1000 { add_point(a, (f64)((i * 617) % 1000)); }
+        if (k == 1) {
+            // A line without length counts as a point.
+            geom_begin(a, G_LINE); geom_ring(a); geom_xy(a, 0.5, 0.0); geom_xy(a, 0.5, 0.0); geom_end(a);
+        }
+        geom_end(a);
+        assert(geom_done(a), "the points are valid");
+        let p = rel_prepare(a);
+        let wrong = 0;
+        for r in 0..20 {
+            rel_prepared_batch(REL_COVERS, p, bs, n, NULL, out, NULL, 8);
+            for i in 0..n {
+                let want = i % 2 == 0 || (k == 1 && bs[i].xs[0] == 0.5);
+                if ((int)out[i] != (want ? REL_TRUE : REL_FALSE)) { wrong += 1; }
+            }
+        }
+        assert(wrong == 0, "threads get the correct result from shared prepared points");
+        rel_prepared_free(p);
+        geom_free(a);
+    }
+    for i in 0..n { geom_free(bs[i]); }
+    free(bs);
+    free(out);
+}

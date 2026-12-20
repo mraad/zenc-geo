@@ -134,13 +134,16 @@ fn push_pt(a: Pt**, n: usize*, cap: usize*, p: Pt) {
 
 /// Fills `pts` with the points, sorted and without repeats. With `lines`, the first vertex
 /// of each line counts as a point: this is for geometries whose lines have no length.
+/// A list that is ready stays as it is: threads share the list of a prepared geometry.
 fn side_points(s: Side*, lines: bool) -> usize {
+    let with_lines = lines && s.has_l;
+    if (s.pts_ready && !with_lines) { return s.npts; }
     s.npts = 0;
     set_clear(&s.pset);
-    s.pts_ready = !lines;
+    s.pts_ready = !with_lines;
     for i in 0..s.g.nelems {
         let e = &s.g.elems[i];
-        if (e.empty || !(e.kind == G_POINT || (lines && is_line(e.kind)))) { continue; }
+        if (e.empty || !(e.kind == G_POINT || (with_lines && is_line(e.kind)))) { continue; }
         let q = geom_pt(s.g, s.g.rings[e.ring0].first);
         if (s.finite) { push_pt(&s.pts, &s.npts, &s.cpts, q); }
         else if (lines) { set_append(&s.pset, q); }

@@ -7,6 +7,8 @@ import "../overlay.zc"
 import "../buffer.zc"
 import "std/sort.zc"
 
+include <pthread.h>
+
 fn area_of(ctx: GEOSContextHandle_t, g: GEOSGeometry*) -> f64 {
     let a = -1.0;
     expect(geos_area(ctx, g, &a), "GEOSArea should succeed");
@@ -31,6 +33,22 @@ test "bad_input_is_error" {
     expect(geos_from_wkb(ctx, &bad[0], 5) == NULL, "an unknown WKB type should give NULL");
     expect(geos_from_wkt(ctx, "POLYGON((0 0") == NULL, "truncated WKT should give NULL");
     expect(strlen(geos_lasterr()) > 0, "the GEOS error message should be kept");
+    geos_finish(ctx);
+}
+
+fn fail_in_thread(_arg: void*) -> void* {
+    let ctx = geos_init();
+    geos_from_wkt(ctx, "not a geometry");
+    geos_finish(ctx);
+    return NULL;
+}
+
+test "each_thread_keeps_its_error" {
+    let ctx = geos_init();
+    let id: pthread_t;
+    expect(pthread_create(&id, NULL, fail_in_thread, NULL) == 0, "the thread should start");
+    pthread_join(id, NULL);
+    expect(strlen(geos_lasterr()) == 0, "an error in another thread should not be seen here");
     geos_finish(ctx);
 }
 
@@ -112,14 +130,14 @@ fn to_geos(ctx: GEOSContextHandle_t, g: Polygon) -> GEOSGeometry* {
 
 fn geos_rel(ctx: GEOSContextHandle_t, a: GEOSGeometry*, b: GEOSGeometry*) -> int {
     let d: char = GEOSDisjoint_r(ctx, a, b);
-    if (d == 1) { return REL_DISJOINT; }
+    if (d == 1) { return OV_DISJOINT; }
     let t: char = GEOSTouches_r(ctx, a, b);
-    if (t == 1) { return REL_TOUCHES; }
+    if (t == 1) { return OV_TOUCHES; }
     let w: char = GEOSWithin_r(ctx, a, b);
-    if (w == 1) { return REL_WITHIN; }
+    if (w == 1) { return OV_WITHIN; }
     let c: char = GEOSContains_r(ctx, a, b);
-    if (c == 1) { return REL_CONTAINS; }
-    return REL_OVERLAPS;
+    if (c == 1) { return OV_CONTAINS; }
+    return OV_OVERLAPS;
 }
 
 test "native_intersection_agrees_with_geos" {

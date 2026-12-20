@@ -1,0 +1,40 @@
+// One program can use the predicates, the intersection and the buffer: no name is in two modules.
+
+import "../relate/batch.zc"
+import "../relate/wkb.zc"
+import "../buffer.zc"
+
+fn square(x: f64*, side: f64) {
+    let xy: f64[10] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+    for i in 0..10 { x[i] = xy[i] * side; }
+}
+
+fn as_geom(p: f64*) -> Geom* {
+    let g = geom_new();
+    geom_begin(g, G_POLYGON);
+    geom_ring(g);
+    for i in 0..5 { geom_xy(g, p[2 * i], p[2 * i + 1]); }
+    geom_end(g);
+    return g;
+}
+
+test "predicates_intersection_and_buffer_in_one_program" {
+    let p: f64[10];
+    let q: f64[10];
+    square(&p[0], 3.0);
+    square(&q[0], 1.0);
+    let a = as_geom(&p[0]);
+    let b = as_geom(&q[0]);
+    let s = rel_scratch();
+    expect(rel_covers(a, b, s) == REL_TRUE, "the large square should cover the small one");
+    let os = scratch_new();
+    let v = intersect(Polygon { p: &p[0], len: 10 }, Polygon { p: &q[0], len: 10 }, &os).unwrap();
+    expect(v.rel == OV_CONTAINS && v.area == 1.0, "the intersection should say contains, with area 1");
+    let bs = buf_scratch_new();
+    expect(buffer_polygon(Polygon { p: &q[0], len: 10 }, 1.0, &bs).unwrap().area > 8.0, "the buffer should be larger than the square");
+    rel_scratch_free(s);
+    scratch_free(&os);
+    buf_scratch_free(&bs);
+    geom_free(a);
+    geom_free(b);
+}
