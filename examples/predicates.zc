@@ -5,6 +5,8 @@
 import "std/io.zc"
 import "../relate/relate.zc"
 
+/// Adds one ring. In a polygon, the last point must be the first point again. The direction of
+/// the ring has no effect.
 fn add_ring(g: Geom*, xy: f64*, n: usize) {
     geom_ring(g);
     for i in 0..n { geom_xy(g, xy[2 * i], xy[2 * i + 1]); }
@@ -19,6 +21,10 @@ fn shape(kind: int, xy: f64*, n: usize) -> Geom* {
     return g;
 }
 
+/// Prints the matrix of park and g, and the predicates that are true.
+///
+/// The matrix has 9 characters, for the interior, boundary and exterior of the park (rows) and of
+/// g (columns). Each is the dimension of the common part: 0 points, 1 lines, 2 area, F nothing.
 fn show(name: const char*, park: Geom*, g: Geom*, s: Scratch*) {
     let m: char[16];
     // Each call gives 1 (true), 0 (false) or 2 (error).
@@ -61,12 +67,20 @@ fn main() -> int {
 
     // Make one scratch memory for each thread, and use it for all calls.
     let s = rel_scratch();
+    // In the interior of the park.
     show("tree", park, tree, s);
+    // In the lake. A hole is not part of the polygon, so the duck is outside the park.
     show("duck", park, duck, s);
+    // On the edge of the lake. The park covers it, but does not contain it: contains needs a
+    // common point in the two interiors.
     show("shore", park, shore, s);
+    // Goes into the park and out again.
     show("path", park, path, s);
+    // Has one edge in common with the park.
     show("plot", park, plot, s);
 
+    // A pattern is a predicate of your own. T is any common part, F is none, 0, 1 and 2 are a
+    // dimension, and * is not examined.
     // The interiors do not meet (F), and the boundaries share a line (1).
     if (rel_relate_pattern(park, plot, "F***1****", s) == REL_TRUE) { println("plot: next to the park"); }
 

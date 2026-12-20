@@ -778,7 +778,7 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 
 ### 12.7 Run the examples
 
-The folder `examples/` has six small programs. Each uses shapes with an answer that you can calculate by hand.
+The folder `examples/` has six small programs. The shapes are simple. [`examples/README.md`](examples/README.md) explains each program and its output.
 
 | Program | What it shows | Needs GEOS |
 |---|---|---|
@@ -838,7 +838,7 @@ To use a module in your own program, import it with the path from your file: `im
 | `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 random intersection pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates). |
 | `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
 | `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
-| `examples/` | Six small programs that show how to use the modules (section 12.7), and their output. |
+| `examples/` | Six small programs that show how to use the modules (section 12.7), their output, and a guide. |
 | `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |

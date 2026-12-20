@@ -1,4 +1,7 @@
 // Intersect two simple polygons: the relation, the common area and the ring of the result.
+//
+// overlay.zc is for simple polygons: one ring, no holes, and edges that do not cross. The ring
+// can go in either direction. For other shapes, use relate/ or GEOS.
 
 import "std/io.zc"
 import "../overlay.zc"
@@ -11,6 +14,7 @@ fn rel_name(rel: int) -> const char* {
     return "overlaps";
 }
 
+/// Intersects a and b and prints the result. The relation is that of a to b.
 fn show(name: const char*, a: Polygon, b: Polygon, s: Scratch*) {
     let r = intersect(a, b, s);
     if (r.is_err()) {
@@ -32,12 +36,16 @@ fn main() {
     let shed: f64[10] = [1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 1.0, 1.0];
     let road: f64[10] = [4.0, 0.0, 5.0, 0.0, 5.0, 4.0, 4.0, 4.0, 4.0, 0.0];
     let copy: f64[10] = [2.0, 0.0, 6.0, 0.0, 6.0, 4.0, 2.0, 4.0, 2.0, 0.0];
+    // A Polygon only points to the coordinates. `len` is the number of values, not of points.
     let a = Polygon { p: &field[0], len: 10 };
 
     // Make one scratch memory for each thread, and use it for all calls.
     let s = scratch_new();
+    // x from 2 to 4 and y from 1 to 3 are in the two polygons: area 4.
     show("flood", a, Polygon { p: &flood[0], len: 10 }, &s);
+    // The shed is fully inside the field, so the area is that of the shed.
     show("shed", a, Polygon { p: &shed[0], len: 10 }, &s);
+    // The road has only an edge in common with the field: the relation is touches, the area 0.
     show("road", a, Polygon { p: &road[0], len: 10 }, &s);
     // The top and bottom edges lie on those of the field: this is an error, not a wrong area.
     show("copy", a, Polygon { p: &copy[0], len: 10 }, &s);

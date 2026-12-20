@@ -1,10 +1,14 @@
 // Make a zone around a polygon, and shrink a polygon, with a positive and a negative distance.
 //
 // The building has the shape of a dumbbell: two 10 x 10 rooms and a corridor, 10 long and 2 wide.
+//
+// A buffer has all points within a distance of the polygon. Corners that point out become round,
+// with 8 segments for each quarter circle, as GEOS does by default.
 
 import "std/io.zc"
 import "../buffer.zc"
 
+/// Makes the buffer and prints its area and the size of each ring.
 fn show(g: Polygon, distance: f64, s: BufScratch*) {
     let r = buffer_polygon(g, distance, s);
     if (r.is_err()) {
@@ -24,9 +28,11 @@ fn main() {
     println(f"building: area {area(building):.2f}");
 
     let s = buf_scratch_new();
+    // The distance uses the unit of the coordinates.
     show(building, 1.0, &s);
     show(building, -2.0, &s);    // the corridor goes away: two rooms of about 6 x 6
     show(building, -6.0, &s);    // nothing stays: area 0, no error
+    // A distance of 0 is an error, and so are NaN and infinity.
     show(building, 0.0, &s);
     buf_scratch_free(&s);
 }

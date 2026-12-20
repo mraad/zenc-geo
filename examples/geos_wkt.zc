@@ -1,4 +1,7 @@
 // Use GEOS from Zen C: the wrappers of geos.zc, and a direct call for a function without one.
+//
+// GEOS accepts all geometry types, also holes and collections. Use it when the native code gives
+// an error. This program must link with GEOS (README, section 12.7).
 
 import "std/io.zc"
 import "../geos.zc"
@@ -12,16 +15,19 @@ fn main() -> int {
         return 1;
     }
 
+    // The result is a new geometry. The caller destroys it.
     let both = geos_intersection(ctx, a, b);
     if (both == NULL) {
         println(f"intersection: {geos_lasterr()}");
         return 1;
     }
+    // Functions that give a number write it through a pointer.
     let size: f64 = 0.0;
     geos_area(ctx, both, &size);
     println(f"area {size:.1f}");
 
     // geos.zc has no wrapper for these functions. Call the C API directly.
+    // Normalize puts the points in a fixed order, so the text is always the same.
     GEOSNormalize_r(ctx, both);
     let writer = GEOSWKTWriter_create_r(ctx);
     let text: char* = GEOSWKTWriter_write_r(ctx, writer, both);
@@ -33,6 +39,7 @@ fn main() -> int {
     let bad = geos_from_wkt(ctx, "POLYGON ((0 0, 1 1");
     if (bad == NULL) { println(f"error: {geos_lasterr()}"); }
 
+    // Destroy the geometries before the context.
     geos_destroy(ctx, both);
     geos_destroy(ctx, a);
     geos_destroy(ctx, b);

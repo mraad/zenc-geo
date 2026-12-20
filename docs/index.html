@@ -290,7 +290,7 @@ r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
 <p>To compare the predicates with GEOS, run <code>tests/parity/run.sh --suite</code>. Then run <code>tests/parity/run.sh --fuzz 200000 --seed 1</code>. The last line must show <code>mismatch 0</code>. On a Mac, the second command can show a small number of mismatches, because the Mac build of GEOS sorts equal angles differently.</p>
 
 <h3 id="usage-examples">6.5 Examples</h3>
-<p>The folder <code>examples/</code> has six small programs. Each uses shapes with an answer that you can calculate by hand. The file <code>examples/expected.txt</code> has their output.</p>
+<p>The folder <code>examples/</code> has six small programs. The file <code>examples/README.md</code> explains each program and its output.</p>
 <table>
   <tr><th>Program</th><th>What it shows</th><th>Needs GEOS</th></tr>
   <tr><td><code>measure.zc</code></td><td>Reads a polygon from WKB. Gives the area, the centroid, the hull area, and point in polygon.</td><td>No</td></tr>

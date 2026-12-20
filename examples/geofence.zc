@@ -2,6 +2,9 @@
 //
 // The positions are the cell centers of a 100 x 100 grid. The zone is an L that covers three
 // quarters of the grid, so it contains 7,500 of them.
+//
+// A prepared geometry keeps an index of the zone, so each test examines only a few edges. This
+// helps when many geometries are compared with the same one.
 
 import "std/io.zc"
 import "../relate/batch.zc"
@@ -21,6 +24,7 @@ fn main() -> int {
     }
 
     let n: usize = SIDE * SIDE;
+    // The batch takes an array of pointers, one for each geometry.
     let positions = alloc_n<Geom*>(n);
     for i in 0..n {
         let g = geom_new();
@@ -41,6 +45,7 @@ fn main() -> int {
     let out = alloc_n<u8>(n);
     rel_prepared_batch(REL_CONTAINS, p, positions, n, NULL, out, NULL, 8);
 
+    // count[0] is outside, count[1] is inside, count[2] is an error.
     let count: usize[3] = [0, 0, 0];
     for i in 0..n { count[(usize)out[i]] += 1; }
     println(f"inside {count[1]}, outside {count[0]}, errors {count[2]}");

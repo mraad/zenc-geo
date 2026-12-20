@@ -5,6 +5,11 @@
 import "std/io.zc"
 import "../native.zc"
 
+// WKB (Well-Known Binary) is the usual binary format for geometry. This one is little-endian:
+//   01         byte order
+//   03000000   type 3, polygon
+//   01000000   1 ring
+//   07000000   7 points, then x and y of each as f64. The last point is the first point again.
 // SELECT ST_AsBinary(geom) gives these bytes, here as hexadecimal text.
 raw {
 static const char LOT_HEX[] =
@@ -15,6 +20,7 @@ static const char LOT_HEX[] =
 }
 
 fn main() -> int {
+    // Two hexadecimal digits make one byte.
     let wkb: u8[256];
     let n: usize = strlen(LOT_HEX) / 2;
     for i in 0..n {
@@ -23,6 +29,7 @@ fn main() -> int {
         wkb[i] = (u8)byte;
     }
 
+    // The result is a polygon or an error text. Examine it before you use the polygon.
     let r = parse_polygon(&wkb[0], n);
     if (r.is_err()) {
         println(f"bad WKB: {r.err}");
@@ -30,12 +37,16 @@ fn main() -> int {
     }
     let lot = r.unwrap();
 
+    // The area is 20 x 10 + 10 x 20. The hull also has the triangle between the two arms, 100.
     let c = centroid(lot);
     println(f"area     {area(lot):.1f}");
     println(f"centroid {c.x:.1f} {c.y:.1f}");
     println(f"hull     {hull_area(lot):.1f}");
+    // The first point is in the upper arm. The second is in the notch of the L: in the hull, but
+    // not in the lot. For a point exactly on an edge, contains can give true or false.
     println(f"(5, 25)  {contains(lot, 5.0, 25.0)}");
     println(f"(15, 20) {contains(lot, 15.0, 20.0)}");
+    // parse_polygon allocated the coordinates.
     lot.free();
 
     // Half of the bytes: parse_polygon finds the error.
