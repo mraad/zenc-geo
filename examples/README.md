@@ -1,6 +1,6 @@
 # Examples
 
-Six small programs that show how to use zenc-geo. The shapes are simple, so you can calculate most answers by hand.
+Six small programs show how to use zenc-geo. The shapes are simple, so you can calculate most answers by hand. A seventh program does a point in polygon analysis of real data ([section 7](#7-point-in-polygon-on-real-data)).
 
 | You want to | Program | Module |
 |---|---|---|
@@ -10,6 +10,7 @@ Six small programs that show how to use zenc-geo. The shapes are simple, so you 
 | Know how two geometries relate | [`predicates.zc`](predicates.zc) | `relate/relate.zc` |
 | Compare one geometry with many | [`geofence.zc`](geofence.zc) | `relate/batch.zc` |
 | Use GEOS, for shapes that the native code does not accept | [`geos_wkt.zc`](geos_wkt.zc) | `geos.zc` |
+| Find the polygon of each point, for many polygons and points | [`pip/pip.zc`](pip/pip.zc) | `relate/batch.zc`, `relate/wkb.zc` |
 
 ## Run
 
@@ -20,7 +21,7 @@ mkdir -p target
 ../zenc/zc run examples/measure.zc -q -o target/measure
 ```
 
-Only `geos_wkt.zc` needs GEOS:
+`geos_wkt.zc` needs GEOS, and `pip/pip.zc` also (section 7):
 
 ```sh
 ../zenc/zc run examples/geos_wkt.zc -q -o target/geos_wkt $(geos-config --cflags) $(geos-config --clibs)
@@ -187,6 +188,105 @@ error: ParseException: Expected word but encountered end of stream
 - `geos.zc` has wrappers for the usual functions. For others, such as `GEOSNormalize_r`, call the C API directly.
 - A wrapper that makes a geometry returns `NULL` on an error. `geos_lasterr()` then has the message.
 - Destroy each geometry that you make, and then call `geos_finish`.
+
+## 7. Point in polygon on real data
+
+[`pip/pip.zc`](pip/pip.zc) finds the zone of each point. Then GEOS does the same work, and the program compares the two results.
+
+The measured data has 27,742 time zone polygons with 418 time zone names, and 10,000 random longitude and latitude points. A polygon can have holes and up to 34,622 vertices. The data is not in this repository. A small sample with 3 zones and 7 points is in [`pip/sample`](pip/sample).
+
+### Run the sample
+
+```sh
+mkdir -p target
+../zenc/zc build examples/pip/pip.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o target/pip
+target/pip examples/pip/sample target/result.csv
+```
+
+Output:
+
+```text
+zones 3, points 7
+in a zone 5, outside 2, in more than one zone 1
+different from GEOS 0, different from the label 0
+```
+
+The time goes to standard error. `target/result.csv` has one row for each point:
+
+```text
+point,lon,lat,zones,zone,name
+1,2,2,1,1,West
+2,5,5,1,2,Lake
+3,15,5,1,3,East
+4,25,5,1,3,East
+5,22,5,0,,
+6,5,20,0,,
+7,10,5,2,1,West
+```
+
+- **Point 2 is in Lake, not in West.** Lake fills a hole of West.
+- **Point 4 is on the second part of East.** East is a MultiPolygon.
+- **Point 5 is between the two parts of East.** It is in the box of East, but not in East.
+- **Point 7 is on the common edge of West and East.** The column `zones` is 2. The columns `zone` and `name` show the first zone.
+
+### Use your data
+
+1. Install [DuckDB](https://duckdb.org).
+2. Make the two input files from GeoParquet. Give the polygons, the points and the output directory:
+
+   ```sh
+   examples/pip/export.sh Polygons.parquet Points.parquet data/pip
+   ```
+
+   The script takes each point whose `OBJECTID` is a multiple of 500. To change this, add a number at the end: `1` takes all points. If your columns have other names, change the two queries in the script.
+
+3. Run the program:
+
+   ```sh
+   target/pip data/pip data/pip/result.csv
+   ```
+
+4. Make sure that the exit status is 0. The exit status is 1 if GEOS gives a different zone for a point.
+
+You can also make the files with a different tool. The first line is a header. Each row has three columns:
+
+| File | Columns |
+|---|---|
+| `zones.csv` | Zone id, name, WKB as hexadecimal text |
+| `points.csv` | Point id, label, WKB as hexadecimal text |
+
+The label is the zone id from a different program, or empty. Here, it is the polygon that ArcGIS found (`POLY_OID`). WKB keeps all bits of the coordinates, so zenc-geo and GEOS read the same numbers.
+
+### Results
+
+Time zone data, commit `2b23e31a` of `zc`, GEOS 3.15.1, on the Mac (2026-12-20):
+
+| Points | In a zone | Outside | In more than one zone | Different from GEOS | Different from ArcGIS | zenc-geo (ms) |
+|---|--:|--:|--:|--:|--:|--:|
+| 10,000 (each 500th point) | 3,449 | 6,551 | 0 | **0** | **0** | 97 |
+| 1,000,000 (each 5th point) | 343,180 | 656,820 | 0 | **0** | **0** | 361 |
+| 20,000 vertices of the polygons | 20,000 | 0 | 4,673 | **0** | No label | 126 |
+
+- Most points are in an ocean, and the polygons cover only land.
+- The third row is the most difficult case: each point is exactly on a boundary. 4,673 of them are on the boundary of more than one polygon.
+- The time includes the two indexes and all comparisons, but not the time to read the files. It is from one run, or the median of three runs for 10,000 points. Other programs used the Mac at the same time.
+- Do not compare this time with the total time of the program. The GEOS part does not use prepared geometries, because the normal GEOS functions are the reference of this project.
+
+### How it works
+
+1. `geom_from_wkb` (`relate/wkb.zc`) makes a `Geom` from the bytes. `geom_done` is false if the bytes are not valid, and `g.err` tells why.
+2. `tree_push` and `tree_build` (`relate/index.zc`) make an index of the points. For each zone, the index gives the points in its box. Most zones have none.
+3. `rel_prepare` makes an index of the edges of the zone.
+4. `rel_prepared_batch` compares the zone with these points, on 8 threads at most.
+
+```zc
+let zone = rel_prepare(zones.rows[z].g);
+rel_prepared_batch(REL_INTERSECTS, zone, near, n, NULL, out, NULL, 8);
+rel_prepared_free(zone);
+```
+
+- **Use `REL_INTERSECTS` if a point on the boundary must count.** `REL_CONTAINS` does not count it. With `REL_CONTAINS`, the 20,000 vertices are in no zone.
+- **The coordinates are on a plane.** An edge is a straight line in degrees, as in GEOS. If a polygon crosses longitude 180, cut it there first. The time zone polygons are already cut.
 
 ## Use a module in your program
 

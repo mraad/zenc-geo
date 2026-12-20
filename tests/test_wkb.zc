@@ -1,0 +1,80 @@
+import "../relate/wkb.zc"
+import "parity/oracle.zc"
+
+let g_shapes: const char*[14] = ["POINT (1.5 -2)", "POINT EMPTY", "LINESTRING (0 0, 1 1, 2 0)", "LINESTRING EMPTY",
+    "POLYGON ((0 0, 9 0, 9 9, 0 9, 0 0), (1 1, 2 1, 2 2, 1 1), (4 4, 5 4, 5 5, 4 4))", "POLYGON EMPTY",
+    "MULTIPOINT ((1 1), (2 2))", "MULTILINESTRING ((0 0, 1 1), (2 2, 3 3, 4 2))",
+    "MULTIPOLYGON (((0 0, 9 0, 9 9, 0 0)), ((20 0, 29 0, 29 9, 20 0), (27 2, 28 2, 28 3, 27 2)))",
+    "MULTIPOLYGON EMPTY", "GEOMETRYCOLLECTION EMPTY",
+    "GEOMETRYCOLLECTION (POINT (1 2), GEOMETRYCOLLECTION (LINESTRING (0 0, 1 1), POLYGON ((0 0, 1 0, 1 1, 0 0))))",
+    "GEOMETRYCOLLECTION (POINT EMPTY, POLYGON EMPTY)", "MULTIPOINT (EMPTY, (3 4))"];
+
+fn geom_same(a: Geom*, b: Geom*) -> bool {
+    if (a.nelems != b.nelems || a.nrings != b.nrings || a.npts != b.npts) { return false; }
+    for i in 0..a.nelems {
+        let p = a.elems[i];
+        let q = b.elems[i];
+        if (p.kind != q.kind || p.parent != q.parent || p.end != q.end || p.nrings != q.nrings || p.empty != q.empty) { return false; }
+    }
+    for i in 0..a.nrings { if (a.rings[i].first != b.rings[i].first || a.rings[i].n != b.rings[i].n) { return false; } }
+    return a.npts == 0 || (memcmp(a.xs, b.xs, a.npts * 8) == 0 && memcmp(a.ys, b.ys, a.npts * 8) == 0);
+}
+
+fn wkb_bad(b: const u8*, n: usize) -> bool {
+    // A copy of the exact size, so a sanitizer sees a read after the end.
+    let copy = (u8*)malloc(n + (n == 0 ? 1 : 0));
+    memcpy(copy, b, n);
+    let g = geom_from_wkb(copy, n);
+    let bad = !geom_done(g);
+    geom_free(g);
+    free(copy);
+    return bad;
+}
+
+test "wkb_gives_the_same_geometry_as_geos" {
+    let ctx = geos_init();
+    for i in 0..14 {
+        let a: GEOSGeometry* = geos_from_wkt(ctx, g_shapes[i]);
+        let n: usize = 0;
+        let w: u8* = GEOSGeomToWKB_buf_r(ctx, a, &n);
+        let want = geom_from_geos(ctx, a);
+        let got = geom_from_wkb(w, n);
+        assert(geom_done(got) && geom_same(got, want), "each type has the same parts and the same bits");
+        // Cut at each byte, and with one more byte.
+        for k in 0..n { assert(wkb_bad(w, (usize)k), "a part of the bytes is an error"); }
+        let longer = (u8*)calloc(n + 1, 1);
+        memcpy(longer, w, n);
+        assert(wkb_bad(longer, n + 1), "bytes after the geometry are an error");
+        free(longer);
+        geom_free(want);
+        geom_free(got);
+        GEOSFree_r(ctx, w);
+        geos_destroy(ctx, a);
+    }
+    geos_finish(ctx);
+}
+
+test "wkb_rejects_what_it_cannot_read" {
+    let p: u8[21];
+    memset(&p[0], 0, 21);
+    p[0] = 1;
+    p[1] = 1;
+    assert(!wkb_bad(&p[0], 21), "the point is valid before the changes");
+    p[0] = 0;
+    assert(wkb_bad(&p[0], 21), "big-endian");
+    p[0] = 1;
+    p[4] = 0x20;
+    assert(wkb_bad(&p[0], 21), "an SRID");
+    p[4] = 0;
+    p[1] = 0;
+    assert(wkb_bad(&p[0], 21), "type 0");
+    // A line with 2^32 - 1 points and no data must not allocate or read.
+    let line: u8[9] = [1, 2, 0, 0, 0, 255, 255, 255, 255];
+    assert(wkb_bad(&line[0], 9), "a count larger than the data");
+    // 100,000 collections, each in the one before.
+    let n: usize = 900000;
+    let deep = (u8*)calloc(n, 1);
+    for i in 0..100000 { deep[9 * i] = 1; deep[9 * i + 1] = 7; deep[9 * i + 5] = i < 99999 ? (u8)1 : (u8)0; }
+    assert(wkb_bad(deep, n), "too many levels");
+    free(deep);
+}

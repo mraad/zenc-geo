@@ -38,3 +38,15 @@ path: 1F20F1102 crosses
 plot: FF2F11212 touches
 plot: next to the park
 open ring: a ring is not closed
+== examples/pip/pip.zc
+zones 3, points 7
+in a zone 5, outside 2, in more than one zone 1
+different from GEOS 0, different from the label 0
+point,lon,lat,zones,zone,name
+1,2,2,1,1,West
+2,5,5,1,2,Lake
+3,15,5,1,3,East
+4,25,5,1,3,East
+5,22,5,0,,
+6,5,20,0,,
+7,10,5,2,1,West

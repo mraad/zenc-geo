@@ -16,6 +16,12 @@ for f in examples/*.zc; do
 	echo "== $f" >> "$out"
 	"$p" >> "$out" || { echo "FAIL: $f"; exit 1; }
 done
+# The point in polygon program, on its small sample. It exits with 1 if GEOS does not agree.
+f=examples/pip/pip.zc p=target/examples/pip
+"$ZC" build "$f" --release -q $(geos-config --cflags) $(geos-config --clibs) -o "$p"
+echo "== $f" >> "$out"
+"$p" examples/pip/sample "$p.csv" >> "$out" 2> "$p.err" || { cat "$p.err" "$out"; echo "FAIL: $f"; exit 1; }
+cat "$p.csv" >> "$out"
 [ -z "${UPDATE:-}" ] || cp "$out" examples/expected.txt
 diff examples/expected.txt "$out" || { echo "FAIL: the output of the examples changed"; exit 1; }
 echo "examples: $(grep -c '^== ' "$out") programs give the expected output"

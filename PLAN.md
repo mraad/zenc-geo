@@ -165,7 +165,7 @@ rel_prepared_batch(op, p, bs, n, pattern, out, matrices, threads)
 
 - **No `rel_error`:** an error has no text. Only `geom_done` gives a cause, in `g.err`.
 - **Prepared geometry is justified:** one polygon against many points or tiles is the main use, and GEOS users expect it.
-- **Not included:** WKT/WKB parsing in the library, other boundary rules, and distance tolerance. Nobody asked for them.
+- **Not included:** WKT/WKB parsing in the library, other boundary rules, and distance tolerance. Nobody asked for them. **Update, 2026-12-20:** `relate/wkb.zc` reads WKB, for the point in polygon example.
 
 ## 5. Parity strategy
 

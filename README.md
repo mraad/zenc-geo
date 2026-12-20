@@ -778,7 +778,7 @@ The generator uses `sin` and `cos` from the C library. macOS and glibc give diff
 
 ### 12.7 Run the examples
 
-The folder `examples/` has six small programs. The shapes are simple. [`examples/README.md`](examples/README.md) explains each program and its output.
+The folder `examples/` has six small programs with simple shapes, and one program for real data. [`examples/README.md`](examples/README.md) explains each program and its output.
 
 | Program | What it shows | Needs GEOS |
 |---|---|---|
@@ -788,6 +788,7 @@ The folder `examples/` has six small programs. The shapes are simple. [`examples
 | [`predicates.zc`](examples/predicates.zc) | Makes a polygon with a hole. Compares it with points, lines and a polygon: the predicates, the DE-9IM matrix and a pattern. | No |
 | [`geofence.zc`](examples/geofence.zc) | Finds which of 10,000 positions are in a zone, with a prepared geometry and threads. | No |
 | [`geos_wkt.zc`](examples/geos_wkt.zc) | Calls GEOS: WKT input and output, an intersection, and an error message. | Yes |
+| [`pip/pip.zc`](examples/pip/pip.zc) | Finds the polygon of each point: 27,742 time zone polygons and 10,000 points, or your data. Compares each result with GEOS. | Yes |
 
 1. Go to the `zenc-geo` directory.
 2. Run a program. These commands need only `zc` and a C compiler:
@@ -827,7 +828,8 @@ To use a module in your own program, import it with the path from your file: `im
 | `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
 | `overlay.zc` | Native intersection and relation of two simple polygons (section 10.1). |
 | `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section 10.2). |
-| `relate/` | The spatial predicates (section 10.3). |
+| `relate/` | The spatial predicates (section 10.3). `relate/wkb.zc` reads WKB of all 2D types. |
+| `tests/test_wkb.zc` | Tests for the WKB reader: GEOS gives the same geometry, and bad bytes give an error. |
 | `tests/test_relate.zc`, `tests/test_robust.zc`, `tests/test_batch.zc` | Tests for the spatial predicates, their arithmetic and the batch calls. |
 | `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, and `farm.sh` for more than one machine. |
 | `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section 8.8). |
@@ -838,7 +840,7 @@ To use a module in your own program, import it with the path from your file: `im
 | `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 random intersection pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates). |
 | `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
 | `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
-| `examples/` | Six small programs that show how to use the modules (section 12.7), their output, and a guide. |
+| `examples/` | Programs that show how to use the modules (section 12.7), their output, and a guide. `examples/pip/` is the point in polygon analysis. |
 | `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |
@@ -865,7 +867,7 @@ To use a module in your own program, import it with the path from your file: `im
 - **Not measured:** memory use of the benchmark in section 6. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
 - **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. If boundaries meet at a vertex or along an edge, they can return an error.
 - **`overlay.zc` or `buffer.zc`, and `relate/`, not in one program.** Both define `Scratch` and some `REL_*` names. `zc` stops with an error.
-- **`relate/` takes coordinates, not WKB or WKT.** Z, M and geographic coordinates are not supported.
+- **`relate/` takes coordinates or little-endian WKB, not WKT.** Z, M and SRID are not supported. Longitude and latitude are plane coordinates: an edge is a straight line in degrees.
 - **Shapes on a grid give many errors.** In the test with shapes that share grid vertices and edges, the native intersection refused 2,428 of 6,000 pairs (2,507 in the x86_64 test). It gave a result for only 67 overlapping pairs. The native buffer by 0.5 refused 607 of 2,000 shapes. No result was wrong. For data such as building footprints or parcels, use GEOS when the native code returns an error.
 - **Some tables show the earlier code:** the `zenc-native` rows of the Mac and xeon48, the join and the compilers (section 8.11).
 - **Load numbers.** All load rows in section 6 use the `mmap` reader and include the test for NaN and infinity. The numbers in section 8.4 for the glibc trim threshold come from an earlier version without that test.

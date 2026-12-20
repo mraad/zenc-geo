@@ -1,0 +1,78 @@
+// Reads WKB (Well-Known Binary), the format of ST_AsBinary in PostGIS and ST_AsWKB in DuckDB.
+// All 2D types, little-endian.
+//
+//     let g = geom_from_wkb(bytes, n);
+//     if (!geom_done(g)) { /* g.err says why */ }
+//
+// The bytes can come from outside: each read is checked against the length.
+
+import "geom.zc"
+
+include <string.h>
+
+def WKB_DEPTH: int = 64;    // collections in collections; stops a stack overflow
+
+struct Wkb {
+    b: const u8*;
+    n: usize;
+    i: usize;    // the next byte
+}
+
+fn wkb_u32(r: Wkb*, out: u32*) -> bool {
+    if (r.n - r.i < 4) { return false; }
+    memcpy(out, r.b + r.i, 4);
+    r.i += 4;
+    return true;
+}
+
+fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
+    if ((r.n - r.i) / 16 < (usize)n) { return false; }
+    geom_ring(g);
+    for _k in 0..n {
+        let p: f64[2] = [0.0, 0.0];
+        memcpy(&p[0], r.b + r.i, 16);
+        r.i += 16;
+        geom_xy(g, p[0], p[1]);
+    }
+    return true;
+}
+
+/// Adds one geometry and its members. False if the bytes are not valid.
+fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
+    if (depth == 0 || r.n - r.i < 5 || r.b[r.i] != 1) { return false; }
+    r.i += 1;
+    let kind: u32 = 0;
+    let n: u32 = 1;
+    wkb_u32(r, &kind);
+    // 1 point, 2 line, 3 polygon, 4 to 7 the collections. Other numbers have Z, M or an SRID.
+    if (kind < 1 || kind > 7) { return false; }
+    if (kind != 1 && !wkb_u32(r, &n)) { return false; }
+    geom_begin(g, kind < 3 ? (int)kind - 1 : (int)kind);
+    if (kind == 1) {
+        if (r.n - r.i < 16) { return false; }
+        let p: f64[2] = [0.0, 0.0];
+        memcpy(&p[0], r.b + r.i, 16);
+        // WKB has no empty point: two NaN values are the usual sign for it.
+        if (isnan(p[0]) && isnan(p[1])) { r.i += 16; }
+        else { wkb_points(r, g, 1); }
+    } else if (kind == 2) {
+        if (!wkb_points(r, g, n)) { return false; }
+    } else {
+        for _k in 0..n {
+            let m: u32 = 0;
+            if (kind == 3) {
+                if (!wkb_u32(r, &m) || !wkb_points(r, g, m)) { return false; }
+            } else if (!wkb_add(r, g, depth - 1)) { return false; }
+        }
+    }
+    geom_end(g);
+    return true;
+}
+
+/// Always gives a Geom. Call geom_done before you use it, and geom_free after.
+fn geom_from_wkb(b: const u8*, n: usize) -> Geom* {
+    let g = geom_new();
+    let r = Wkb { b: b, n: n, i: 0 };
+    if (!wkb_add(&r, g, WKB_DEPTH) || r.i != n) { geom_fail(g, "invalid or unsupported WKB"); }
+    return g;
+}

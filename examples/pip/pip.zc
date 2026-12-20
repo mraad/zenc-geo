@@ -1,0 +1,245 @@
+// Point in polygon on real data: find the zone of each point, and compare the result with GEOS.
+//
+//     pip <directory> [result.csv]
+//
+// The directory has zones.csv (id,name,wkb) and points.csv (id,label,wkb). wkb is hexadecimal
+// text. label is the zone id that a different program gave, or empty. export.sh makes the files.
+// The exit status is 1 if GEOS gives a different result.
+
+import "std/io.zc"
+import "std/time.zc"
+import "../../relate/batch.zc"
+import "../../relate/wkb.zc"
+import "../../geos.zc"
+
+include <stdio.h>
+include <stdlib.h>
+include <string.h>
+include <sys/types.h>
+
+struct Row {
+    id: char*;
+    name: char*;
+    wkb: u8*;
+    len: usize;
+    g: Geom*;
+}
+
+struct Table {
+    rows: Row*;
+    n: usize;
+}
+
+/// The zones of one point.
+struct Found {
+    zone: usize;     // the first zone
+    count: usize;    // more than 1 if the point is on a common edge, or if zones overlap
+}
+
+fn die(what: const char*, why: const char*) {
+    fprintf(stderr, "pip: %s: %s\n", what, why);
+    exit(1);
+}
+
+/// Changes hexadecimal text to bytes, in place. Returns the number of bytes.
+fn from_hex(text: char*) -> usize {
+    let n: usize = strlen(text) / 2;
+    let out = (u8*)text;
+    for i in 0..n {
+        let pair: char[3] = [text[2 * i], text[2 * i + 1], (char)0];
+        let end: char* = NULL;
+        let v: long = strtol(&pair[0], &end, 16);
+        if (end != &pair[2]) { return 0; }
+        out[i] = (u8)v;
+    }
+    return n;
+}
+
+fn read_table(dir: const char*, name: const char*) -> Table {
+    let path: char[4096];
+    snprintf(&path[0], 4096, "%s/%s", dir, name);
+    let f: FILE* = fopen(&path[0], "r");
+    if (f == NULL) { die(&path[0], "cannot open the file"); }
+    let t = Table { rows: NULL, n: 0 };
+    let cap: usize = 0;
+    let line: char* = NULL;
+    let size: usize = 0;
+    getline(&line, &size, f);    // the header
+    while (getline(&line, &size, f) > 0) {
+        line[strcspn(line, "\r\n")] = (char)0;
+        let row: char* = strdup(line);
+        let a: char* = strchr(row, ',');
+        let b: char* = strrchr(row, ',');
+        if (a == NULL || a == b) { die(row, "a row must have three columns"); }
+        *a = (char)0;
+        *b = (char)0;
+        let len = from_hex(b + 1);
+        let g = geom_from_wkb((u8*)(b + 1), len);
+        if (!geom_done(g)) { die(row, g.err); }
+        if (t.n == cap) {
+            cap = cap == 0 ? 1024 : 2 * cap;
+            t.rows = (Row*)geom_grow(t.rows, cap * sizeof(Row));
+        }
+        t.rows[t.n] = Row { id: row, name: a + 1, wkb: (u8*)(b + 1), len: len, g: g };
+        t.n += 1;
+    }
+    free(line);
+    fclose(f);
+    return t;
+}
+
+fn add_zone(f: Found*, zone: usize) {
+    if (f.count == 0) { f.zone = zone; }
+    f.count += 1;
+}
+
+/// Puts the numbers of the points in the box into out, from tree node k down. Returns the new count.
+fn points_in_box(t: Tree*, k: usize, box: Rect, out: usize*, n: usize) -> usize {
+    let node = &t.nodes[k];
+    if (!box_meets(node.box, box)) { return n; }
+    if (node.end == 0) {
+        out[n] = node.first;
+        return n + 1;
+    }
+    for c in node.first..node.end { n = points_in_box(t, c, box, out, n); }
+    return n;
+}
+
+/// The zones of all points, with zenc-geo.
+fn find_zones(zones: Table, points: Table) -> Found* {
+    let found = (Found*)calloc(points.n + 1, sizeof(Found));
+    let near = alloc_n<Geom*>(points.n + 1);
+    let index = alloc_n<usize>(points.n + 1);
+    let out = alloc_n<u8>(points.n + 1);
+    // Most points are far from a zone. An index of the points gives those in its box.
+    let t = (Tree*)calloc(1, sizeof(Tree));
+    for i in 0..points.n { tree_push(t, points.rows[i].g.elems[0].box, (usize)i, 0); }
+    tree_build(t);
+    for z in 0..zones.n {
+        let n: usize = t.n == 0 ? 0 : points_in_box(t, t.n - 1, zones.rows[z].g.elems[0].box, index, 0);
+        if (n == 0) { continue; }
+        for k in 0..n { near[k] = points.rows[index[k]].g; }
+        // Intersects includes the boundary. Contains does not.
+        let zone = rel_prepare(zones.rows[z].g);
+        rel_prepared_batch(REL_INTERSECTS, zone, near, n, NULL, out, NULL, 8);
+        rel_prepared_free(zone);
+        for k in 0..n {
+            if (out[k] == (u8)REL_ERROR) { die(zones.rows[z].id, "the comparison failed"); }
+            if (out[k] == (u8)REL_TRUE) { add_zone(&found[index[k]], z); }
+        }
+    }
+    tree_free(t);
+    free(t);
+    dealloc<Geom*>(near);
+    dealloc<usize>(index);
+    dealloc<u8>(out);
+    return found;
+}
+
+// The GEOS check. It uses nothing from zenc-geo: GEOS reads the same WKB and has its own index.
+
+struct Check {
+    ctx: GEOSContextHandle_t;
+    points: GEOSGeometry**;
+    zone: GEOSGeometry*;
+    z: usize;
+    found: Found*;
+}
+
+/// GEOS calls this for each point in the box of the zone. item is the point number plus 1.
+fn check_point(item: void*, data: void*) {
+    let c = (Check*)data;
+    let i = (usize)item - 1;
+    let r: char = GEOSIntersects_r(c.ctx, c.zone, c.points[i]);
+    if (r == (char)2) { die("GEOS", geos_lasterr()); }
+    if (r == (char)1) { add_zone(&c.found[i], c.z); }
+}
+
+fn find_zones_geos(zones: Table, points: Table) -> Found* {
+    let ctx = geos_init();
+    let found = (Found*)calloc(points.n + 1, sizeof(Found));
+    let c = Check { ctx: ctx, points: alloc_n<GEOSGeometry*>(points.n + 1), zone: NULL, z: 0, found: found };
+    let tree: GEOSSTRtree* = GEOSSTRtree_create_r(ctx, 10);
+    for i in 0..points.n {
+        c.points[i] = geos_from_wkb(ctx, points.rows[i].wkb, points.rows[i].len);
+        if (c.points[i] == NULL) { die(points.rows[i].id, geos_lasterr()); }
+        GEOSSTRtree_insert_r(ctx, tree, c.points[i], (void*)((usize)i + 1));
+    }
+    for z in 0..zones.n {
+        c.z = z;
+        c.zone = geos_from_wkb(ctx, zones.rows[z].wkb, zones.rows[z].len);
+        if (c.zone == NULL) { die(zones.rows[z].id, geos_lasterr()); }
+        GEOSSTRtree_query_r(ctx, tree, c.zone, check_point, (void*)&c);
+        geos_destroy(ctx, c.zone);
+    }
+    GEOSSTRtree_destroy_r(ctx, tree);
+    for i in 0..points.n { geos_destroy(ctx, c.points[i]); }
+    dealloc<GEOSGeometry*>(c.points);
+    geos_finish(ctx);
+    return found;
+}
+
+fn write_result(path: const char*, zones: Table, points: Table, found: Found*) {
+    let f: FILE* = fopen(path, "w");
+    if (f == NULL) { die(path, "cannot write the file"); }
+    fprintf(f, "point,lon,lat,zones,zone,name\n");
+    for i in 0..points.n {
+        let p = points.rows[i];
+        let in_zone = found[i].count > 0;
+        let z = zones.rows[found[i].zone];
+        fprintf(f, "%s,%.17g,%.17g,%zu,%s,%s\n", p.id, p.g.xs[0], p.g.ys[0], found[i].count,
+            in_zone ? z.id : "", in_zone ? z.name : "");
+    }
+    if (fclose(f) != 0) { die(path, "cannot write the file"); }
+}
+
+fn free_table(t: Table) {
+    for i in 0..t.n {
+        geom_free(t.rows[i].g);
+        free(t.rows[i].id);    // the start of the row: name and wkb are parts of it
+    }
+    free(t.rows);
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc < 2) { die("usage", "pip <directory> [result.csv]"); }
+    let zones = read_table(argv[1], "zones.csv");
+    let points = read_table(argv[1], "points.csv");
+    if (zones.n == 0) { die("zones.csv", "no zones"); }
+    for i in 0..points.n {
+        let g = points.rows[i].g;
+        if (g.elems[0].kind != G_POINT || g.npts != 1) { die(points.rows[i].id, "not a point"); }
+    }
+    println(f"zones {zones.n}, points {points.n}");
+
+    let start = Time::now();
+    let found = find_zones(zones, points);
+    fprintf(stderr, "zenc-geo: %d ms\n", (int)(Time::now() - start));
+    let geos = find_zones_geos(zones, points);
+
+    let inside: usize = 0;
+    let many: usize = 0;
+    let geos_diff: usize = 0;
+    let label_diff: usize = 0;
+    for i in 0..points.n {
+        let a = found[i];
+        let b = geos[i];
+        if (a.count > 0) { inside += 1; }
+        if (a.count > 1) { many += 1; }
+        if (a.count != b.count || a.zone != b.zone) {
+            geos_diff += 1;
+            println(f"point {points.rows[i].id}: GEOS gives a different zone");
+        }
+        let id: const char* = a.count > 0 ? zones.rows[a.zone].id : "";
+        if (strcmp(id, points.rows[i].name) != 0) { label_diff += 1; }
+    }
+    println(f"in a zone {inside}, outside {points.n - inside}, in more than one zone {many}");
+    println(f"different from GEOS {geos_diff}, different from the label {label_diff}");
+    if (argc > 2) { write_result(argv[2], zones, points, found); }
+
+    free(found);
+    free(geos);
+    free_table(zones);
+    free_table(points);
+    return geos_diff > 0 ? 1 : 0;
+}
