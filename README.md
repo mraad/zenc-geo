@@ -556,7 +556,7 @@ Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It 
 `overlay.zc` intersects two simple polygons (no holes, no self-intersection). It is based on the Greiner-Hormann clipping algorithm, with the entry and exit labels of Foster, Hormann and Popa (2019), and with the envelope short cut of the GEOS OverlayNG code.
 
 1. If the envelopes do not meet, the polygons are disjoint.
-2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings. With more than 256 vertices, the sweep goes along the longer side of the common envelope.
+2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings. With more than 256 vertices in the two polygons together, the sweep goes along the longer side of the common envelope.
 3. Each crossing is inserted into both rings and labeled entry or exit.
 4. The result rings are traced from the entry nodes. The intersection of two simple polygons has no holes.
 5. Without crossings, a point-in-polygon test gives within, contains or disjoint. If the boundaries only meet, each edge is cut at its contacts. The side of each piece then gives touches, within or contains.
@@ -568,8 +568,8 @@ Time for one pair with 34,000 vertices in each polygon and a jagged north-south 
 
 | Pair | Before | Now |
 |---|--:|--:|
-| Neighbours with a common border | 5.8 s to 11.1 s | 14 ms |
-| Polygons that overlap | 2.8 s to 5.9 s | 3 ms |
+| Neighbours with a common border | 5.8 s to 11.1 s | 10 ms |
+| Polygons that overlap | 2.8 s to 5.9 s | 4 ms |
 
 The earlier code always sorted along x, so almost all border edges were compared with each other.
 

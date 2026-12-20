@@ -44,8 +44,9 @@ fn die(what: const char*, why: const char*) {
 
 /// Changes hexadecimal text to bytes, in place. Returns the number of bytes, or 0 if the text is not valid.
 fn from_hex(text: char*) -> usize {
-    let n: usize = strlen(text) / 2;
-    if (text[strspn(text, "0123456789abcdefABCDEF")] != (char)0 || strlen(text) % 2 != 0) { return 0; }
+    let len: usize = strspn(text, "0123456789abcdefABCDEF");
+    if (text[len] != (char)0 || len % 2 != 0) { return 0; }
+    let n = len / 2;
     let out = (u8*)text;
     for i in 0..n {
         let pair: char[3] = [text[2 * i], text[2 * i + 1], (char)0];

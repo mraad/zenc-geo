@@ -89,7 +89,9 @@ test "threads_share_prepared_points" {
         assert(geom_done(a), "the points are valid");
         let p = rel_prepare(a);
         let wrong = 0;
-        for r in 0..20 {
+        // Only the list of k = 0 is shared. For k = 1, each call makes its own.
+        let rounds = k == 0 ? 20 : 1;
+        for r in 0..rounds {
             rel_prepared_batch(REL_COVERS, p, bs, n, NULL, out, NULL, 8);
             for i in 0..n {
                 let want = i % 2 == 0 || (k == 1 && bs[i].xs[0] == 0.5);

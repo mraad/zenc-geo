@@ -136,9 +136,10 @@ fn zigzag(n: usize, dx: f64, right: bool) -> Polygon {
 test "large_shapes_with_a_north_south_border" {
     // Large shapes in a tall box are turned for the sweep: the result must not show it.
     let n: usize = 1000;
-    check(zigzag(n, 0.0, false), zigzag(n, 0.0, true), OV_TOUCHES, 0.0, "neighbours with a common border of 1,000 vertices should touch");
     let a = zigzag(n, 0.0, false);
-    check(zigzag(n, -2.0, false), a, OV_WITHIN, area(zigzag(n, -2.0, false)), "a shape with common edges should be within");
+    let c = zigzag(n, -2.0, false);
+    check(a, zigzag(n, 0.0, true), OV_TOUCHES, 0.0, "neighbours with a common border of 1,000 vertices should touch");
+    check(c, a, OV_WITHIN, area(c), "a shape with common edges should be within");
     let s = scratch_new();
     let v = intersect(a, rect(-2.0, -5.0, 60.0, (f64)n + 5.0), &s).unwrap();
     expect(v.rel == OV_OVERLAPS, "a tall box over the border should overlap");

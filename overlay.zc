@@ -4,7 +4,8 @@
 // entry/exit labelling of Foster, Hormann and Popa (2019). Speed-ups taken
 // from JTS/GEOS OverlayNG: a disjoint-envelope short cut, and edges outside
 // the envelope overlap are never tested. Candidate edge pairs come from a
-// sweep and prune over edges sorted by min x, not from all n * m pairs.
+// sweep and prune over edges sorted by min x, not from all n * m pairs. Large polygons in
+// a tall box are turned first, so that the sweep goes along the longer side.
 // shortcut: the sweep is O(n * m) if most edges overlap along the longer side of the common
 // box, use a tree (relate/index.zc) if such large polygons turn up.
 //
@@ -25,7 +26,8 @@ struct Isect {
     area: f64;
 }
 
-/// One proper crossing of edge ea of a and edge eb of b. For ring_sides: a pair of edges that can meet.
+/// One proper crossing of edge ea of a and edge eb of b. After a sweep with Counts.near, only
+/// ea and eb are set: a pair of edges that can meet.
 struct Cross {
     ea: usize;
     ta: f64;      // position along edge ea, 0..1
@@ -259,18 +261,22 @@ fn ring_sides(s: OverlayScratch*, on_a: bool, n: usize, m: usize, pairs: usize) 
     let y: f64* = on_a ? s.sy : s.by;
     let ox: f64* = on_a ? s.bx : s.sx;
     let oy: f64* = on_a ? s.by : s.sy;
+    // Counting sort of the pairs by edge: those of edge i are ord[start[i]] to ord[start[i + 1]].
+    // The sweep has ended, so its list is free for the counts.
+    let start = s.act_a;
+    for i in 0..n + 2 { start[i] = 0; }
+    for q in 0..pairs { start[(on_a ? s.cr[q].ea : s.cr[q].eb) + 2] += 1; }
+    for i in 2..n + 2 { start[i] += start[i - 1]; }
     for q in 0..pairs {
-        s.ord[q] = on_a ? s.cr[q].eb : s.cr[q].ea;
-        s.okey[q] = (f64)(on_a ? s.cr[q].ea : s.cr[q].eb);
+        let e: usize = on_a ? s.cr[q].ea : s.cr[q].eb;
+        s.ord[start[e + 1]] = on_a ? s.cr[q].eb : s.cr[q].ea;
+        start[e + 1] += 1;
     }
-    sort_keys(s.ord, s.okey, pairs);
     let sides: int = 0;
     let last: int = 0;    // locate of the piece before, 0 if not known
-    let q: usize = 0;
     for i in 0..n {
-        let near = s.ord + q;
-        let k: usize = 0;
-        while (q < pairs && s.okey[q] == (f64)i) { q += 1; k += 1; }
+        let near = s.ord + start[i];
+        let k = start[i + 1] - start[i];
         if (k == 0 && last != 0) { continue; }
         let j = (i + 1 == n) ? 0 : i + 1;
         let dx = x[j] - x[i];
@@ -308,24 +314,23 @@ fn test_pair(s: OverlayScratch*, na: usize, nb: usize, ea: usize, eb: usize, c: 
     if (dmax(a0y, a1y) < dmin(b0y, b1y) || dmin(a0y, a1y) > dmax(b0y, b1y)) { return; }
     let d1: f64 = orient(b0x, b0y, b1x, b1y, a0x, a0y);
     let d2: f64 = orient(b0x, b0y, b1x, b1y, a1x, a1y);
+    let a_apart = (d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0);
+    if (a_apart && !c.near) { return; }
+    let d3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
+    let d4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
+    let b_apart = (d3 > 0.0 && d4 > 0.0) || (d3 < 0.0 && d4 < 0.0);
     if (c.near) {
         if (dmax(a0x, a1x) < dmin(b0x, b1x) || dmin(a0x, a1x) > dmax(b0x, b1x)) { return; }
-        let e3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
-        let e4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
-        let apart = (d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0) || (e3 > 0.0 && e4 > 0.0) || (e3 < 0.0 && e4 < 0.0);
         // With rounding, edges on one line can seem apart from one of the two sides.
-        let in_line = (d1 == 0.0 && d2 == 0.0) || (e3 == 0.0 && e4 == 0.0);
-        if (apart && !in_line) { return; }
+        let in_line = (d1 == 0.0 && d2 == 0.0) || (d3 == 0.0 && d4 == 0.0);
+        if ((a_apart || b_apart) && !in_line) { return; }
         scratch_need_x(s, c.contact + 1);
         s.cr[c.contact].ea = ea;
         s.cr[c.contact].eb = eb;
         c.contact += 1;
         return;
     }
-    if ((d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0)) { return; }
-    let d3: f64 = orient(a0x, a0y, a1x, a1y, b0x, b0y);
-    let d4: f64 = orient(a0x, a0y, a1x, a1y, b1x, b1y);
-    if ((d3 > 0.0 && d4 > 0.0) || (d3 < 0.0 && d4 < 0.0)) { return; }
+    if (b_apart) { return; }
     if (d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0) {
         let k = c.proper;
         scratch_need_x(s, k + 1);
