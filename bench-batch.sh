@@ -4,7 +4,7 @@
 #   bench-batch.sh [rounds] [passes] [threads...]     default: 3 5 and 1 2 4 8 ... all processors
 #
 # Prints CSV, also to target/bench-batch.csv. Fails if a checksum is different.
-# IMPLS="zenc geos" leaves out Rust.
+# IMPLS="zenc geos" leaves out Rust. Without cargo, Rust is always left out.
 set -euo pipefail
 cd "$(dirname "$0")"
 rounds=${1:-3}; passes=${2:-5}; shift $(($# < 2 ? $# : 2))
@@ -14,7 +14,10 @@ if [ $# = 0 ]; then
 	set -- "$@" "$all"
 fi
 ZC=${ZC:-../zenc/zc}
-IMPLS=${IMPLS:-zenc geos geo}
+if [ -z "${IMPLS:-}" ]; then
+	IMPLS="zenc geos"
+	if command -v cargo >/dev/null; then IMPLS="$IMPLS geo"; else echo "$0: no cargo: Rust geo is left out" >&2; fi
+fi
 mkdir -p target data/relate
 # shellcheck disable=SC2046
 for p in bench-relate bench-batch; do

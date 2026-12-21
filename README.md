@@ -68,11 +68,11 @@ The native intersection (`overlay.zc`, section 10.1) and the native buffer (`buf
 
 The method is the same as in hare-geo:
 
-1. The data generator from hare-geo makes the data with a fixed seed. Each polygon is star-shaped and has 64 vertices. There are 1,000,000 points in total.
+1. The data generator (`gen.zc`) makes the data with a fixed seed. It is a port of the generator of hare-geo, and writes the same bytes on the same machine. Each polygon is star-shaped and has 64 vertices. There are 1,000,000 points in total.
 2. Each program loads the data files into memory.
 3. Each program does 2 warm-up passes, then 10 timed passes of each operation. It records the median time and the minimum time.
 4. `run.sh` repeats this three times (three rounds). The result tables show the median of the three round medians.
-5. `run.sh` compares each checksum with the `rust-geos` checksum. The tolerance is 1e-9 (relative). For intersection, it is 1e-6. For `geo` buffer, it is 1e-3. If one checksum is different, `run.sh` stops with a non-zero exit code.
+5. `run.sh` compares each checksum with the `rust-geos` checksum. The tolerance is 1e-9 (relative). For intersection, it is 1e-6. For `geo` buffer, it is 1e-3. If one checksum is different, `run.sh` stops with a non-zero exit code. Without the Rust programs, the reference is `zenc-geos`.
 
 Conditions:
 
@@ -668,12 +668,12 @@ The links go to the reports in the older repository, which have a small program 
 - macOS or Linux, on arm64 or x86_64.
 - A C compiler (clang or gcc) and `make`, to build `zc`.
 - GEOS 3.15.1 with `libgeos_c` and `geos-config`.
-- Rust 1.85 or later with `cargo`.
-- The `zenc` and `hare-geo` repositories, next to this directory.
+- The `zenc` repository, next to this directory.
+- Optional, for the comparisons with Rust: Rust 1.85 or later with `cargo`. `run.sh` also needs the `hare-geo` repository, next to this directory.
 
 ### 12.2 Get the code
 
-1. Clone the three repositories into one directory:
+1. Clone the repositories into one directory. `hare-geo` is optional:
 
    ```sh
    git clone https://github.com/zenc-lang-ce/zenc.git
@@ -690,7 +690,7 @@ The links go to the reports in the older repository, which have a small program 
 
    The results in this report used an older compiler: commit `c754b389`, on the branch `fix/macos-test-runner-and-stdlib` of `mraad/zenc-lang`. It is `b3f550e9` plus three fixes, to the test scripts, `std/sync.zc` and `std/sys/info.zc`. zenc-geo does not use these files. To build with that compiler, use the zenc-geo commit `f137629`.
 
-`run.sh` uses `../zenc/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables.
+`run.sh` uses `../zenc/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables. If `cargo` or `hare-geo` is not there, `run.sh` prints a message and leaves out the Rust programs. If `cargo` is not there, `bench-relate.sh` and `bench-batch.sh` do the same. To select the programs, set `IMPLS`: for example `IMPLS="zenc-geos zenc-native"` for `run.sh`, or `IMPLS="zenc geos"` for the other two. `run.sh` needs `zenc-geos` or `rust-geos` in the list, for the checksums. In `bench-batch.sh`, `IMPLS` only selects or leaves out `geo`.
 
 ### 12.3 Install GEOS
 
@@ -716,7 +716,7 @@ The links go to the reports in the older repository, which have a small program 
    ```
 
 3. Make sure that each test file ends with `0 test(s) failed`.
-4. Make sure that the last two lines start with `examples: 6 programs give the expected output` and `join: geos, native and raster agree`. The join test needs `python3`.
+4. Make sure that the last two lines start with `examples: 7 programs give the expected output` and `join: geos, native and raster agree`. The join test needs `python3`.
 
 ### 12.5 Run the benchmark
 
@@ -741,7 +741,8 @@ The links go to the reports in the older repository, which have a small program 
 2. Make the data for 1,000,000 polygons (1 GB):
 
    ```sh
-   target/release/gen 1000000 1000000 data/1000000
+   mkdir -p data/1000000
+   target/gen 1000000 1000000 data/1000000
    ```
 
 3. Build the join program:
@@ -833,7 +834,8 @@ To use a module in your own program, import it with the path from your file: `im
 | `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |
-| `run.sh` | Builds, generates data, runs the four implementations, compares checksums. |
+| `gen.zc` | Makes the data files for `run.sh` and `join.sh`. |
+| `run.sh` | Builds, generates data, runs the implementations, compares checksums. The Rust programs are optional. |
 | `bench-relate.sh`, `bench-relate.zc`, `bench-relate/` | Benchmark of the predicates with GEOS and Rust `geo`, and one kernel in three languages (section 8.12). |
 | `bench-batch.sh`, `bench-batch.zc` | Benchmark of batch calls on threads (section 8.13). |
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |

@@ -53,14 +53,16 @@ def main(path):
         for op in OPS:
             print(f"| {NAMES.get(op, op)} | " + " | ".join(fmt(t.get((n, i, op))) for i in IMPLS) + " |")
         print(f"\nN = {int(n):,}: ratios (below 1× is faster)\n")
-        print("| Operation | zenc-geos ÷ rust-geos | zenc-native ÷ rust-geo | zenc-native ÷ rust-geos |")
-        print("|---|---:|---:|---:|")
+        pairs = [("zenc-geos", "rust-geos"), ("zenc-native", "rust-geo"), ("zenc-native", "rust-geos")]
+        if not any(k[1].startswith("rust-") for k in t):
+            pairs = [("zenc-native", "zenc-geos")]
+        print("| Operation | " + " | ".join(f"{a} ÷ {b}" for a, b in pairs) + " |")
+        print("|---|" + "---:|" * len(pairs))
         for op in OPS:
             def ratio(a, b):
                 x, y = t.get((n, a, op)), t.get((n, b, op))
                 return f"{x / y:.2f}×" if x is not None and y else "—"
-            print(f"| {NAMES.get(op, op)} | {ratio('zenc-geos', 'rust-geos')} | "
-                  f"{ratio('zenc-native', 'rust-geo')} | {ratio('zenc-native', 'rust-geos')} |")
+            print(f"| {NAMES.get(op, op)} | " + " | ".join(ratio(a, b) for a, b in pairs) + " |")
 
 
 if __name__ == "__main__":

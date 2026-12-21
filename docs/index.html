@@ -187,7 +187,7 @@
   <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>2b23e31a</code> of <code>zenc-lang-ce/zenc</code>. The measurements on this page used commit <code>c754b389</code> of <code>mraad/zenc-lang</code>.</td></tr>
   <tr><td>GEOS with <code>libgeos_c</code> and <code>geos-config</code></td><td>3.15.1</td></tr>
   <tr><td>C compiler</td><td>Apple clang (Mac), gcc 11.4 (e5), gcc 13.3 (xeon96, xeon48)</td></tr>
-  <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Only for the data generator and the Rust benchmark.</td></tr>
+  <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Optional: only for the Rust benchmarks.</td></tr>
   <tr><td><code>python3</code></td><td>For <code>dist.sh</code> (clock), <code>tests/test_join.sh</code> and <code>docs/summarize.py</code>.</td></tr>
   <tr><td>Memory for N = 1,000,000</td><td>2.8 GB peak resident memory on the Mac, with the 1 GB data file mapped.</td></tr>
 </table>
@@ -219,7 +219,7 @@
 <table>
   <tr><th>Name</th><th>Type</th><th>Default</th><th>Effect</th></tr>
   <tr><td><code>ZC</code></td><td>path</td><td><code>../zenc/zc</code></td><td>Zen C compiler for <code>run.sh</code> and <code>tests.sh</code>.</td></tr>
-  <tr><td><code>HARE_GEO</code></td><td>path</td><td><code>../hare-geo</code></td><td>Source of the data generator and the Rust benchmark (<code>run.sh</code>).</td></tr>
+  <tr><td><code>HARE_GEO</code></td><td>path</td><td><code>../hare-geo</code></td><td>Source of the Rust benchmark (<code>run.sh</code>). Optional.</td></tr>
   <tr><td><code>CAL</code></td><td>integer</td><td><code>100000</code></td><td>Polygons in the calibration run of <code>dist.sh</code>. The maximum is the number of polygons.</td></tr>
   <tr><td><code>REMOTE_DIR</code></td><td>path</td><td><code>zenc-geo-bench/zenc-geo</code></td><td>zenc-geo directory on each remote machine, relative to its home directory (<code>dist.sh</code>).</td></tr>
 </table>
@@ -241,7 +241,7 @@
   <li>Find the <code>intersection</code> row. Its checksum is the sum of the intersection areas.
 <pre><code>zenc-native,intersection,100000,351.626,350.975,3.759047973887e+04</code></pre></li>
 </ol>
-<p><code>run.sh</code> runs this row with all other operations. It compares the checksum with <code>rust-geos</code> (relative tolerance 1e-6).</p>
+<p><code>run.sh</code> runs this row with all other operations. It compares the checksum with <code>rust-geos</code>, or with <code>zenc-geos</code> if the Rust programs are not there (relative tolerance 1e-6).</p>
 
 <h3>6.2 Join on one machine</h3>
 <p>The command is <code>./join-zenc &lt;geos|native|raster&gt; &lt;data_dir&gt; &lt;threads&gt; &lt;reps&gt; [lo hi]</code>.</p>
@@ -260,7 +260,8 @@ zenc-native-t16,join,1000000,815.662,815.662,1.750983239878e+06</code></pre></li
 <p class="caution">Copy one <code>polys.bin</code> to all machines. Do not make the data on each machine. The generator uses the system <code>sin</code> and <code>cos</code>, so macOS and Linux give different bytes.</p>
 <ol>
   <li>Make the data on one machine:
-<pre><code>target/release/gen 1000000 1000000 data/1000000</code></pre></li>
+<pre><code>mkdir -p data/1000000
+target/gen 1000000 1000000 data/1000000</code></pre></li>
   <li>Copy <code>data/1000000/polys.bin</code> to each remote machine, to <code>~/zenc-geo-bench/zenc-geo/data/mac1m/</code>.</li>
   <li>Build <code>join-zenc</code> on each remote machine (<a href="#installation">section 4</a>).</li>
   <li>Run <code>dist.sh</code> with one <code>host:threads:data_dir</code> argument for each machine. Use <code>local</code> for this machine:

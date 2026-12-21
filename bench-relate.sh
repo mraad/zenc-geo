@@ -5,14 +5,17 @@
 #
 #   bench-relate.sh [rounds] [passes] [vertices...]     (3 10 10 100 1000 10000)
 #
-# IMPLS selects the programs. The Rust crate can have other results: they go to standard error.
+# IMPLS selects the programs. Without cargo, the default leaves out Rust. The Rust crate can have other results: they go to standard error.
 set -euo pipefail
 cd "$(dirname "$0")"
 rounds=${1:-3} passes=${2:-10}
 shift $(($# > 2 ? 2 : $#))
 [ $# -gt 0 ] || set -- 10 100 1000 10000
 ZC=${ZC:-../zenc/zc}
-IMPLS=${IMPLS:-zenc geos geo}
+if [ -z "${IMPLS:-}" ]; then
+	IMPLS="zenc geos"
+	if command -v cargo >/dev/null; then IMPLS="$IMPLS geo"; else echo "$0: no cargo: Rust geo is left out" >&2; fi
+fi
 mkdir -p target data/relate
 # shellcheck disable=SC2046
 "$ZC" build bench-relate.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o target/bench-relate >&2
