@@ -811,7 +811,7 @@ To use a module in your own program, import it with the path from your file: `im
 
 ### 12.8 Use Docker
 
-`docker/Dockerfile` makes an image for Linux on x86-64 and arm64. It has gcc 16.2, GEOS 3.15.1 and the corrected `zc` (section 5), all built with that gcc. With the image, you do not need steps 12.2 (except this repository) and 12.3. The image has no Rust, so the scripts leave out the Rust programs.
+`docker/Dockerfile` makes an image for Linux on x86-64 and arm64. It has gcc 16.2, GEOS 3.15.1 and the corrected `zc` (section 5), all built with that gcc. With the image, you do not need steps 12.2 (except this repository) and 12.3. This image has no Rust, so the scripts leave out the Rust programs. Step 4 adds Rust.
 
 1. Go to the `zenc-geo` directory.
 2. Build the image:
@@ -826,7 +826,14 @@ To use a module in your own program, import it with the path from your file: `im
    docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" zenc-geo ./tests.sh
    ```
 
-The tests pass in the image on xeon96, xeon48, xeon192, e5 and an NVIDIA Jetson AGX Orin (arm64). The container does not change the times: on xeon192, the same program took 0.99× to 1.02× the time outside Docker, for each operation of section 6 at N = 10,000. The tables of this report do not use the image.
+4. To compare with the Rust programs, get `hare-geo` (step 12.2). Then build and use the image with Rust 1.100.1:
+
+   ```sh
+   docker build -t zenc-geo:rust --target rust docker
+   docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" -v "$PWD/../hare-geo:/hare-geo:ro" zenc-geo:rust ./run.sh
+   ```
+
+The tests pass in the image on xeon96, xeon48, xeon192, e5, an NVIDIA Jetson AGX Orin (arm64), an NVIDIA DGX Spark (arm64) and a Mac. The container does not change the times: on xeon192, the same program took 0.99× to 1.02× the time outside Docker, for each operation of section 6 at N = 10,000. The tables of this report do not use the image.
 
 ## 13. Project layout
 
