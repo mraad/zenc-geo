@@ -25,7 +25,7 @@
 <body>
 
 <h1>zenc-geo: native intersection, buffer, join and spatial predicates in Zen C</h1>
-<p class="updated">Last updated: 2026-12-20</p>
+<p class="updated">Last updated: 2026-12-21</p>
 
 <nav>
 <ol>
@@ -56,14 +56,14 @@
 <p>The results:</p>
 <ul>
   <li>The predicates agree with GEOS 3.15.1 on 98,000,000 random pairs and on the GEOS and JTS test files.</li>
-  <li>On the Mac at 100,000 polygon pairs, native intersection takes 357 ms. Rust <code>geo</code> takes 2,424 ms. GEOS takes 6,552 ms.</li>
-  <li>On xeon48 at 100,000 polygons, native buffer takes 2,862 ms. Rust <code>geo</code> takes 17,255 ms. GEOS takes 18,712 ms.</li>
+  <li>On m4pro at 100,000 polygon pairs, native intersection takes 350 ms. Rust <code>geo</code> takes 2,259 ms. GEOS takes 5,789 ms.</li>
+  <li>On xeon96 at 100,000 polygons, native buffer takes 3,375 ms. Rust <code>geo</code> takes 21,627 ms. GEOS takes 20,713 ms.</li>
   <li>In 35,643 test cases with positive and negative distances, the native buffer agrees with GEOS. The area, the number of rings and the number of vertices are the same.</li>
   <li>The native result agrees with GEOS. On 3,000 random pairs, the largest relative area error is 3.2e-14. All relations agree.</li>
   <li>On 6,000 pairs of shapes on a grid, no native result is wrong. But the native code gives an error for approximately 40 % of them (<a href="#limits">section 9</a>).</li>
-  <li>The native join is 32 times faster than the GEOS join on one thread (936 ms against 30,235 ms, 100,000 polygons).</li>
+  <li>The native join is 28 to 37 times faster than the GEOS join on one thread. On m4pro with 100,000 polygons, it takes 864 ms against 24,550 ms.</li>
   <li>The raster filter does not decrease the time on this data.</li>
-  <li>A distributed join on three machines gives the same counts and area as one machine.</li>
+  <li>A distributed join on five machines gives the same counts and area as one machine.</li>
 </ul>
 
 <h2 id="architecture">2. Architecture</h2>
@@ -183,25 +183,28 @@
 <h2 id="requirements">3. Requirements</h2>
 <table>
   <tr><th>Item</th><th>Version used</th></tr>
-  <tr><td>Operating system</td><td>macOS (arm64), Ubuntu 22.04 and 24.04 (x86_64)</td></tr>
-  <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>2b23e31a</code> of <code>zenc-lang-ce/zenc</code>. The measurements on this page used commit <code>c754b389</code> of <code>mraad/zenc-lang</code>.</td></tr>
+  <tr><td>Operating system</td><td>macOS 27.3 (arm64), Ubuntu 22.04 (x86_64), Ubuntu 24.04 (x86_64 and arm64)</td></tr>
+  <tr><td>Zen C compiler <code>zc</code></td><td>Commit <code>071746b2</code> of <code>zenc-lang-ce/zenc</code>, with <code>docker/zenc-685-686.patch</code>.</td></tr>
   <tr><td>GEOS with <code>libgeos_c</code> and <code>geos-config</code></td><td>3.15.1</td></tr>
-  <tr><td>C compiler</td><td>Apple clang (Mac), gcc 11.4 (e5), gcc 13.3 (xeon96, xeon48)</td></tr>
-  <tr><td>Rust with <code>cargo</code></td><td>1.97.1 (Mac), 1.100 (Linux). Optional: only for the Rust benchmarks.</td></tr>
+  <tr><td>C compiler</td><td>Apple clang 21 (m4pro), gcc 16.2 in the Docker image (all Linux machines)</td></tr>
+  <tr><td>Rust with <code>cargo</code></td><td>1.100.1. Optional: only for the Rust benchmarks.</td></tr>
   <tr><td><code>python3</code></td><td>For <code>dist.sh</code> (clock), <code>tests/test_join.sh</code> and <code>docs/summarize.py</code>.</td></tr>
-  <tr><td>Memory for N = 1,000,000</td><td>2.8 GB peak resident memory on the Mac, with the 1 GB data file mapped.</td></tr>
+  <tr><td>Memory for N = 1,000,000</td><td>2.8 GB peak resident memory on m4pro, with the 1 GB data file mapped.</td></tr>
 </table>
 <p>The machines used:</p>
 <table>
   <tr><th>Machine</th><th>CPU</th><th>Threads used</th></tr>
-  <tr><td>Mac</td><td>Apple M4 Max, 12 performance and 4 efficiency cores</td><td>16</td></tr>
+  <tr><td>m4pro</td><td>Apple M4 Pro, 10 performance and 4 efficiency cores</td><td>14</td></tr>
   <tr><td>xeon48</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 48 vCPUs</td><td>48</td></tr>
   <tr><td>e5</td><td>Intel Xeon E5-1620 v3, 3.5 GHz, 8 threads</td><td>8</td></tr>
-  <tr><td>xeon96</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 96 vCPUs</td><td>Pairwise intersection only</td></tr>
+  <tr><td>orin</td><td>NVIDIA Jetson AGX Orin, 12 Cortex-A78AE cores</td><td>12</td></tr>
+  <tr><td>spark</td><td>NVIDIA DGX Spark, 10 Cortex-X925 (fast) and 10 Cortex-A725 cores</td><td>10 and 20</td></tr>
+  <tr><td>xeon96</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 96 vCPUs</td><td>1 (sections 7.1 and 7.7)</td></tr>
+  <tr><td>xeon192</td><td>Intel Xeon Platinum 8559C, KVM virtual machine, 192 vCPUs</td><td>1 to 192 (section 7.8)</td></tr>
 </table>
 
 <h2 id="installation">4. Installation</h2>
-<p>The <code>README.md</code> file, section 12, gives the full procedure for GEOS, <code>zc</code> and Rust. These steps build the two programs of this page:</p>
+<p>The <code>README.md</code> file, section 12, gives the full procedure for GEOS, <code>zc</code>, Rust and the Docker image. These steps build the two programs of this page:</p>
 <ol>
   <li>Go to the <code>zenc-geo</code> directory.</li>
   <li>Build the benchmark program:
@@ -239,18 +242,18 @@
   <li>Run the native benchmark on one data directory:
 <pre><code>./bench-zenc native data/100000 10</code></pre></li>
   <li>Find the <code>intersection</code> row. Its checksum is the sum of the intersection areas.
-<pre><code>zenc-native,intersection,100000,351.626,350.975,3.759047973887e+04</code></pre></li>
+<pre><code>zenc-native,intersection,100000,344.705,343.904,3.759047973887e+04</code></pre></li>
 </ol>
 <p><code>run.sh</code> runs this row with all other operations. It compares the checksum with <code>rust-geos</code>, or with <code>zenc-geos</code> if the Rust programs are not there (relative tolerance 1e-6).</p>
 
 <h3>6.2 Join on one machine</h3>
 <p>The command is <code>./join-zenc &lt;geos|native|raster&gt; &lt;data_dir&gt; &lt;threads&gt; &lt;reps&gt; [lo hi]</code>.</p>
 <ol>
-  <li>Run the native join with 16 threads and 3 repetitions:
-<pre><code>./join-zenc native data/1000000 16 3</code></pre></li>
+  <li>Run the native join with 14 threads and 3 repetitions:
+<pre><code>./join-zenc native data/1000000 14 3</code></pre></li>
   <li>Examine the two output lines. The first line goes to standard error:
-<pre><code>counts zenc-native-t16 lo=0 hi=1000000 tiles=8008000 disjoint=535695 touches=0 within=498184 overlaps=14966121 raster_disjoint=0 raster_within=0 failed=0
-zenc-native-t16,join,1000000,815.662,815.662,1.750983239878e+06</code></pre></li>
+<pre><code>counts zenc-native-t14 lo=0 hi=1000000 tiles=8008000 disjoint=535695 touches=0 within=498184 overlaps=14966121 raster_disjoint=0 raster_within=0 failed=0
+zenc-native-t14,join,1000000,886.580,872.123,1.750983239879e+06</code></pre></li>
   <li>Make sure that <code>failed=0</code>. If a pair failed, the program exits with status 1.</li>
 </ol>
 <p>The CSV columns are <code>impl,op,n,median_ms,min_ms,checksum</code>. The time includes the index build and the join. It does not include reading the file or making the tiles.</p>
@@ -265,10 +268,10 @@ target/gen 1000000 1000000 data/1000000</code></pre></li>
   <li>Copy <code>data/1000000/polys.bin</code> to each remote machine, to <code>~/zenc-geo-bench/zenc-geo/data/mac1m/</code>.</li>
   <li>Build <code>join-zenc</code> on each remote machine (<a href="#installation">section 4</a>).</li>
   <li>Run <code>dist.sh</code> with one <code>host:threads:data_dir</code> argument for each machine. Use <code>local</code> for this machine:
-<pre><code>./dist.sh 1000000 native local:16:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m</code></pre></li>
+<pre><code>./dist.sh 1000000 native local:14:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m</code></pre></li>
   <li>Make sure that the checksum and the counts are the same as on one machine:
 <pre><code>counts overlaps=14966121 raster_within=0 touches=0 raster_disjoint=0 failed=0 disjoint=535695 within=498184
-zenc-native-dist3,join,1000000,1082.200,716.541,1.750983239878e+06</code></pre></li>
+zenc-native-dist3,join,1000000,1162.976,353.566,1.750983239879e+06</code></pre></li>
 </ol>
 <p><code>dist.sh</code> first compares the SHA-256 of <code>polys.bin</code> on all machines. If one is different, it stops. Then it runs each machine on the same calibration shard. The speed of each machine sets the size of its shard. All shards then run at the same time. The fourth CSV column is the wall time of all shards. The fifth column is the join time of the slowest shard.</p>
 <p><code>dist.sh</code> keeps one <code>ssh</code> connection for each remote machine (<code>ControlMaster</code>). The first command opens the connection, so the timed run does not include connection setup.</p>
@@ -337,7 +340,7 @@ different from GEOS 0, different from the label 0</code></pre></li>
 target/pip data/pip data/pip/result.csv</code></pre></li>
   <li>Make sure that the exit status is 0. It is 1 if GEOS gives a different polygon for a point.</li>
 </ol>
-<p>Results with 27,742 time zone polygons, on the Mac (2026-12-20). Other programs used the Mac at the same time.</p>
+<p>Results with 27,742 time zone polygons, on a Mac with an M4 Max (2026-12-20). Other programs used the Mac at the same time.</p>
 <table>
   <tr><th>Points</th><th class="n">In a zone</th><th class="n">Outside</th><th class="n">In more than one zone</th><th class="n">Different from GEOS</th><th class="n">Different from ArcGIS</th><th class="n">zenc-geo (ms)</th></tr>
   <tr><td>10,000 random points</td><td class="n">3,449</td><td class="n">6,551</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">97</td></tr>
@@ -347,100 +350,110 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
 <p>The file <code>examples/README.md</code>, section 7, explains the input files, the sample and the code.</p>
 
 <h2 id="performance">7. Measured performance</h2>
-<p class="caution">Other programs used the Mac during these runs. Spotlight indexing and security scans of new binaries gave load averages of 6 to 23. Single-thread Mac times stayed within 6 %. Multithread Mac times changed by up to 2.2 times. The values in 7.1 and 7.7 come from a later run. Other programs also used the Mac during that run.</p>
-<p class="caution">The code changed on 2026-12-19, to correct wrong results for contacts and for large coordinates. In 7.1 and 7.7, the <code>zenc-native</code> values of xeon96 and e5 show the current code. All other values in this section show the earlier code. On xeon96 and e5, the change of the time is 2 % or less for intersection, buffer and the join. See <code>README.md</code>, section 8.11. xeon48 is no longer in use.</p>
+<p>All values are from 2026-12-21, with the current code, except the last two points of section 7.8. The Linux machines used the Docker image of <code>README.md</code>, section 12.8, with gcc 16.2. m4pro used Apple clang 21. No other benchmark or program of a user ran at the same time.</p>
+<p class="caution">On m4pro, two system services used approximately one core. This makes the values for 14 threads less exact.</p>
 
 <h3>7.1 Pairwise intersection</h3>
 <p>Polygon <i>i</i> and polygon <i>i</i>+1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms. The Rust and GEOS values come from the full runs in <code>results-*.csv</code>.</p>
 <table>
   <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ geo</th></tr>
-  <tr><td>Mac</td><td class="n">6,552</td><td class="n">6,680</td><td class="n">2,424</td><td class="n">357</td><td class="n">0.15</td></tr>
-  <tr><td>xeon96</td><td class="n">13,610</td><td class="n">13,569</td><td class="n">4,673</td><td class="n">975</td><td class="n">0.21</td></tr>
-  <tr><td>e5</td><td class="n">14,164</td><td class="n">14,148</td><td class="n">4,746</td><td class="n">760</td><td class="n">0.16</td></tr>
-  <tr><td>xeon48</td><td class="n">11,053</td><td class="n">11,030</td><td class="n">3,792</td><td class="n">782</td><td class="n">0.21</td></tr>
+  <tr><td>m4pro</td><td class="n">5,789</td><td class="n">5,817</td><td class="n">2,259</td><td class="n">350</td><td class="n">0.15</td></tr>
+  <tr><td>xeon96</td><td class="n">11,881</td><td class="n">11,853</td><td class="n">4,668</td><td class="n">689</td><td class="n">0.15</td></tr>
+  <tr><td>e5</td><td class="n">12,807</td><td class="n">12,797</td><td class="n">4,732</td><td class="n">720</td><td class="n">0.15</td></tr>
+  <tr><td>orin</td><td class="n">14,769</td><td class="n">14,800</td><td class="n">5,255</td><td class="n">851</td><td class="n">0.16</td></tr>
+  <tr><td>spark</td><td class="n">5,860</td><td class="n">5,873</td><td class="n">2,253</td><td class="n">376</td><td class="n">0.17</td></tr>
 </table>
-<p>At N = 10,000, native intersection takes 37 ms (Mac), 97 ms (xeon96), 76 ms (e5) and 78 ms (xeon48). That is 0.16 to 0.21 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
+<p>At N = 10,000, native intersection takes 35 ms (m4pro), 56 ms (xeon48), 72 ms (e5), 85 ms (orin) and 37 ms (spark). That is 0.15 to 0.17 times the <code>geo</code> time. All machines give the checksum <code>3.759047973887e+04</code> (N = 100,000), the same as GEOS.</p>
 <figure>
 <svg width="600" viewBox="0 0 600 190" role="img" aria-labelledby="bar-title" style="max-width:100%;height:auto">
-  <title id="bar-title">Bar chart of pairwise intersection time on the Mac at N = 100,000: rust-geos 6,552 ms, zenc-geos 6,680 ms, rust-geo 2,424 ms, zenc-native 357 ms</title>
+  <title id="bar-title">Bar chart of pairwise intersection time on m4pro at N = 100,000: rust-geos 5,789 ms, zenc-geos 5,817 ms, rust-geo 2,259 ms, zenc-native 350 ms</title>
   <g font-size="13">
     <text x="120" y="32" text-anchor="end">rust-geos</text>
-    <rect x="130" y="18" width="392" height="22" style="fill:var(--bar2)"/><text x="528" y="34">6,552</text>
+    <rect x="130" y="18" width="398" height="22" style="fill:var(--bar2)"/><text x="534" y="34">5,789</text>
     <text x="120" y="72" text-anchor="end">zenc-geos</text>
-    <rect x="130" y="58" width="400" height="22" style="fill:var(--bar2)"/><text x="536" y="74">6,680</text>
+    <rect x="130" y="58" width="400" height="22" style="fill:var(--bar2)"/><text x="536" y="74">5,817</text>
     <text x="120" y="112" text-anchor="end">rust-geo</text>
-    <rect x="130" y="98" width="145" height="22" style="fill:var(--bar2)"/><text x="281" y="114">2,424</text>
+    <rect x="130" y="98" width="155" height="22" style="fill:var(--bar2)"/><text x="291" y="114">2,259</text>
     <text x="120" y="152" text-anchor="end">zenc-native</text>
-    <rect x="130" y="138" width="21" height="22" style="fill:var(--bar1)"/><text x="157" y="154">357</text>
+    <rect x="130" y="138" width="24" height="22" style="fill:var(--bar1)"/><text x="160" y="154">350</text>
     <text x="130" y="182" font-size="11">Time in ms for one pass of 99,999 pairs. Shorter is faster.</text>
   </g>
 </svg>
-<figcaption>Figure 2. Pairwise intersection time on the Mac, N = 100,000.</figcaption>
+<figcaption>Figure 2. Pairwise intersection time on m4pro, N = 100,000.</figcaption>
 </figure>
 <p>The native code does less work than GEOS and <code>geo</code>. It has no robust predicates, no snapping and no output geometry object. It keeps the result rings in a buffer. Thus this is not a like-for-like comparison of the algorithms.</p>
 
 <h3>7.2 Join on one thread</h3>
 <p>N = 100,000 polygons, 800,800 tiles, 1,600,000 candidates. Median of 3 repetitions, in ms. The raw data is in <code>results-join.csv</code>.</p>
 <table>
-  <tr><th>Method</th><th class="n">Mac</th><th class="n">e5</th><th class="n">xeon48</th></tr>
-  <tr><td><code>geos</code></td><td class="n">30,235</td><td class="n">83,606</td><td class="n">55,524</td></tr>
-  <tr><td><code>native</code></td><td class="n">936</td><td class="n">2,324</td><td class="n">2,046</td></tr>
-  <tr><td><code>raster</code></td><td class="n">1,123</td><td class="n">2,758</td><td class="n">2,498</td></tr>
-  <tr><td><code>native</code> relative to <code>geos</code></td><td class="n">0.031</td><td class="n">0.028</td><td class="n">0.037</td></tr>
+  <tr><th>Method</th><th class="n">m4pro</th><th class="n">xeon48</th><th class="n">e5</th><th class="n">orin</th><th class="n">spark</th></tr>
+  <tr><td><code>geos</code></td><td class="n">24,550</td><td class="n">47,397</td><td class="n">75,510</td><td class="n">87,500</td><td class="n">27,759</td></tr>
+  <tr><td><code>native</code></td><td class="n">864</td><td class="n">1,504</td><td class="n">2,219</td><td class="n">2,385</td><td class="n">927</td></tr>
+  <tr><td><code>raster</code></td><td class="n">1,037</td><td class="n">1,871</td><td class="n">2,631</td><td class="n">2,759</td><td class="n">1,099</td></tr>
+  <tr><td><code>native</code> relative to <code>geos</code></td><td class="n">0.035</td><td class="n">0.032</td><td class="n">0.029</td><td class="n">0.027</td><td class="n">0.033</td></tr>
 </table>
 <p>All three methods give the same counts and the same total area (<code>1.750643121921e+05</code>). At N = 1,000,000 the counts are: disjoint 535,695, within 498,184, overlaps 14,966,121 and touches 0. Random coordinates did not make touches. The tests in <code>tests/test_overlay.zc</code> examine touches.</p>
 
 <h3 id="perf-raster">7.3 Raster filter</h3>
-<p>Mac, N = 10,000, one thread. The native join without the filter takes 94 ms.</p>
+<p>m4pro, N = 10,000, one thread. The native join without the filter takes 92 ms.</p>
 <table>
   <tr><th class="n">Cell side</th><th class="n">Pairs decided disjoint</th><th class="n">Pairs decided within</th><th class="n">Time (ms)</th></tr>
-  <tr><td class="n">0.0625</td><td class="n">1,091</td><td class="n">4,936</td><td class="n">172</td></tr>
-  <tr><td class="n">0.125</td><td class="n">41</td><td class="n">4,936</td><td class="n">134</td></tr>
-  <tr><td class="n">0.25</td><td class="n">0</td><td class="n">4,936</td><td class="n">114</td></tr>
+  <tr><td class="n">0.0625</td><td class="n">1,091</td><td class="n">4,936</td><td class="n">165</td></tr>
+  <tr><td class="n">0.125</td><td class="n">41</td><td class="n">4,936</td><td class="n">130</td></tr>
+  <tr><td class="n">0.25</td><td class="n">0</td><td class="n">4,936</td><td class="n">111</td></tr>
 </table>
-<p>The filter decides all within pairs at each cell size. It is slower than refinement at each cell size. The cause: 94 % of the candidates cross the polygon boundary, so the filter cannot decide them. Also, the refinement of one tile and one 64-vertex polygon takes approximately 0.6 µs, with the index query (94 ms for 160,000 candidates). APRIL is designed for polygons with thousands of vertices, where refinement is expensive.</p>
+<p>The filter decides all within pairs at each cell size. It is slower than refinement at each cell size. The cause: 94 % of the candidates cross the polygon boundary, so the filter cannot decide them. Also, the refinement of one tile and one 64-vertex polygon takes approximately 0.6 µs, with the index query (92 ms for 160,000 candidates). APRIL is designed for polygons with thousands of vertices, where refinement is expensive.</p>
 
 <h3>7.4 Threads</h3>
 <p>Native join, N = 1,000,000, 8,008,000 tiles. Time in ms.</p>
 <table>
   <tr><th>Machine</th><th class="n">1 thread</th><th class="n">All threads</th><th class="n">Speedup</th></tr>
-  <tr><td>Mac (16 threads)</td><td class="n">8,953</td><td class="n">760 to 1,947</td><td class="n">4.6 to 11.8</td></tr>
-  <tr><td>xeon48 (48 threads)</td><td class="n">20,531</td><td class="n">778</td><td class="n">26.4</td></tr>
-  <tr><td>e5 (8 threads)</td><td class="n">23,369</td><td class="n">4,832</td><td class="n">4.8</td></tr>
+  <tr><td>m4pro (14 threads)</td><td class="n">8,745</td><td class="n">887</td><td class="n">9.9</td></tr>
+  <tr><td>xeon48 (48 threads)</td><td class="n">15,096</td><td class="n">651</td><td class="n">23.2</td></tr>
+  <tr><td>e5 (8 threads)</td><td class="n">22,104</td><td class="n">4,666</td><td class="n">4.7</td></tr>
+  <tr><td>orin (12 threads)</td><td class="n">23,817</td><td class="n">2,192</td><td class="n">10.9</td></tr>
+  <tr><td>spark (10 threads, fast cores)</td><td class="n">9,279</td><td class="n">1,085</td><td class="n">8.6</td></tr>
+  <tr><td>spark (20 threads)</td><td class="n">9,279</td><td class="n">763</td><td class="n">12.2</td></tr>
 </table>
-<p>The xeon48 and e5 values come from <code>join.sh</code> after the change of <a href="#perf-x86">7.6</a>. e5 has 4 cores with 2 threads each.</p>
-<p>Mac thread scaling in a quieter period, in ms: 1 thread 8,991, 2 threads 4,547, 4 threads 2,338, 8 threads 1,263, 12 threads 901, 16 threads 760. The time is close to linear up to 8 threads. The four efficiency cores add less.</p>
+<p>The values come from <code>join.sh</code>. The spark value for 20 threads is the median of three separate runs on all 20 cores. e5 has 4 cores with 2 threads each.</p>
+<p>Thread scaling on m4pro comes from other runs than the table (<code>m4pro-scale</code> in <code>results-join.csv</code>). Each value is the median of three rounds, in ms: 1 thread 9,124, 2 threads 4,640, 4 threads 2,395, 8 threads 1,280, 10 threads 1,077, 12 threads 958, 14 threads 874. The time is close to linear up to 8 threads. The four efficiency cores add less.</p>
 
 <h3>7.5 Distributed join</h3>
-<p>N = 1,000,000 on the Mac (16 threads), xeon48 (48 threads) and e5 (8 threads). Two runs:</p>
+<p>N = 1,000,000. m4pro used 14 threads, xeon48 48, e5 8, orin 12 and spark 20. Each value is the median of three runs. The raw data is in <code>results-dist.csv</code>.</p>
 <table>
-  <tr><th>Run</th><th class="n">Wall time (ms)</th><th class="n">Mac shard (ms)</th><th class="n">xeon48 shard (ms)</th><th class="n">e5 shard (ms)</th></tr>
-  <tr><td>1</td><td class="n">1,082</td><td class="n">717</td><td class="n">414</td><td class="n">415</td></tr>
-  <tr><td>2</td><td class="n">1,219</td><td class="n">680</td><td class="n">466</td><td class="n">463</td></tr>
+  <tr><th>Machines</th><th class="n">Wall time (ms)</th><th class="n">Slowest shard (ms)</th></tr>
+  <tr><td>m4pro</td><td class="n">1,254</td><td class="n">894</td></tr>
+  <tr><td>xeon48</td><td class="n">1,788</td><td class="n">658</td></tr>
+  <tr><td>m4pro, xeon48 and e5</td><td class="n">1,163</td><td class="n">354</td></tr>
+  <tr><td>m4pro, xeon48, e5, orin and spark</td><td class="n">900</td><td class="n">227</td></tr>
 </table>
-<p>The Mac alone takes 1.39 s for the same join, from start to exit (16 threads, file read included). The distributed run is 12 % to 22 % faster. The Mac shard was the slowest shard because of the load on the Mac. Without that load, the Mac shard took 347 ms in an earlier run, before <code>mmap</code> and the <code>ssh</code> connection reuse.</p>
+<p>All runs give the same counts. With five machines, the wall time is 28 % less than on m4pro. With three machines, it is 7 % less. In these runs, a different computer started <code>dist.sh</code>, and all shards ran over <code>ssh</code>.</p>
+<p>The network also limits the gain. xeon48 and e5 have a round trip of approximately 100 ms. On Linux, the join program came from the Docker image, but it ran on the host.</p>
 <p>The fixed costs limit the gain: process start, file mapping, tile generation and the grid build. Each machine scans all record headers. Records are approximately 1 KB, so the scan touches each page of the 1 GB file. <code>mmap</code> removes the copy of the file, not the page reads. The measured times used files that were already in the page cache. A larger join gives a larger gain. This was not measured.</p>
 
 <h3 id="perf-x86">7.6 x86 minimum and maximum</h3>
 <p>On x86, gcc compiles <code>fmin</code> and <code>fmax</code> to library calls, because of their NaN rules. The join program had 72 such calls. <code>minmax.h</code> uses a comparison on x86 and <code>fmin</code> on arm64. The inputs never contain NaN.</p>
+<p>The two versions ran in turn, in three rounds. Each value is the median, in ms. The join used N = 1,000,000 and one thread. The pairwise intersection used N = 100,000. The bold value is the version that <code>minmax.h</code> uses.</p>
 <table>
-  <tr><th>Machine</th><th class="n">Before (ms)</th><th class="n">After (ms)</th></tr>
-  <tr><td>xeon48, 1 thread, N = 1,000,000</td><td class="n">29,565</td><td class="n">20,722</td></tr>
-  <tr><td>e5, 1 thread, N = 1,000,000</td><td class="n">35,602</td><td class="n">23,182</td></tr>
-  <tr><td>Mac, pairwise intersection, N = 100,000</td><td class="n">341</td><td class="n">352</td></tr>
+  <tr><th>Machine</th><th class="n">Join, <code>fmin</code></th><th class="n">Join, comparison</th><th class="n">Intersection, <code>fmin</code></th><th class="n">Intersection, comparison</th></tr>
+  <tr><td>xeon48</td><td class="n">29,783</td><td class="n"><b>15,094</b></td><td class="n">952</td><td class="n"><b>559</b></td></tr>
+  <tr><td>e5</td><td class="n">35,519</td><td class="n"><b>22,208</b></td><td class="n">1,117</td><td class="n"><b>722</b></td></tr>
+  <tr><td>m4pro</td><td class="n"><b>9,005</b></td><td class="n">9,251</td><td class="n"><b>345</b></td><td class="n">394</td></tr>
+  <tr><td>orin</td><td class="n"><b>23,852</b></td><td class="n">25,752</td><td class="n"><b>854</b></td><td class="n">872</td></tr>
+  <tr><td>spark</td><td class="n"><b>9,274</b></td><td class="n">10,178</td><td class="n"><b>376</b></td><td class="n">395</td></tr>
 </table>
-<p>A comparison on arm64 was slower: 400 ms for the Mac pairwise intersection. Thus arm64 keeps <code>fmin</code>.</p>
+<p>On x86, the comparison is faster. On arm64, <code>fmin</code> is faster.</p>
 
 <h3 id="perf-buffer">7.7 Buffer</h3>
 <p>Each polygon, distance 0.1, N = 100,000 polygons, one thread. Each value is the median of three round medians, in ms.</p>
 <table>
   <tr><th>Machine</th><th class="n">rust-geos (ms)</th><th class="n">zenc-geos (ms)</th><th class="n">rust-geo (ms)</th><th class="n">zenc-native (ms)</th><th class="n">native ÷ GEOS</th></tr>
-  <tr><td>Mac *</td><td class="n">9,687</td><td class="n">8,942</td><td class="n">11,277</td><td class="n">2,304</td><td class="n">0.24</td></tr>
-  <tr><td>xeon96</td><td class="n">22,992</td><td class="n">22,983</td><td class="n">21,650</td><td class="n">3,435</td><td class="n">0.15</td></tr>
-  <tr><td>e5</td><td class="n">25,557</td><td class="n">25,509</td><td class="n">22,397</td><td class="n">3,982</td><td class="n">0.16</td></tr>
-  <tr><td>xeon48</td><td class="n">18,712</td><td class="n">18,700</td><td class="n">17,255</td><td class="n">2,862</td><td class="n">0.15</td></tr>
+  <tr><td>m4pro</td><td class="n">8,256</td><td class="n">8,283</td><td class="n">10,789</td><td class="n">1,668</td><td class="n">0.20</td></tr>
+  <tr><td>xeon96</td><td class="n">20,713</td><td class="n">20,714</td><td class="n">21,627</td><td class="n">3,375</td><td class="n">0.16</td></tr>
+  <tr><td>e5</td><td class="n">23,622</td><td class="n">23,665</td><td class="n">22,421</td><td class="n">3,811</td><td class="n">0.16</td></tr>
+  <tr><td>orin</td><td class="n">27,720</td><td class="n">27,603</td><td class="n">23,957</td><td class="n">4,372</td><td class="n">0.16</td></tr>
+  <tr><td>spark</td><td class="n">10,233</td><td class="n">10,300</td><td class="n">10,577</td><td class="n">1,870</td><td class="n">0.18</td></tr>
 </table>
-<p>* Other programs used the Mac during the run.</p>
 <p>All GEOS and native runs give the checksum <code>2.737669721551e+05</code>. Rust <code>geo</code> uses different arcs, so its areas are different by approximately 1 part in 55,000.</p>
 <p>The time for negative distances was not measured.</p>
 <p>The native code has no robust predicates and makes no output geometry object. Thus this is not a like-for-like comparison.</p>
@@ -448,12 +461,22 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
 <h3 id="perf-relate">7.8 Spatial predicates</h3>
 <p><code>README.md</code> has the full tables, in sections 8.12 and 8.13.</p>
 <ul>
-  <li>On xeon96 and e5, the predicates usually take 0.3 to 0.5 times the GEOS time.</li>
-  <li>Rust <code>geo</code> is faster for one point in one polygon and for <code>intersects</code> with 10 vertices. It is slower in the other groups.</li>
-  <li>On xeon96, 400,000 <code>relate</code> calls with 10 vertices take 545 ms on 1 thread and 11.4 ms on 96 threads. GEOS takes 1,394 ms and 27.4 ms.</li>
+  <li>On five machine types, the predicates usually take 0.4 to 0.6 times the GEOS time.</li>
+  <li>Rust <code>geo</code> is faster for one point in one polygon in most rows, and for some <code>intersects</code> calls with 10 vertices. It is slower in the other groups.</li>
+  <li>On xeon192, 400,000 <code>relate</code> calls with 10 vertices take 436 ms on 1 thread and 9.3 ms on 64 threads. GEOS takes 1,286 ms and 23.0 ms.</li>
   <li>One function was written in Zen C, C++ and Rust. The three times are within 9 %. The language does not make the difference.</li>
   <li>Threads inside one pair were examined and not used. For a smooth outline, 8 threads can give at most 1.13 times the speed.</li>
 </ul>
+
+<h3 id="perf-compilers">7.9 C compilers</h3>
+<p><code>zc</code> writes C, and a C compiler makes the program. The same programs were built with five compilers in the Docker image. This table gives the join on one thread, N = 100,000. Each value is the median of three rounds, in ms.</p>
+<table>
+  <tr><th>Machine</th><th class="n">gcc 13.3</th><th class="n">gcc 14.2</th><th class="n">gcc 16.2</th><th class="n">clang 18.1</th><th class="n">clang 23.1</th></tr>
+  <tr><td>xeon48</td><td class="n">2,079</td><td class="n">1,509</td><td class="n">1,506</td><td class="n">1,522</td><td class="n">1,428</td></tr>
+  <tr><td>e5</td><td class="n">2,766</td><td class="n">2,227</td><td class="n">2,204</td><td class="n">2,436</td><td class="n">2,181</td></tr>
+  <tr><td>spark</td><td class="n">930</td><td class="n">915</td><td class="n">926</td><td class="n">981</td><td class="n">943</td></tr>
+</table>
+<p>On x86, use gcc 14 or newer, or clang. <code>README.md</code>, section 8.9, has the other operations.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
@@ -483,7 +506,6 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
   <li>The raster filter makes each raster during the join. APRIL stores the rasters before the join. Stored rasters were not measured.</li>
   <li><code>intersect</code> can be slow for large polygons if most edges overlap along the longer side of the common box, or if the polygons touch at thousands of separate points.</li>
   <li>The data is synthetic: star polygons with 64 vertices and a square tile lattice.</li>
-  <li>The Mac was in use during the runs (<a href="#performance">section 7</a>).</li>
 </ul>
 
 <h2 id="next-steps">10. Next steps</h2>

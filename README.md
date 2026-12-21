@@ -23,7 +23,7 @@ The main results:
 4. **On Linux, load measures the glibc allocator.** At N = 10,000, `zenc-native` load takes 2.6× to 3.8× the Rust time on Linux. The cause is page faults: glibc gives the freed memory back to the operating system after each pass. In a test with a higher glibc trim threshold, the Zen C time decreased from 3.54 ms to 0.95 ms. On the Mac, load takes 1.19× to 1.31× the Rust time.
 5. **Native Zen C is faster than GEOS** for all seven native operations on all machines: 0.06× to 0.93× the GEOS time.
 6. **Native intersection is 6× to 7× faster than Rust `geo`** (0.15× to 0.17× the time) and 16× to 18× faster than GEOS, with the same checksum. It does less work: no robust predicates, no snapping and no output geometry (section 8.7).
-7. **An indexed native join is 27× to 36× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.94 s to 2.3 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.78 s, 26× faster than one thread. A raster filter (APRIL) makes the one-thread join 19 % to 22 % slower on this data (section 8.8).
+7. **An indexed native join is 28× to 37× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.86 s to 2.4 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.65 s, 23× faster than one thread. A raster filter (APRIL) makes the one-thread join 16 % to 24 % slower on this data (section 8.8).
 8. **Native buffer is 5× to 6× faster than GEOS, with the same result.** It takes 0.16× to 0.20× the GEOS time and 0.15× to 0.18× the Rust `geo` time. These times are for distance 0.1. In 35,643 test cases, with positive and negative distances, the area, the number of rings and the number of vertices agree with GEOS (section 8.10).
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
 10. **The ten OGC predicates and the DE-9IM matrix are native too, with the GEOS results.** 98,000,000 random pairs and the GEOS and JTS test files give 0 mismatches (section 10.3). The calls usually take 0.4× to 0.6× the GEOS time (section 8.12), and they scale over threads (section 8.13).
@@ -34,7 +34,7 @@ The main results:
 
 | Term | Meaning |
 |---|---|
-| Zen C | A systems programming language that compiles to C. Its compiler, `zc`, writes C code and then calls a C compiler (here clang or gcc). The tables of sections 6, 7, 8.12 and 8.13 used [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) at commit `071746b2`, plus a local correction (section 5). The join (section 8.8) and the compiler comparison (section 8.9) used the older commit `c754b389` (section 12.2). |
+| Zen C | A systems programming language that compiles to C. Its compiler, `zc`, writes C code and then calls a C compiler (here clang or gcc). The tables of sections 6, 7, 8.8, 8.9, 8.12 and 8.13 used [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) at commit `071746b2`, plus a local correction (section 5). |
 | GEOS | A C++ library for 2D geometry. It supplies a C API, `libgeos_c`. PostGIS, QGIS and Shapely use it. |
 | `geo` | The main pure-Rust geometry crate from the georust project. |
 | hare-geo | The parent experiment. It compares Rust, Hare, Mojo and Inko on the same operations. |
@@ -93,12 +93,12 @@ Conditions:
 | spark | NVIDIA DGX Spark (arm64), 10 Cortex-X925 and 10 Cortex-A725 cores | Ubuntu 24.04, bare metal | gcc 16.2 |
 | Mac | Apple M4 Max (arm64) | macOS, bare metal | Apple clang |
 
-- **Linux:** the runs of sections 6, 7, 8.12 and 8.13 used the Docker image of section 12.8. Thus, for these runs, the Linux machines have the same gcc 16.2, GEOS 3.15.1 (built with that gcc), Rust 1.100.1 and glibc 2.41. The container does not change the times (section 12.8).
+- **Linux:** the runs of sections 6, 7, 8.8, 8.9, 8.12 and 8.13 used the Docker image of section 12.8. Thus, for these runs, the Linux machines have the same gcc 16.2, GEOS 3.15.1 (built with that gcc), Rust 1.100.1 and glibc 2.41. The container does not change the times (section 12.8).
 - **m4pro:** the programs ran directly on macOS, with GEOS 3.15.1 built from source with Apple clang, and Rust 1.100.1.
 - xeon96, xeon48 and xeon192 have the same CPU type. The report treats them as one machine type, "Xeon 8559C". Each row of a table ran on one of them.
-- On spark, the container could use only the ten fast cores (Cortex-X925).
+- On spark, the container could use only the ten fast cores (Cortex-X925). The join with 20 threads and the distributed join (section 8.8) ran outside the container, on all 20 cores.
 - `zc`: [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) `main` at `071746b2`, plus a local correction for [#685](https://github.com/zenc-lang-ce/zenc/issues/685) and [#686](https://github.com/zenc-lang-ce/zenc/issues/686). zenc-geo does not need it: it avoids both problems. m4pro used a later version of the correction. The C code for the benchmark programs is the same with both.
-- **Older runs:** the join (section 8.8) and the compiler comparison (section 8.9) used the Mac, xeon48 and e5, with the compilers that those sections name. The Mac was in use for other work. It has no rows in sections 6 and 7.
+- **Mac:** it was in use for other work, so no table of times uses it, except the older comparison in section 8.11. It ran tests (sections 8.7 and 11).
 - The data files of `run.sh` are the same on all Linux machines. On macOS the last bits are different (section 12.6). The generator uses a fixed seed.
 - All checksums agree on all machines (`run.sh` prints `all checksums agree`).
 
@@ -349,14 +349,14 @@ The result from hare-geo section 8.5 is also true here. At N = 100,000, each pol
 
 ### 8.8 The join: an index and threads help, a raster filter does not
 
-The join tests each polygon against a lattice of 0.5 × 0.5 tiles that covers each row of polygons ("zonal overlay"). For each polygon and each tile whose envelope meets it, the join finds the relation and adds the intersection area. The tiles partition the plane, so the total area equals the sum of the polygon areas: this is the checksum. The time includes the index build. The WKB parse and the tile generation are not timed. Each value is the median of 3 repetitions. The raw data is in `results-join.csv`. These are the older runs of section 5, with gcc 13.3 on xeon48 and gcc 11.4 on e5.
+The join tests each polygon against a lattice of 0.5 × 0.5 tiles that covers each row of polygons ("zonal overlay"). For each polygon and each tile whose envelope meets it, the join finds the relation and adds the intersection area. The tiles partition the plane, so the total area equals the sum of the polygon areas: this is the checksum. The time includes the index build. The WKB parse and the tile generation are not timed. Each value is the median of 3 repetitions. The raw data is in `results-join.csv`. All machines used the same data file.
 
-| Method | Mac (ms) | e5 (ms) | xeon48 (ms) |
-|---|---:|---:|---:|
-| `geos`: GEOS STRtree, prepared polygon, `GEOSIntersection` | 30,235 | 83,606 | 55,524 |
-| `native`: uniform grid index, `overlay.zc` intersection | 936 | 2,324 | 2,046 |
-| `raster`: as `native`, plus the raster filter | 1,123 | 2,758 | 2,498 |
-| `geos` ÷ `native` | 32× | 36× | 27× |
+| Method | m4pro (ms) | xeon48 (ms) | e5 (ms) | orin (ms) | spark (ms) |
+|---|---:|---:|---:|---:|---:|
+| `geos`: GEOS STRtree, prepared polygon, `GEOSIntersection` | 24,550 | 47,397 | 75,510 | 87,500 | 27,759 |
+| `native`: uniform grid index, `overlay.zc` intersection | 864 | 1,504 | 2,219 | 2,385 | 927 |
+| `raster`: as `native`, plus the raster filter | 1,037 | 1,871 | 2,631 | 2,759 | 1,099 |
+| `geos` ÷ `native` | 28× | 32× | 34× | 37× | 30× |
 
 N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
 
@@ -365,52 +365,77 @@ N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
 
   | Machine | Threads | N = 100,000 (ms) | N = 1,000,000 (ms) | Speedup at N = 1,000,000 |
   |---|---:|---:|---:|---:|
-  | Mac | 1 / 16 | 936 / 97 | 9,465 / 1,947 * | 4.9× * |
-  | e5 | 1 / 8 | 2,324 / 498 | 23,369 / 4,832 | 4.8× |
-  | xeon48 | 1 / 48 | 2,046 / 77 | 20,531 / 778 | 26× |
+  | m4pro | 1 / 14 | 864 / 91 | 8,745 / 887 | 9.9× |
+  | xeon48 | 1 / 48 | 1,504 / 63 | 15,096 / 651 | 23× |
+  | e5 | 1 / 8 | 2,219 / 477 | 22,104 / 4,666 | 4.7× |
+  | orin | 1 / 12 | 2,385 / 222 | 23,817 / 2,192 | 11× |
+  | spark, fast cores | 1 / 10 | 927 / 109 | 9,279 / 1,085 | 8.6× |
+  | spark, all cores | 20 | not measured | 763 | 12× |
 
-  \* Not reliable: other programs used the Mac. In a quieter period, 1 thread took 8,991 ms and 16 threads took 760 ms (11.8×). Thread scaling on the Mac then, in ms: 1 thread 8,991, 2 threads 4,547, 4 threads 2,338, 8 threads 1,263, 16 threads 760. e5 has 4 cores with 2 threads each.
-- **The raster filter is slower:** 1.19× to 1.22× the `native` time on one thread, and 1.15× to 1.37× with all threads, except one unreliable Mac row. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower (`docs/index.html`, section 7.3).
-- **Distributed.** `dist.sh` gives one shard of the polygons to each machine, in proportion to a calibration run. On the Mac (16 threads), xeon48 (48 threads) and e5 (8 threads), N = 1,000,000 took 1,082 ms and 1,219 ms wall time, with the same counts and area. The Mac alone took 1.39 s from start to exit. The gain is small, because each machine reads the 1 GB file and builds its tiles and index.
-- **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64 (a comparison was slower there). The one-thread join at N = 1,000,000 became 30 % to 35 % faster: from 29,565 ms to 20,722 ms on xeon48, and from 35,602 ms to 23,182 ms on e5. The inputs never contain NaN: `parse_polygon` rejects it.
-- **Compilers.** See section 8.9. On e5, `-march=native` made the join 3 % to 4 % faster at N = 100,000.
-- A rerun on the Mac, with load averages of 12 to 32, is in `results-join.csv` as `mac-rerun`. Its one-thread rows were 36 % to 38 % slower. Its 16-thread rows were 0.97× to 2.5× the first values. The timed join code was the same.
+  xeon48 has two vCPUs for each core, and e5 has 4 cores with 2 threads each. m4pro has 10 fast and 4 slow cores, and two system services used approximately one core. The spark value for 20 threads is the median of 3 separate runs. Thread scaling on m4pro comes from other runs than the table (`m4pro-scale` in `results-join.csv`). Each value is the median of 3 rounds, in ms: 1 thread 9,124, 2 threads 4,640, 4 threads 2,395, 8 threads 1,280, 10 threads 1,077, 12 threads 958, 14 threads 874.
+- **The raster filter is slower:** 1.16× to 1.24× the `native` time on one thread, and 1.13× to 1.19× with all threads. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower (`docs/index.html`, section 7.3).
+- **Distributed.** `dist.sh` gives one shard of the polygons to each machine, in proportion to a calibration run. The table gives the wall time for N = 1,000,000: the median of 3 runs. The raw data is in `results-dist.csv`. Each run gives the same counts, and the same area to 12 digits.
 
-### 8.9 A newer C compiler helps on xeon48
+  | Machines | Wall time (ms) | Slowest shard (ms) |
+  |---|---:|---:|
+  | m4pro | 1,254 | 894 |
+  | xeon48 | 1,788 | 658 |
+  | m4pro, xeon48, e5 | 1,163 | 354 |
+  | m4pro, xeon48, e5, orin, spark | 900 | 227 |
 
-`zc` writes C. The C compiler that `zc` calls (`--cc`) sets the speed of the native code. The default on each Linux machine is the system gcc. This test is older than the Docker image, so it does not have gcc 16.2. The test built `bench.zc` and `join.zc` with each compiler, then ran 2 rounds, one compiler after the other. Each value is the median of the 2 rounds, in ms, at N = 100,000. The value in brackets is the ratio to the system gcc. The raw data is in `results-compilers.csv`.
+  The join time decreases as expected, but the wall time decreases less: five machines are only 28 % faster than m4pro alone. Each machine opens the 1 GB file and builds its tiles, and xeon48 and e5 are behind a network with a round trip of approximately 100 ms.
+- **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64. With gcc 16.2 and N = 1,000,000, the comparison decreases the time of the one-thread join by 49 % on xeon48 (29,783 ms to 15,094 ms) and by 37 % on e5 (35,519 ms to 22,208 ms). On the arm64 machines, the join with a comparison takes 3 % to 10 % more time than with `fmin`. The inputs never contain NaN: `parse_polygon` rejects it.
+- **Compilers.** See section 8.9. In an older test with gcc 11.4 on e5, `-march=native` made the join 3 % to 4 % faster at N = 100,000.
 
-**xeon48** (Ubuntu 24.04 packages)
+### 8.9 A newer C compiler helps on x86
 
-| Operation | gcc 13.3 | gcc 14.2 | clang 18.1.3 |
-|---|---:|---:|---:|
-| area | 4.4 | 4.3 (0.97) | 4.2 (0.94) |
-| centroid | 8.1 | 8.4 (1.04) | 10.6 (1.30) |
-| convex hull | 217 | 215 (0.99) | 222 (1.02) |
-| point in polygon | 115 | 126 (1.10) | 90 (0.78) |
-| intersection | 783 | 578 (0.74) | 544 (0.70) |
-| join, 1 thread | 2,049 | 1,461 (0.71) | 1,482 (0.72) |
-| join, 48 threads, N = 1,000,000 | 798 | 619 (0.78) | 620 (0.78) |
+`zc` writes C. The C compiler that `zc` calls (`--cc`) sets the speed of the native code. This test built `bench.zc` and `join.zc` with five compilers in the image of section 12.8, so GEOS and glibc are the same for all of them. gcc 13.3, gcc 14.2 and clang 18.1 are the Debian packages, and clang 23.1 is from `apt.llvm.org`. The programs ran in 3 rounds, one compiler after the other. Each value is the median of the 3 rounds, in ms, at N = 100,000. The value in brackets is the ratio to gcc 16.2, the compiler of the other tables. The raw data is in `results-compilers.csv`.
 
-**e5** (gcc 14.3 from the `ubuntu-toolchain-r/test` PPA, clang 18.1.8 from `apt.llvm.org`)
+**xeon48** (Xeon 8559C)
 
-| Operation | gcc 11.4 | gcc 14.3 | clang 14.0 | clang 18.1.8 |
-|---|---:|---:|---:|---:|
-| area | 9.3 | 9.3 (1.00) | 9.3 (1.00) | 9.3 (1.00) |
-| centroid | 12.7 | 12.6 (0.98) | 15.1 (1.19) | 16.0 (1.26) |
-| convex hull | 260 to 266 | 263 (1.01) | 289 (1.09) | 268 (1.01) |
-| point in polygon | 117 | 131 (1.12) | 138 (1.18) | 128 (1.09) |
-| intersection | 754 | 756 (1.00) | 775 (1.03) | 719 (0.95) |
-| join, 1 thread | 2,328 to 2,350 | 2,123 (0.90) | 2,518 (1.08) | 2,289 (0.98) |
-| join, 8 threads, N = 1,000,000 | 4,854 | 4,607 (0.95) | 5,208 (1.07) | 4,698 (0.97) |
+| Operation | gcc 13.3 | gcc 14.2 | gcc 16.2 | clang 18.1 | clang 23.1 |
+|---|---:|---:|---:|---:|---:|
+| area | 5.2 (0.93) | 5.3 (0.95) | 5.6 | 4.4 (0.80) | 4.5 (0.81) |
+| centroid | 8.8 (1.05) | 8.5 (1.01) | 8.4 | 10.9 (1.30) | 10.9 (1.31) |
+| convex hull | 220 (0.99) | 215 (0.97) | 222 | 225 (1.02) | 223 (1.01) |
+| point in polygon | 117 (0.94) | 123 (1.00) | 123 | 90.0 (0.73) | 87.6 (0.71) |
+| intersection | 789 (1.41) | 575 (1.03) | 559 | 555 (0.99) | 546 (0.98) |
+| buffer 0.1 | 2,718 (0.99) | 2,737 (1.00) | 2,748 | 2,815 (1.02) | 2,698 (0.98) |
+| join, 1 thread | 2,079 (1.38) | 1,509 (1.00) | 1,506 | 1,522 (1.01) | 1,428 (0.95) |
+| join, 48 threads, N = 1,000,000 | 788 (1.20) | 640 (0.98) | 656 | 649 (0.99) | 620 (0.94) |
 
-gcc 14.3 ran in a second run against gcc 11.4 (column `run` = `b`). Its ratios use the gcc 11.4 value of that run.
+**e5** (Xeon E5-1620 v3)
 
-- On xeon48, gcc 14 and clang 18 make the intersection and the join 22 % to 30 % faster than gcc 13. They are the code that the distributed join runs. On e5, the gain is 10 % or less.
-- No compiler is fastest for each operation. gcc 14 makes point in polygon 10 % to 12 % slower on both machines. clang makes centroid 19 % to 30 % slower.
+| Operation | gcc 13.3 | gcc 14.2 | gcc 16.2 | clang 18.1 | clang 23.1 |
+|---|---:|---:|---:|---:|---:|
+| area | 9.9 (0.91) | 10.1 (0.92) | 10.9 | 11.0 (1.01) | 11.0 (1.01) |
+| centroid | 14.1 (1.14) | 12.6 (1.02) | 12.4 | 15.9 (1.27) | 15.7 (1.26) |
+| convex hull | 263 (1.02) | 264 (1.02) | 259 | 265 (1.02) | 262 (1.01) |
+| point in polygon | 117 (0.90) | 130 (1.00) | 130 | 142 (1.09) | 128 (0.98) |
+| intersection | 929 (1.29) | 747 (1.04) | 721 | 774 (1.07) | 731 (1.01) |
+| buffer 0.1 | 3,844 (1.01) | 3,837 (1.01) | 3,814 | 3,909 (1.03) | 3,902 (1.02) |
+| join, 1 thread | 2,766 (1.25) | 2,227 (1.01) | 2,204 | 2,436 (1.11) | 2,181 (0.99) |
+| join, 8 threads, N = 1,000,000 | 5,673 (1.21) | 4,677 (1.00) | 4,671 | 5,006 (1.07) | 4,669 (1.00) |
+
+**spark** (arm64, ten fast cores)
+
+| Operation | gcc 13.3 | gcc 14.2 | gcc 16.2 | clang 18.1 | clang 23.1 |
+|---|---:|---:|---:|---:|---:|
+| area | 3.2 (0.92) | 3.2 (0.92) | 3.5 | 3.2 (0.93) | 3.5 (1.00) |
+| centroid | 4.7 (0.96) | 4.7 (0.98) | 4.8 | 4.7 (0.98) | 4.5 (0.94) |
+| convex hull | 162 (1.04) | 165 (1.06) | 156 | 154 (0.98) | 167 (1.07) |
+| point in polygon | 69.6 (1.18) | 57.4 (0.98) | 58.8 | 67.4 (1.15) | 62.6 (1.06) |
+| intersection | 382 (1.02) | 383 (1.02) | 376 | 385 (1.02) | 369 (0.98) |
+| buffer 0.1 | 1,911 (1.02) | 1,922 (1.03) | 1,866 | 1,881 (1.01) | 1,879 (1.01) |
+| join, 1 thread | 930 (1.00) | 915 (0.99) | 926 | 981 (1.06) | 943 (1.02) |
+| join, 10 threads, N = 1,000,000 | 1,114 (1.03) | 1,093 (1.01) | 1,086 | 1,153 (1.06) | 1,123 (1.03) |
+
+- **On x86, gcc 13 is slow for the intersection and the join.** gcc 14 and gcc 16 take 17 % to 29 % less time. The difference between gcc 14 and gcc 16 is 4 % or less.
+- **On arm64, the compiler changes these operations by 6 % or less.**
+- No compiler is fastest for each operation. On x86, clang makes centroid 26 % to 31 % slower. On xeon48, clang makes point in polygon 27 % to 29 % faster.
 - All builds give the same checksums. No build has a library call to `fmin` or `fmax` (section 8.8).
-- **Load.** The first NaN test in `parse_polygon` read each value into a local variable, tested it, and stored it, in one loop. gcc 13 compiled this loop badly: on xeon48, with the high glibc trim threshold, load took 37.7 ms with the test and 8.1 ms without it. clang 18 took 9.6 ms with the test. The current code copies the values first, and then tests them in a second loop. gcc then takes 9.0 to 10.4 ms. The load rows in `results-compilers.csv` used the first form.
-- To use a different compiler, give `--cc` to `zc`, for example `zc build join.zc --release --cc gcc-14 ...`.
+- **Load.** The first NaN test in `parse_polygon` read each value into a local variable, tested it, and stored it, in one loop. gcc 13 compiled this loop badly: on xeon48, with the high glibc trim threshold, load took 37.7 ms with the test and 8.1 ms without it. clang 18 took 9.6 ms with the test. The current code copies the values first, and then tests them in a second loop. gcc then takes 9.0 to 10.4 ms.
+- To use a different compiler, give `--cc` to `zc`, for example `zc build join.zc --release --cc clang ...`.
 
 ### 8.10 Native buffer is faster, with the GEOS result
 
@@ -425,7 +450,7 @@ gcc 14.3 ran in a second run against gcc 11.4 (column `run` = `b`). Its ratios u
 
 ### 8.11 Corrections after the measurements
 
-The code changed after the join runs of section 8.8 and the compiler runs of section 8.9. Sections 6 and 7 show the current code.
+All tables of times show the current code. These corrections came after the first runs of the project.
 
 - **Contacts.** `intersect` examined only the vertices when the boundaries met without a proper crossing. An edge can pass through the other polygon between two contacts. Then the result was wrong, for example touches for two bars that make a plus sign. In a test with shapes on a grid, 224 of 4,000 pairs were wrong. Now each edge is cut at its contacts, and each piece is examined. In the current test, 0 of 6,000 pairs are wrong.
 - **Shared slanted edges.** On arm64, the compiler used a fused multiply-add in the orientation test. A point equal to the end of an edge then did not give 0. For 3,139 of 10,000 pairs of triangles with a shared edge, the Mac gave an error, not touches. Now all 10,000 pairs give touches.
@@ -744,8 +769,6 @@ The links go to the reports in the older repository, which have a small program 
    make -C zenc
    ```
 
-   The join and compiler results (sections 8.8 and 8.9) used an older compiler: commit `c754b389`, on the branch `fix/macos-test-runner-and-stdlib` of `mraad/zenc-lang`. It is `b3f550e9` plus three fixes, to the test scripts, `std/sync.zc` and `std/sys/info.zc`. zenc-geo does not use these files. To build with that compiler, use the zenc-geo commit `f137629`.
-
 `run.sh` uses `../zenc/zc` and `../hare-geo`. To use other paths, set the `ZC` and `HARE_GEO` environment variables. If `cargo` or `hare-geo` is not there, `run.sh` prints a message and leaves out the Rust programs. If `cargo` is not there, `bench-relate.sh` and `bench-batch.sh` do the same. To select the programs, set `IMPLS`: for example `IMPLS="zenc-geos zenc-native"` for `run.sh`, or `IMPLS="zenc geos"` for the other two. `run.sh` needs `zenc-geos` or `rust-geos` in the list, for the checksums. In `bench-batch.sh`, `IMPLS` only selects or leaves out `geo`.
 
 ### 12.3 Install GEOS
@@ -889,7 +912,7 @@ To use a module in your own program, import it with the path from your file: `im
    docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" -v "$PWD/../hare-geo:/hare-geo:ro" zenc-geo:rust ./run.sh
    ```
 
-The tests pass in the image on xeon96, xeon48, xeon192, e5, an NVIDIA Jetson AGX Orin (arm64), an NVIDIA DGX Spark (arm64) and a Mac. The container does not change the times: on xeon192, the same program took 0.99× to 1.02× the time outside Docker, for each operation of section 6 at N = 10,000. The Linux rows of sections 6, 7, 8.12 and 8.13 come from the image.
+The tests pass in the image on xeon96, xeon48, xeon192, e5, an NVIDIA Jetson AGX Orin (arm64), an NVIDIA DGX Spark (arm64) and a Mac. The container does not change the times: on xeon192, the same program took 0.99× to 1.02× the time outside Docker, for each operation of section 6 at N = 10,000. The Linux rows of sections 6, 7, 8.8, 8.9, 8.12 and 8.13 come from the image. For the distributed join, the program of the image ran on the host with the libraries of the image.
 
 ## 13. Project layout
 
@@ -924,7 +947,7 @@ The tests pass in the image on xeon96, xeon48, xeon192, e5, an NVIDIA Jetson AGX
 | `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
 | `dist.sh` | Runs one join on more than one machine over `ssh`. |
 | `zenc.json` | Tells `zc` that the GEOS C types are C types. |
-| `results-*.csv` | Raw results of the runs in section 6. `results-mac.csv` is an older run on the Mac, for `docs/index.html`. `results-join.csv` has the join runs of section 8.8. `results-relate-*.csv` and `results-kernel.csv` have the runs of section 8.12, and `results-batch-*.csv` those of section 8.13. `results-compilers.csv` has the compiler runs of section 8.9. |
+| `results-*.csv` | Raw results of the runs in section 6. `results-join.csv` and `results-dist.csv` have the join runs of section 8.8. A name such as `xeon48-fmin-round1` is a test of a different setting: `fmin` or a comparison, the raster cell, or the number of threads (`scale`). `results-relate-*.csv` and `results-kernel.csv` have the runs of section 8.12, and `results-batch-*.csv` those of section 8.13. `results-compilers.csv` has the compiler runs of section 8.9. |
 | `docs/summarize.py` | Prints the tables of section 6 from one results file, or the tables of section 7 from one argument for each machine type. |
 | `docs/relate_table.py`, `docs/batch_table.py` | Print the tables of sections 8.12 and 8.13. |
 | `docs/index.html` | Reference page for the intersection, the join and `dist.sh` (Simplified Technical English). |
@@ -934,16 +957,15 @@ The tests pass in the image on xeon96, xeon48, xeon192, e5, an NVIDIA Jetson AGX
 
 - **Not the same machine as hare-geo.** Do not compare the times in this README with the hare-geo tables.
 - **Different C compilers.** Apple clang compiles the Zen C output on the Mac, and gcc on Linux. Rust uses LLVM on all machines. On Linux, the native comparison measures gcc against LLVM as much as Zen C against Rust.
-- **Other work on the machines.** The Mac was in use during the join runs, so its values in section 8.8 are less reliable. On m4pro, two system services used approximately one core during the runs. The benchmark uses one of the 14 cores.
-- **Virtual machines.** xeon96, xeon48 and xeon192 are virtual machines. Their vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine. On spark, the runs could use only the ten fast cores.
+- **Other work on the machines.** On m4pro, two system services used approximately one core during the runs. The one-thread benchmarks use one of the 14 cores. The join with 14 threads had to share that core.
+- **Virtual machines.** xeon96, xeon48 and xeon192 are virtual machines. Their vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine. On spark, the runs could use only the ten fast cores, except the join with 20 threads and the distributed join.
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
-- **Not measured:** memory use of the benchmark in section 6. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on the Mac.
+- **Not measured:** memory use of the benchmark in section 6. The join at N = 1,000,000 used a maximum of 2.83 GB of memory on m4pro.
 - **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. If boundaries meet at a vertex or along an edge, they can return an error.
 - **The intersection can be slow for some large polygons.** The sweep compares most edge pairs if most edges overlap along the longer side of the common box. Also, polygons that touch at thousands of separate points need a search of the whole ring for each point.
 - **`relate/` takes coordinates or little-endian WKB, not WKT.** Z, M and SRID are not supported. Longitude and latitude are plane coordinates: an edge is a straight line in degrees.
 - **Shapes on a grid give many errors.** In the test with shapes that share grid vertices and edges, the native intersection refused 2,428 of 6,000 pairs (2,507 in the x86_64 test). It gave a result for only 67 overlapping pairs. The native buffer by 0.5 refused 607 of 2,000 shapes. No result was wrong. For data such as building footprints or parcels, use GEOS when the native code returns an error.
-- **Some tables show the earlier code:** the join and the compilers (section 8.11).
 - **Load numbers.** All load rows in section 6 use the `mmap` reader and include the test for NaN and infinity. The numbers in section 8.4 for the glibc trim threshold come from an earlier version without that test.
 - **Versions.** Zen C is before version 1.0. The language, the standard library and the compiler can change.
 
