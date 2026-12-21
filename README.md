@@ -1,5 +1,17 @@
 # zenc-geo
 
+## A personal note
+
+I started programming in 1982 on a Commodore 64, and my first language was BASIC. An engineering class required me to learn Pascal, and I later took an advanced course in 8086 assembly. That completely changed how I view the inside of a machine.
+
+Although Pascal was my first high-level language, working with assembly gave me a deep understanding of bits and bytes, their shifts, and how they move through registers. That is what hooked me. At the time, I built an accounting system in assembly.
+
+A friend introduced me to C, more low-level than Pascal but higher-level than assembly, and I was hooked.
+
+Around that time Sun Microsystems had just launched, and we needed to interact directly with hardware for digital I/O signal processing. Sun was the best platform for that, so I built an airport noise monitoring system that performed exceptionally well. For my master's thesis, I created a gear flaw detection system for Navy gearboxes in Pensacola, Florida, using the same setup.
+
+I have always loved C and, for many years, skipped C++. When Java arrived, it transformed my world; C and Java were interoperable, and I dove into Java enthusiastically. Yet my love for C never waned. Seeing the Zen C project reminded me of my roots. Though it isn't "modern C", it adds a nice twist, which inspired me to implement this project.
+
 2D geometry in [Zen C](https://github.com/zenc-lang-ce/zenc): area, centroid, convex hull, point in polygon, intersection, buffer, spatial join and the ten OGC predicates. The project compares each operation with [GEOS](https://libgeos.org) and with the Rust crate [`geo`](https://github.com/georust/geo).
 
 > **This is an experiment.** It is not a library for production use. The results apply to five types of machine and to synthetic data.
@@ -8,7 +20,7 @@
 
 *Time of the native programs, divided by the GEOS time. A value below 1× is faster than GEOS. Intel Xeon 8559C, 100,000 polygons with 64 vertices, one thread.*
 
-**Contents:** [What it does](#what-it-does) · [Results](#results) · [Start](#start) · [Use a module](#use-a-module) · [Accuracy](#accuracy) · [Limits](#limits) · [Documentation](#documentation) · [License](#license)
+**Contents:** [A personal note](#a-personal-note) · [What it does](#what-it-does) · [Results](#results) · [Start](#start) · [Use a module](#use-a-module) · [Accuracy](#accuracy) · [Limits](#limits) · [Documentation](#documentation) · [License](#license)
 
 ## What it does
 
