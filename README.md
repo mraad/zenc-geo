@@ -809,6 +809,25 @@ The folder `examples/` has six small programs with simple shapes, and one progra
 
 To use a module in your own program, import it with the path from your file: `import "../zenc-geo/relate/relate.zc"`. One program can import all modules. The relations of `overlay.zc` have names that start with `OV_`. Those of `relate/` start with `REL_`.
 
+### 12.8 Use Docker
+
+`docker/Dockerfile` makes an image for Linux on x86-64 and arm64. It has gcc 16.2, GEOS 3.15.1 and the corrected `zc` (section 5), all built with that gcc. With the image, you do not need steps 12.2 (except this repository) and 12.3. The image has no Rust, so the scripts leave out the Rust programs.
+
+1. Go to the `zenc-geo` directory.
+2. Build the image:
+
+   ```sh
+   docker build -t zenc-geo docker
+   ```
+
+3. Run the tests, or one of the benchmark scripts, on the files of this directory:
+
+   ```sh
+   docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" zenc-geo ./tests.sh
+   ```
+
+The tests pass in the image on xeon96, xeon48, xeon192, e5 and an NVIDIA Jetson AGX Orin (arm64). The container does not change the times: on xeon192, the same program took 0.99× to 1.02× the time outside Docker, for each operation of section 6 at N = 10,000. The tables of this report do not use the image.
+
 ## 13. Project layout
 
 | Path | Contents |
@@ -834,6 +853,7 @@ To use a module in your own program, import it with the path from your file: `im
 | `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
 | `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
 | `tests.sh` | Runs all tests. |
+| `docker/` | Image with gcc 16.2, GEOS and `zc` (section 12.8), and the correction for the compiler issues #685 and #686. |
 | `gen.zc` | Makes the data files for `run.sh` and `join.sh`. |
 | `run.sh` | Builds, generates data, runs the implementations, compares checksums. The Rust programs are optional. |
 | `bench-relate.sh`, `bench-relate.zc`, `bench-relate/` | Benchmark of the predicates with GEOS and Rust `geo`, and one kernel in three languages (section 8.12). |
