@@ -45,7 +45,7 @@
 
 <h2 id="overview">1. Overview</h2>
 <p>zenc-geo is an experiment. It measures 2D geometry code in Zen C against Rust and the GEOS C library. Zen C is a language that compiles to C. Its compiler is <code>zc</code>.</p>
-<p>This page covers the native polygon intersection, the native buffer, the spatial join and the spatial predicates. The <code>README.md</code> file covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
+<p>This page covers the native polygon intersection, the native buffer, the spatial join and the spatial predicates. The file <code>docs/benchmarks.md</code> covers the other operations: load, area, centroid, convex hull and point in polygon.</p>
 <p>The intersection function <code>intersect(a, b)</code> gives two results:</p>
 <ul>
   <li>The area of the intersection of polygon <code>a</code> and polygon <code>b</code>.</li>
@@ -204,7 +204,7 @@
 </table>
 
 <h2 id="installation">4. Installation</h2>
-<p>The <code>README.md</code> file, section 12, gives the full procedure for GEOS, <code>zc</code>, Rust and the Docker image. These steps build the two programs of this page:</p>
+<p>The file <code>docs/setup.md</code> gives the full procedure for GEOS, <code>zc</code>, Rust and the Docker image. These steps build the two programs of this page:</p>
 <ol>
   <li>Go to the <code>zenc-geo</code> directory.</li>
   <li>Build the benchmark program:
@@ -268,7 +268,7 @@ target/gen 1000000 1000000 data/1000000</code></pre></li>
   <li>Copy <code>data/1000000/polys.bin</code> to each remote machine, to <code>~/zenc-geo-bench/zenc-geo/data/mac1m/</code>.</li>
   <li>Build <code>join-zenc</code> on each remote machine (<a href="#installation">section 4</a>).</li>
   <li>Run <code>dist.sh</code> with one <code>host:threads:data_dir</code> argument for each machine. Use <code>local</code> for this machine:
-<pre><code>./dist.sh 1000000 native local:14:data/1000000 xeon48:48:data/mac1m e5:8:data/mac1m</code></pre></li>
+<pre><code>./dist.sh 1000000 native local:14:data/1000000 host1:48:data/mac1m host2:8:data/mac1m</code></pre></li>
   <li>Make sure that the checksum and the counts are the same as on one machine:
 <pre><code>counts overlaps=14966121 raster_within=0 touches=0 raster_disjoint=0 failed=0 disjoint=535695 within=498184
 zenc-native-dist3,join,1000000,1162.976,353.566,1.750983239879e+06</code></pre></li>
@@ -350,7 +350,7 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
 <p>The file <code>examples/README.md</code>, section 7, explains the input files, the sample and the code.</p>
 
 <h2 id="performance">7. Measured performance</h2>
-<p>All values are from 2026-12-21, with the current code, except the last two points of section 7.8. The Linux machines used the Docker image of <code>README.md</code>, section 12.8, with gcc 16.2. m4pro used Apple clang 21. No other benchmark or program of a user ran at the same time.</p>
+<p>All values are from 2026-12-21, with the current code, except the last two points of section 7.8. The Linux machines used the Docker image of <code>docs/setup.md</code>, section 8, with gcc 16.2. m4pro used Apple clang 21. No other benchmark or program of a user ran at the same time.</p>
 <p class="caution">On m4pro, two system services used approximately one core. This makes the values for 14 threads less exact.</p>
 
 <h3>7.1 Pairwise intersection</h3>
@@ -459,7 +459,7 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
 <p>The native code has no robust predicates and makes no output geometry object. Thus this is not a like-for-like comparison.</p>
 
 <h3 id="perf-relate">7.8 Spatial predicates</h3>
-<p><code>README.md</code> has the full tables, in sections 8.12 and 8.13.</p>
+<p><code>docs/benchmarks.md</code> has the full tables, in sections 5.12 and 5.13.</p>
 <ul>
   <li>On five machine types, the predicates usually take 0.4 to 0.6 times the GEOS time.</li>
   <li>Rust <code>geo</code> is faster for one point in one polygon in most rows, and for some <code>intersects</code> calls with 10 vertices. It is slower in the other groups.</li>
@@ -476,7 +476,7 @@ target/pip data/pip data/pip/result.csv</code></pre></li>
   <tr><td>e5</td><td class="n">2,766</td><td class="n">2,227</td><td class="n">2,204</td><td class="n">2,436</td><td class="n">2,181</td></tr>
   <tr><td>spark</td><td class="n">930</td><td class="n">915</td><td class="n">926</td><td class="n">981</td><td class="n">943</td></tr>
 </table>
-<p>On x86, use gcc 14 or newer, or clang. <code>README.md</code>, section 8.9, has the other operations.</p>
+<p>On x86, use gcc 14 or newer, or clang. <code>docs/benchmarks.md</code>, section 5.9, has the other operations.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>

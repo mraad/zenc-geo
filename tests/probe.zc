@@ -1,4 +1,4 @@
-// Compiler probes for PLAN.md section 2. Each test answers one "unconfirmed" row.
+// Compiler probes for docs/relate-design.md, section 2. Each test answers one "unconfirmed" row.
 
 import "std/core.zc"
 import "std/mem.zc"

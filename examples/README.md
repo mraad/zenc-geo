@@ -14,7 +14,7 @@ Six small programs show how to use zenc-geo. The shapes are simple, so you can c
 
 ## Run
 
-Run the commands in the `zenc-geo` directory. Section 12 of the [README](../README.md) tells how to install `zc` and GEOS.
+Run the commands in the `zenc-geo` directory. [`docs/setup.md`](../docs/setup.md) tells how to install `zc` and GEOS.
 
 ```sh
 mkdir -p target

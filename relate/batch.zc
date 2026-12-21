@@ -8,7 +8,7 @@ import "relate.zc"
 
 include <pthread.h>
 
-// About 70 microseconds of work or more for each thread, measured on xeon96 (PLAN.md, phase 10).
+// About 70 microseconds of work or more for each thread, measured on xeon96 (docs/relate-design.md, section 6).
 // A pair costs as much as PAIR_WORK vertices before the engine looks at the first edge.
 // shortcut: the limit does not know that each more thread costs its start, add that if
 // short batches with more than 64 threads matter.

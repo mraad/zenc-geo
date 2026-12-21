@@ -1,4 +1,4 @@
-"""Prints the tables of README section 8.13 from the files of bench-batch.sh.
+"""Prints the tables of docs/benchmarks.md, section 5.13, from the files of bench-batch.sh.
 
     python3 docs/batch_table.py results-batch-xeon192.csv
 """

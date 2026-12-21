@@ -1,4 +1,4 @@
-# Edge cases from PLAN.md. A line is: name, A, B, separated by tabs.
+# Edge cases from docs/relate-design.md. A line is: name, A, B, separated by tabs.
 empty point	POINT EMPTY	POINT EMPTY
 empty point in multi	MULTIPOINT (EMPTY, 1 1)	POINT (1 1)
 empty line, polygon	LINESTRING EMPTY	POLYGON EMPTY

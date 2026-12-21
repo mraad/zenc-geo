@@ -24,7 +24,7 @@ include <pthread.h>
 include <math.h>
 
 def TILE: f64 = 0.5;
-def CELL: f64 = 0.25;  // raster filter cell; finer cells cost more than they save here (README 8)
+def CELL: f64 = 0.25;  // raster filter cell; finer cells cost more than they save here (docs/benchmarks.md, 5.8)
 def GRID: f64 = 1.0;     // index cell; no tile may be larger
 def BLOCK: usize = 64;   // polygons per work block
 def COLS: usize = 1000;  // polygons per row in the generator

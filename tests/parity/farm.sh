@@ -2,14 +2,14 @@
 # Splits one fuzz run over remote Linux machines. Each machine gets its own range of cases,
 # in proportion to its processors, so no case runs twice.
 #
-#   farm.sh N SEED [options of run.sh]
-#   MODE=--primitives farm.sh N SEED
+#   HOSTS="host1 host2" farm.sh N SEED [options of run.sh]
+#   HOSTS="host1 host2" MODE=--primitives farm.sh N SEED
 #
 # HOSTS lists the machines (ssh names). Each needs ~/zenc-geo-bench/zenc with a built
 # zc, and GEOS 3.15.1 in ~/.local/geos-3.15.1. The tree is copied to ~/zenc-geo-bench/zenc-relate.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOSTS=${HOSTS:-xeon192 xeon96 xeon48 e5}
+HOSTS=${HOSTS:?give the ssh names of the machines, for example HOSTS="host1 host2"}
 [ $# -ge 2 ] || { sed -n '2,10p' "$0"; exit 3; }
 n=$1 seed=$2
 shift 2

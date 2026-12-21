@@ -1,0 +1,47 @@
+# Zen C notes
+
+Zen C is before version 1.0. This document gives the compiler problems that this project found, and the code that avoids them.
+
+**Contents:** [1. The compiler repository](#1-the-compiler-repository) · [2. Open problem](#2-open-the-generic-sort-cannot-sort-a-struct-685) · [3. Corrected problems](#3-corrected-in-zenc-lang-cezenc) · [4. Other points](#4-other-points)
+
+## 1. The compiler repository
+
+This project started with `zc` from `Zuhaitz-dev/zenc-lang`. The development continues in [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), and zenc-geo now needs that compiler. With the older compiler, `tests/test_batch.zc` fails, because `@thread_local` on a global has no effect there.
+
+A test compared the two compilers when the project changed to the new repository (commit `2b23e31a`):
+
+| Check | Result |
+|---|---|
+| GEOS and JTS test files (Mac) | 197,858 equal results, 0 mismatches |
+| 11,000,000 random pairs (xeon96) | 0 mismatches |
+| 1,000,000 random pairs (Mac) | 294 mismatches, the same with the two compilers. They come from GEOS on the Mac ([`known.md`](../tests/parity/known.md)) |
+| Time, new compiler / older compiler, 59 operations (xeon96) | 0.985 to 1.029, median 1.00. All checksums are equal |
+
+After this test, the project measured the tables of [`benchmarks.md`](benchmarks.md) again with the new compiler, at commit `071746b2`. Two older results come from the older compiler: the table of corrections in section [5.11 of benchmarks.md](benchmarks.md#511-corrections-after-the-measurements), and the kernel test in section [5.12 of benchmarks.md](benchmarks.md#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language).
+
+## 2. Open: the generic sort cannot sort a struct ([#685](https://github.com/zenc-lang-ce/zenc/issues/685))
+
+- `std/sort.zc` compares elements with `<`. Zen C lets a struct define `lt`, and in normal code `a < b` then calls `lt`. In `sort`, the generated C compares two structs, and the C compiler stops with "invalid operands to binary expression".
+- Workaround: `native.zc` has `sort_points`, a copy of the std quicksort that calls `point_lt`.
+- Program: [`docs/zc-findings/generic_sort_ignores_lt.zc`](zc-findings/generic_sort_ignores_lt.zc).
+- Status on 2026-12-21: [pull request 699](https://github.com/zenc-lang-ce/zenc/pull/699) corrects the problem, and is not merged. `docker/zenc-685-686.patch` has a correction for this problem and for [#686](https://github.com/zenc-lang-ce/zenc/issues/686).
+
+## 3. Corrected in `zenc-lang-ce/zenc`
+
+The links go to the reports in the older repository, which have a small program for each problem.
+
+| Problem in the older compiler | Report |
+|---|---|
+| A local without a type, set from a C function, could get the type of a variable in a different function. **This could give a wrong result without a message.** | [#555](https://github.com/Zuhaitz-dev/zenc-lang/issues/555) |
+| A local dropped `const` from the type of its value. | [#556](https://github.com/Zuhaitz-dev/zenc-lang/issues/556) |
+| An `include` in an imported file was not found, if the output was in a different directory. | [#557](https://github.com/Zuhaitz-dev/zenc-lang/issues/557) |
+| `ZC_ROOT` did not set the location of the standard library, but the documentation said so. | [#558](https://github.com/Zuhaitz-dev/zenc-lang/issues/558) |
+| `@thread_local` on a global had no effect, and all threads shared the variable. **This could give a wrong result without a message.** The thread sanitizer found it in `relate/`. | [#559](https://github.com/Zuhaitz-dev/zenc-lang/issues/559) |
+| `(i64)-1` became `i64 - 1`, and the C compiler stopped. | Not reported |
+
+## 4. Other points
+
+- `zc` does not know C typedefs from a header, for example `GEOSGeometry`. It warns for each use. A `zenc.json` file with a `c_types` list stops the warnings (section [3 of how-it-works.md](how-it-works.md#3-how-the-binding-works)).
+- The type of a comparison of two SIMD vectors is `bool` for `zc`. Give the local a type and use a cast: `let m: i64x2 = (i64x2)(a < b);`.
+- `zc` warns if a function gets a pointer to a local array and its result goes into a global, also if the result does not point into the array. `bench.zc` has its path on the heap for this reason. From version 0.6, these warnings will be errors.
+- Zen C's `Time::now` gives milliseconds only. `bench.zc` uses `clock_gettime` from C directly.

@@ -1,4 +1,4 @@
-// Benchmark of the spatial predicates (PLAN.md, phase 8). bench-relate.sh runs it together
+// Benchmark of the spatial predicates (docs/relate-design.md, section 6). bench-relate.sh runs it together
 // with the Rust program in bench-relate/.
 //
 //   bench-relate gen <vertices> <file>          writes the test data

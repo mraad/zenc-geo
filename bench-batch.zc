@@ -1,4 +1,4 @@
-// Benchmark of batch calls (README 8.12). Ours and GEOS use the same threads: each thread
+// Benchmark of batch calls (docs/benchmarks.md, 5.13). Ours and GEOS use the same threads: each thread
 // takes every T-th block of pairs, and has its own scratch or GEOS context.
 //
 //   bench-batch <file of bench-relate gen> <pairs> <passes> <threads...>

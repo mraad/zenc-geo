@@ -1,7 +1,7 @@
 // Use GEOS from Zen C: the wrappers of geos.zc, and a direct call for a function without one.
 //
 // GEOS accepts all geometry types, also holes and collections. Use it when the native code gives
-// an error. This program must link with GEOS (README, section 12.7).
+// an error. This program must link with GEOS (docs/setup.md, section 7).
 
 import "std/io.zc"
 import "../geos.zc"

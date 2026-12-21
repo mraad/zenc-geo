@@ -1,0 +1,239 @@
+# How it works
+
+This document explains the modules, the algorithms and the results that each module gives.
+
+**Contents:** [1. Architecture](#1-architecture) · [2. Project layout](#2-project-layout) · [3. Binding](#3-how-the-binding-works) · [4. Native port](#4-how-the-native-port-works) · [5. Intersection](#5-intersection-and-relation) · [6. Buffer](#6-buffer) · [7. Predicates](#7-spatial-predicates) · [8. Join](#8-join) · [9. Sources](#9-sources)
+
+## 1. Architecture
+
+A program imports only the modules that it needs. The native modules do not use GEOS. Only `geos.zc` uses GEOS.
+
+<p align="center"><img src="images/modules.png" width="640" alt="Diagram: your program imports native.zc, overlay.zc, buffer.zc, relate and geos.zc; only geos.zc uses the GEOS library"></p>
+
+*Figure 1. The modules and the libraries that they use.*
+
+| Module | Input | Result | Needs GEOS |
+|---|---|---|---|
+| `native.zc` | Polygon with one ring, as WKB or coordinates | Area, centroid, convex hull, point in polygon | No |
+| `overlay.zc` | Two simple polygons without holes | Relation, area and rings of the intersection, or an error | No |
+| `buffer.zc` | One simple polygon without holes, and a distance | Area and rings of the buffer, or an error | No |
+| `relate/` | Two geometries of any 2D type | Ten predicates and the DE-9IM matrix | No |
+| `geos.zc` | GEOS geometries | All functions of the GEOS C API | Yes |
+
+`relate/` gives the same results as GEOS. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
+
+## 2. Project layout
+
+| Path | Contents |
+|---|---|
+| `geos.zc` | GEOS binding: `include <geos_c.h>` and checked wrappers. |
+| `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
+| `overlay.zc` | Native intersection and relation of two simple polygons (section [5](#5-intersection-and-relation)). |
+| `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section [6](#6-buffer)). |
+| `relate/` | The spatial predicates (section [7](#7-spatial-predicates)). `relate/wkb.zc` reads WKB of all 2D types. |
+| `tests/test_wkb.zc` | Tests for the WKB reader: GEOS gives the same geometry, and bad bytes give an error. |
+| `tests/test_relate.zc`, `tests/test_robust.zc`, `tests/test_batch.zc` | Tests for the spatial predicates, their arithmetic and the batch calls. |
+| `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, and `farm.sh` for more than one machine. |
+| `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section [5.8 of benchmarks.md](benchmarks.md#58-the-join-an-index-and-threads-help-a-raster-filter-does-not)). |
+| `records.zc` | Reads the data file with `mmap`, and times the passes. Used by `bench.zc` and `join.zc`. |
+| `minmax.h` | Minimum and maximum: a comparison on x86, `fmin` and `fmax` on arm64. The orientation test, without fused multiply-add. |
+| `bench.zc` | Benchmark program for `zenc-geos` and `zenc-native`. |
+| `tests/test_native.zc` | Tests for the native port. |
+| `tests/test_geos.zc` | Tests for the binding, and GEOS against the native port (also 3,000 random intersection pairs, 6,000 pairs on a grid, 35,643 buffers, and map coordinates). |
+| `tests/test_overlay.zc` | Tests for the native intersection and the relations. |
+| `tests/test_together.zc` | Test that one program can import `relate/`, `overlay.zc` and `buffer.zc`. |
+| `tests/test_buffer.zc` | Tests for the native buffer: closed-form area, hole, negative distance, bad input. |
+| `examples/` | Programs that show how to use the modules (section [7 of setup.md](setup.md#7-run-the-examples)), their output, and a guide. `examples/pip/` is the point in polygon analysis. |
+| `tests/test_examples.sh` | Runs the examples and compares their output with `examples/expected.txt`. |
+| `tests/test_join.sh` | Runs the three join methods on 2,000 polygons and compares the area and the counts. |
+| `tests.sh` | Runs all tests. |
+| `docker/` | Image with gcc 16.2, GEOS and `zc` (section [8 of setup.md](setup.md#8-use-docker)), and the correction for the compiler issues #685 and #686. |
+| `gen.zc` | Makes the data files for `run.sh` and `join.sh`. |
+| `run.sh` | Builds, generates data, runs the implementations, compares checksums. The Rust programs are optional. |
+| `bench-relate.sh`, `bench-relate.zc`, `bench-relate/` | Benchmark of the predicates with GEOS and Rust `geo`, and one kernel in three languages (section [5.12 of benchmarks.md](benchmarks.md#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language)). |
+| `bench-batch.sh`, `bench-batch.zc` | Benchmark of batch calls on threads (section [5.13 of benchmarks.md](benchmarks.md#513-batch-calls-scale-over-threads)). |
+| `join.sh` | Runs the join benchmark on one machine and compares the checksums. |
+| `dist.sh` | Runs one join on more than one machine over `ssh`. |
+| `zenc.json` | Tells `zc` that the GEOS C types are C types. |
+| `results-*.csv` | Raw results of the runs in section [3 of benchmarks.md](benchmarks.md#3-times). `results-join.csv` and `results-dist.csv` have the join runs of section [5.8 of benchmarks.md](benchmarks.md#58-the-join-an-index-and-threads-help-a-raster-filter-does-not). A name such as `xeon48-fmin-round1` is a test of a different setting: `fmin` or a comparison, the raster cell, or the number of threads (`scale`). `results-relate-*.csv` and `results-kernel.csv` have the runs of section [5.12 of benchmarks.md](benchmarks.md#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language), and `results-batch-*.csv` those of section [5.13 of benchmarks.md](benchmarks.md#513-batch-calls-scale-over-threads). `results-compilers.csv` has the compiler runs of section [5.9 of benchmarks.md](benchmarks.md#59-a-newer-c-compiler-helps-on-x86). |
+| `docs/summarize.py` | Prints the tables of section [3 of benchmarks.md](benchmarks.md#3-times) from one results file, or the tables of section [4 of benchmarks.md](benchmarks.md#4-ratios) from one argument for each machine type. |
+| `docs/relate_table.py`, `docs/batch_table.py` | Print the tables of sections [5.12 of benchmarks.md](benchmarks.md#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language) and [5.13 of benchmarks.md](benchmarks.md#513-batch-calls-scale-over-threads). |
+| `docs/*.md`, `docs/images/` | This documentation. |
+| `docs/figures.py` | Draws the figures from the result files: `uv run docs/figures.py`. |
+| `docs/index.html` | One-page reference for the intersection, the buffer, the join and `dist.sh`. |
+| `docs/zc-findings/` | A small program that shows the open Zen C compiler problem of section [2 of zenc-notes.md](zenc-notes.md#2-open-the-generic-sort-cannot-sort-a-struct-685). |
+
+## 3. How the binding works
+
+Zen C reads C headers directly. The file `geos.zc` has one line to get the GEOS C API:
+
+```zc
+include <geos_c.h>
+```
+
+After this line, Zen C code calls each GEOS function as the header declares it. There is no declaration to write for each function. Compare this with hare-geo: Hare needs one `@symbol` declaration for each GEOS function (`geos/ffi.ha`).
+
+`geos.zc` adds small checked wrappers, as hare-geo does:
+
+- A wrapper that makes a geometry returns `NULL` on failure.
+- Other wrappers return `false` or `-1` on failure.
+- GEOS sends error messages to a callback. A Zen C function is the callback. It copies the last message into a buffer. `geos_lasterr()` returns it.
+
+```zc
+let g_geos_lasterr: char[512];
+
+fn geos_on_error(msg: const char*, _userdata: void*) {
+    snprintf(&g_geos_lasterr[0], 512, "%s", msg);
+}
+
+fn geos_area(ctx: GEOSContextHandle_t, g: const GEOSGeometry*, out: f64*) -> bool {
+    return GEOSArea_r(ctx, g, out) != 0;
+}
+```
+
+Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It warns: "Unknown type ... (assuming external C struct)". The file `zenc.json` lists these types under `c_types`. `zc` reads this file from the current directory, and the warnings stop.
+
+## 4. How the native port works
+
+`native.zc` has the same five algorithms as hare-geo's `native/native.ha`. There are two differences: the area uses x relative to the first vertex, and the centroid of a ring with area 0 is the middle of its envelope (not NaN).
+
+- A polygon is a pointer to interleaved x, y values and a length: `struct Polygon { p: f64*; len: usize; }`. The loops index the pointer. There are no bounds checks, as in C.
+- `parse_polygon` and `parse_point` return `Result<Polygon>` and `Result<Point>`. A wrong byte order, geometry type, ring count or length gives `Err`.
+- The WKB reader reads each `f64` with `memcpy`. At `-O3`, clang makes one load instruction for each read (`ldr d0, [x0, x1]` on arm64).
+- The convex hull sorts the points with `sort_points`. This is a copy of the quicksort in Zen C's `std/sort.zc`, with a `point_lt` function for the comparison. The compiler inlines the comparison. Section [zenc-notes.md](zenc-notes.md) tells why the code does not use `std/sort.zc` directly.
+
+## 5. Intersection and relation
+
+`overlay.zc` intersects two simple polygons (no holes, no self-intersection). It is based on the Greiner-Hormann clipping algorithm, with the entry and exit labels of Foster, Hormann and Popa (2019), and with the envelope short cut of the GEOS OverlayNG code.
+
+<p align="center"><img src="images/intersection.png" width="640" alt="Three steps: two polygons with their crossings, the crossings with entry and exit labels, and the result polygon"></p>
+
+*Figure 2. The crossings divide the two boundaries. The result follows one ring from an entry to an exit, then the other ring.*
+
+1. If the envelopes do not meet, the polygons are disjoint.
+2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings. With more than 256 vertices in the two polygons together, the sweep goes along the longer side of the common envelope.
+3. Each crossing is inserted into both rings and labeled entry or exit.
+4. The result rings are traced from the entry nodes. The intersection of two simple polygons has no holes.
+5. Without crossings, a point-in-polygon test gives within, contains or disjoint. If the boundaries only meet, each edge is cut at its contacts. The side of each piece then gives touches, within or contains.
+6. If the boundaries meet and the interiors cross, the result is `Err`. The caller decides.
+
+The function returns the area and the relation. It uses one scratch buffer that grows and is used again, so a join makes no allocation for each pair. See [`examples/intersection.zc`](../examples/intersection.zc).
+
+Time for one pair with 34,000 vertices in each polygon and a jagged north-south border (Mac, in use, 2026-12-20, one run):
+
+| Pair | Before | Now |
+|---|--:|--:|
+| Neighbours with a common border | 5.8 s to 11.1 s | 10 ms |
+| Polygons that overlap | 2.8 s to 5.9 s | 4 ms |
+
+The earlier code always sorted along x, so almost all border edges were compared with each other.
+
+## 6. Buffer
+
+`buffer.zc` makes the buffer of a simple polygon for a positive (outward) or negative (inward) distance, with round joins and 8 segments for each quarter circle. These are the GEOS defaults. The method is the raw offset curve with a winding-number filter (Chen and McMains, 2005). Clipper2 (offset, then a union with the NonZero fill rule) and GEOS (depth labels) use the same idea.
+
+<p align="center"><img src="images/buffer.png" width="640" alt="Three steps: a polygon with a narrow inlet, the raw offset curve that crosses itself in the inlet, and the final buffer"></p>
+
+*Figure 3. The raw offset curve crosses itself in the narrow inlet. The boundary of the buffer keeps only the pieces with winding number 0 on the outer side. The drawing is simplified: GEOS adds points near a concave corner.*
+
+1. The curve is on the outer side of the polygon for a positive distance, and on the inner side for a negative distance. The raw offset curve is made exactly as in GEOS 3.15.1 (`OffsetCurveBuilder`, `OffsetSegmentGenerator`, `BufferInputLineSimplifier`): the same vertex order, side rule, simplification tolerance (1 % of the distance), arc steps and snap distances. Thus the curve has the same vertices as the GEOS curve.
+2. The raw curve crosses itself at concave corners and in narrow inlets. On the inner side, it crosses itself at narrow necks. A sweep over the curve edges, sorted by minimum x, finds the crossings.
+3. The buffer is the region that the curve goes around at least once. At the leftmost vertex, the outside has winding 0. Each crossing changes the winding by +1 or −1. Thus one walk along the curve gives the winding on the right side of each piece.
+4. The pieces with winding 0 on the right side are the boundary. The program links them into rings: shells, and a hole where a bay closes. A negative distance can divide a polygon into more than one shell.
+5. If the curve touches itself without a proper crossing, the function returns `Err`.
+
+A negative distance can remove the polygon. Then the result has area 0 and no rings. The winding filter finds most of these cases. Three tests from GEOS find the others, because a curve that turns fully inside out can keep its orientation:
+
+- The envelope is narrower than 2 times the distance.
+- The distance is larger than the inradius of a triangle.
+- The ring has fewer than 9 points, and no point of its curve is at the buffer distance from the ring.
+
+The function returns the area and the number of rings. The rings are in the scratch buffers. A distance of 0, NaN or infinity gives `Err`. See [`examples/buffer_zone.zc`](../examples/buffer_zone.zc).
+
+## 7. Spatial predicates
+
+The DE-9IM matrix has nine values. Each value is the dimension of the common part of two sets: the interior, the boundary or the exterior of each geometry. 2 is an area, 1 is a line, 0 is a point, and F is empty. Each predicate is a rule for these values.
+
+<p align="center"><img src="images/matrix.png" width="640" alt="Two squares that overlap and their DE-9IM matrix 212101212"></p>
+
+*Figure 4. Two polygons that overlap, and their DE-9IM matrix.*
+
+`relate/` has the ten OGC predicates (equals, disjoint, intersects, touches, crosses, within, contains, overlaps, covers, covered by), the DE-9IM matrix, and the matrix with a pattern. It accepts all 2D types, also empty, invalid and mixed input. It does not use GEOS.
+
+```zc
+import "relate/relate.zc"
+
+let g = geom_new();
+geom_begin(g, G_POINT);
+geom_ring(g);
+geom_xy(g, 1.0, 2.0);
+geom_end(g);
+if (!geom_done(g)) { /* g.err has the cause */ }
+
+let s = rel_scratch();               // one for each thread, for all calls
+let r = rel_intersects(g, other, s); // 1 true, 0 false, 2 error
+let m: char[16];
+rel_relate(g, other, &m[0], s);      // "0FFFFF212"
+
+let p = rel_prepare(g);              // for many calls with the same g; threads can share p
+r = rel_prepared_op(REL_CONTAINS, p, other, NULL, s);
+rel_prepared_free(p);
+```
+
+[`examples/predicates.zc`](../examples/predicates.zc) is a full program. `relate/batch.zc` runs many pairs on threads, as in [`examples/geofence.zc`](../examples/geofence.zc). `out[i]` is the result for `as[i]` and `bs[i]`, and is the same for every number of threads. The last argument is the largest number of threads; small batches use fewer.
+
+```zc
+import "relate/batch.zc"
+
+rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);
+rel_prepared_batch(REL_CONTAINS, p, bs, n, NULL, out, NULL, 8);
+```
+
+The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its errors. The tests compare each call in both argument orders:
+
+<p align="center"><img src="images/parity.png" width="640" alt="Diagram: a pair of shapes goes to relate and to GEOS, and the results of each call are compared"></p>
+
+*Figure 5. The parity test. GEOS runs in a separate process, because some inputs stop it.*
+
+| Test | Pairs | Equal results | Mismatches |
+|---|--:|--:|--:|
+| GEOS and JTS test files, and hand-written cases | 4,735 | 197,858 | 0 |
+| Random pairs | 80,000,000 | 3,359,959,492 | 0 |
+| Random pairs with NaN and infinity | 16,000,000 | 628,801,708 | 0 |
+| Large random pairs (30 to 179 vertices in each ring) | 2,000,000 | 83,999,004 | 0 |
+
+The table is from the first complete version with prepared geometries. The changes after it have their own runs, also without a mismatch: 98,000,000 pairs for the vector instructions, 24,500,000 for the batch calls, and 10,000,000 from a clean clone of the final code (seed 99). Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
+
+There is one planned difference, in 49,604 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
+
+The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LICENSE-JTS.txt`](../relate/LICENSE-JTS.txt)).
+
+## 8. Join
+
+`join.zc` finds the relation of each polygon and each tile whose envelopes meet, and adds the areas of the intersections.
+
+1. The program maps the data file into memory.
+2. It reads the polygons of its shard.
+3. It puts the tiles into a uniform grid. The side of a grid cell is 1.0.
+4. For each polygon, the grid gives the candidate tiles.
+5. The raster method first examines the candidates on a grid of small cells. It can decide disjoint and within without geometry.
+6. `intersect` gives the relation and the area of each candidate that is not decided.
+7. Each thread takes blocks of 64 polygons and keeps its own sums. The program adds the sums after all threads stop.
+
+The tiles divide the plane. Thus the total area of the intersections is equal to the sum of the polygon areas. If the two values are different, the program stops with exit status 1.
+
+| Method | Index | Filter | Exact step | Threads |
+|---|---|---|---|---|
+| `geos` | GEOS STRtree | Prepared polygon: disjoint and contains | `GEOSIntersection` | 1 |
+| `native` | Uniform grid | None | `intersect` | 1 or more |
+| `raster` | Uniform grid | Two-class raster (APRIL) | `intersect` | 1 or more |
+
+`dist.sh` runs one join on more than one machine. It gives each machine a range of polygons in proportion to its speed in a calibration run. Section [5.8 of benchmarks.md](benchmarks.md#58-the-join-an-index-and-threads-help-a-raster-filter-does-not) has the times.
+
+## 9. Sources
+
+- G. Greiner and K. Hormann. Efficient clipping of arbitrary polygons. ACM Transactions on Graphics, 1998.
+- E. L. Foster, K. Hormann and R. T. Popa. Clipping simple polygons with degenerate intersections. Computers & Graphics: X, 2019.
+- X. Chen and S. McMains. Polygon offsetting by computing winding numbers. 2005.
+- T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.
+- M. Davis. RelateNG, in the JTS Topology Suite. [`relate-design.md`](relate-design.md) has the sources of the predicates.

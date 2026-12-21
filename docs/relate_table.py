@@ -1,4 +1,4 @@
-"""Prints the tables of README section 8.12 from the files of bench-relate.sh.
+"""Prints the tables of docs/benchmarks.md, section 5.12, from the files of bench-relate.sh.
 
     python3 docs/relate_table.py results-relate-m4pro.csv results-relate-xeon48.csv results-relate-e5.csv results-relate-orin.csv results-relate-spark.csv
 "a.csv+b.csv" reads two files as one machine type.

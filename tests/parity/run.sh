@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The GEOS parity harness (PLAN.md, section 5). It exits non-zero on any mismatch.
+# The GEOS parity harness (docs/relate-design.md, section 5). It exits non-zero on any mismatch.
 #
 #   run.sh --self-test              checks the harness: GEOS against GEOS, and planted errors
 #   run.sh --suite                  GEOS and JTS test files, and cases/*.txt

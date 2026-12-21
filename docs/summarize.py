@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Print README tables from results.csv: the median of the round medians (ms)
+"""Print the tables of docs/benchmarks.md, section 3, from results.csv: the median of the round medians (ms)
 for each operation and implementation, and ratios against rust-geo and rust-geos.
-With more than one file, print the ratio tables of README section 7: one value for each file.
+With more than one file, print the ratio tables of section 4: one value for each file.
 
 Usage: python3 docs/summarize.py results.csv
        python3 docs/summarize.py results-m4pro.csv results-xeon48.csv+results-xeon96.csv results-e5.csv results-orin.csv results-spark.csv

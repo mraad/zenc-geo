@@ -1,4 +1,4 @@
-// Compares the relate engine with GEOS, call by call (PLAN.md, section 5).
+// Compares the relate engine with GEOS, call by call (docs/relate-design.md, section 5).
 //
 //     parity [--as native|geos|planted] [--show N] <cases file>
 //     parity --primitives N --seed S [--from I]

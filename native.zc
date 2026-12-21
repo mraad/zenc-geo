@@ -77,7 +77,7 @@ fn parse_polygon(b: u8*, n: usize) -> Result<Polygon> {
     }
     // NaN or infinity would give wrong areas, different on arm64 and x86 (minmax.h).
     // Their exponent bits are all set, so adding 1 << 52 carries into bit 63. A second,
-    // branch-free pass: fused into the copy loop, gcc made load 4.6x slower (README 8.9).
+    // branch-free pass: fused into the copy loop, gcc made load 4.6x slower (docs/benchmarks.md, 5.9).
     let bad: u64 = 0;
     for i in 0..2 * v {
         let u: u64 = 0;
