@@ -4,7 +4,7 @@ for each operation and implementation, and ratios against rust-geo and rust-geos
 With more than one file, print the ratio tables of README section 7: one value for each file.
 
 Usage: python3 docs/summarize.py results.csv
-       python3 docs/summarize.py results-mac.csv results-xeon48.csv+results-xeon96.csv results-e5.csv
+       python3 docs/summarize.py results-m4pro.csv results-xeon48.csv+results-xeon96.csv results-e5.csv results-orin.csv results-spark.csv
 "a.csv+b.csv" reads two files as one machine type.
 """
 import csv

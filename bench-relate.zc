@@ -75,6 +75,13 @@ fn place(k: usize, x: f64*, y: f64*, r: f64*) {
     *y = d * sin(a);
 }
 
+/// A random place. y comes first, in its own statement: C does not give arguments an order, so
+/// two calls in one argument list gave other data on arm64 than on x86-64.
+fn random_xy(x: f64*, y: f64*) {
+    *y = 2.0 * rnd01() - 1.0;
+    *x = 2.0 * rnd01() - 1.0;
+}
+
 fn gen(v: usize, path: const char*) {
     let f: FILE* = fopen(path, "wb");
     if (f == NULL) { die("cannot write the data file"); }
@@ -98,10 +105,11 @@ fn gen(v: usize, path: const char*) {
     for i in 0..MANY * SMALL {
         put(f, 0);
         put(f, 1);
-        put_xy(f, 2.0 * rnd01() - 1.0, 2.0 * rnd01() - 1.0);
+        random_xy(&x, &y);
+        put_xy(f, x, y);
     }
     put(f, (u64)(MANY * SMALL));
-    for i in 0..MANY * SMALL { put_star(f, 8, 2.0 * rnd01() - 1.0, 2.0 * rnd01() - 1.0, 0.05); }
+    for i in 0..MANY * SMALL { random_xy(&x, &y); put_star(f, 8, x, y, 0.05); }
     if (fclose(f) != 0) { die("cannot write the data file"); }
 }
 
