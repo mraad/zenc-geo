@@ -4,7 +4,8 @@ for each operation and implementation, and ratios against rust-geo and rust-geos
 With more than one file, print the ratio tables of README section 7: one value for each file.
 
 Usage: python3 docs/summarize.py results.csv
-       python3 docs/summarize.py results-{mac,xeon96,e5,xeon48}.csv
+       python3 docs/summarize.py results-mac.csv results-xeon48.csv+results-xeon96.csv results-e5.csv
+"a.csv+b.csv" reads two files as one machine type.
 """
 import csv
 import statistics
@@ -24,9 +25,10 @@ def fmt(v):
 
 def load(path):
     med = defaultdict(list)
-    with open(path) as f:
-        for row in csv.DictReader(f):
-            med[(row["n"], row["impl"], row["op"])].append(float(row["median_ms"]))
+    for part in path.split("+"):
+        with open(part) as f:
+            for row in csv.DictReader(f):
+                med[(row["n"], row["impl"], row["op"])].append(float(row["median_ms"]))
     return {k: statistics.median(v) for k, v in med.items()}
 
 

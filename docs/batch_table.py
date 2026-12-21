@@ -1,6 +1,6 @@
 """Prints the tables of README section 8.13 from the files of bench-batch.sh.
 
-    python3 docs/batch_table.py results-batch-xeon96.csv ...
+    python3 docs/batch_table.py results-batch-xeon192.csv
 """
 import csv
 import statistics

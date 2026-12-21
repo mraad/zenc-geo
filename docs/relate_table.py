@@ -1,6 +1,7 @@
 """Prints the tables of README section 8.12 from the files of bench-relate.sh.
 
-    python3 docs/relate_table.py results-relate-xeon96.csv results-relate-xeon48.csv ...
+    python3 docs/relate_table.py results-relate-xeon48.csv+results-relate-xeon192.csv results-relate-e5.csv
+"a.csv+b.csv" reads two files as one machine type.
 """
 import csv
 import statistics
@@ -8,11 +9,12 @@ import sys
 
 times = {}  # (workload, operation, vertices) -> implementation -> machine -> medians in us
 for path in sys.argv[1:]:
-    with open(path) as f:
-        for r in csv.DictReader(f):
-            key = r["workload"], r["op"], int(r["vertices"])
-            us = float(r["median_ms"]) * 1000 / int(r["calls"])
-            times.setdefault(key, {}).setdefault(r["impl"], {}).setdefault(path, []).append(us)
+    for part in path.split("+"):
+        with open(part) as f:
+            for r in csv.DictReader(f):
+                key = r["workload"], r["op"], int(r["vertices"])
+                us = float(r["median_ms"]) * 1000 / int(r["calls"])
+                times.setdefault(key, {}).setdefault(r["impl"], {}).setdefault(path, []).append(us)
 
 names = list(dict.fromkeys(k[:2] for k in times))
 sizes = sorted({k[2] for k in times})
