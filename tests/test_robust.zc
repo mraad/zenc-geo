@@ -59,6 +59,7 @@ test "ray_count_is_the_sum_of_ray_step" {
     let ys: f64[404];
     let seed: u64 = 7;
     let same = true;
+    let finite = true;
     let on = 0;
     for round in 0..200 {
         for i in 0..N {
@@ -69,8 +70,10 @@ test "ray_count_is_the_sum_of_ray_step" {
         for k in 0..40 {
             let q = p(xs[k] + (f64)(k % 3) * 0.05, ys[k + 1]);
             let sum: i64 = 0;
+            finite = finite && locate_in_ring_finite(q, &xs[0], &ys[0], (usize)N) == locate_in_ring(q, &xs[0], &ys[0], (usize)N);
             for i in 1..N {
                 let s = ray_step(q, p(xs[i - 1], ys[i - 1]), p(xs[i], ys[i]));
+                finite = finite && ray_step_finite(q, p(xs[i - 1], ys[i - 1]), p(xs[i], ys[i])) == s;
                 if (s < 0) { sum = -1; on += 1; break; }
                 sum += s;
             }
@@ -78,5 +81,6 @@ test "ray_count_is_the_sum_of_ray_step" {
         }
     }
     assert(same, "blocks of edges give the same count as single edges");
+    assert(finite, "the step for finite values gives the same result as ray_step");
     assert(on > 100 && on < 7900, "the test has points on edges and points off all edges");
 }
