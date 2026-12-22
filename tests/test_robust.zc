@@ -82,5 +82,6 @@ test "ray_count_is_the_sum_of_ray_step" {
     }
     assert(same, "blocks of edges give the same count as single edges");
     assert(finite, "the step for finite values gives the same result as ray_step");
+    assert(ray_step_finite(p(0.0, 0.0), p(0.0, 0.0), p(1.0, 0.0)) == -1, "q at the start of a level edge is on it");
     assert(on > 100 && on < 7900, "the test has points on edges and points off all edges");
 }

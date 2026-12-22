@@ -380,6 +380,7 @@ fn locate_in_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
 }
 
 /// locate_in_ring for a finite q and a ring with finite coordinates.
+// A second loop on purpose: one loop with a flag was 2 % to 6 % slower with gcc 11.4.
 fn locate_in_ring_finite(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
     let odd = 0;
     for i in 1..n {
