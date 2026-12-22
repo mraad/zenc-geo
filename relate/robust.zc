@@ -319,6 +319,29 @@ fn ray_step(q: Pt, a: Pt, b: Pt) -> int {
     return 0;
 }
 
+/// ray_step for finite q, a and b: the same result, with the questions in another order.
+/// Most edges are not at the height of q, and the two y values show that. With a NaN the
+/// results are not the same, so the caller must know that all values are finite.
+fn ray_step_finite(q: Pt, a: Pt, b: Pt) -> int {
+    let up = q.y < b.y;
+    if ((q.y < a.y) == up) {
+        // The two ends are above q, or none is: the ray does not cross the edge. q can be
+        // on it only if b is at the height of q: at b, or on a level edge.
+        if (b.y != q.y) { return 0; }
+        if (q.x == b.x) { return -1; }
+        if (a.y != q.y) { return 0; }
+        let lo: f64 = a.x > b.x ? b.x : a.x;
+        let hi: f64 = a.x > b.x ? a.x : b.x;
+        return q.x >= lo && q.x <= hi ? -1 : 0;
+    }
+    if (a.x < q.x && b.x < q.x) { return 0; }
+    if (q.x == b.x && q.y == b.y) { return -1; }
+    let s = orient_sign(a, b, q);
+    if (s == 0) { return -1; }
+    // The edge goes up if b is above q.
+    return (s > 0) == up ? 1 : 0;
+}
+
 def RAY_BLOCK: usize = 16;
 
 /// ray_step for RAY_BLOCK edges from (ax, ay) to (bx, by), all finite, without branches, so
@@ -356,6 +379,17 @@ fn locate_in_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
     return odd == 1 ? LOC_INTERIOR : LOC_EXTERIOR;
 }
 
+/// locate_in_ring for a finite q and a ring with finite coordinates.
+fn locate_in_ring_finite(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
+    let odd = 0;
+    for i in 1..n {
+        let s = ray_step_finite(q, Pt { x: xs[i - 1], y: ys[i - 1] }, Pt { x: xs[i], y: ys[i] });
+        if (s < 0) { return LOC_BOUNDARY; }
+        odd = odd ^ s;
+    }
+    return odd == 1 ? LOC_INTERIOR : LOC_EXTERIOR;
+}
+
 /// From this number of edges on, ray_count is faster than a plain loop over ray_step.
 def RAY_LONG: usize = 64;
 
@@ -372,7 +406,7 @@ fn ray_count(q: Pt, ax: const f64*, ay: const f64*, bx: const f64*, by: const f6
         if (c < 0) {
             c = 0;
             for k in i..i + m {
-                let s = ray_step(q, Pt { x: ax[k], y: ay[k] }, Pt { x: bx[k], y: by[k] });
+                let s = ray_step_finite(q, Pt { x: ax[k], y: ay[k] }, Pt { x: bx[k], y: by[k] });
                 if (s < 0) { return -1; }
                 c += s;
             }

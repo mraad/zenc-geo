@@ -234,11 +234,13 @@ fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt, marks: u8*) -> int {
         if (marks == NULL) {
             let xs = g.xs + ring.first;
             let ys = g.ys + ring.first;
-            if (ring.n > RAY_LONG && g.finite && isfinite(q.x) && isfinite(q.y)) {
+            if (!g.finite || !isfinite(q.x) || !isfinite(q.y)) {
+                loc = locate_in_ring(q, xs, ys, ring.n);
+            } else if (ring.n > RAY_LONG) {
                 let c = ray_count(q, xs, ys, xs + 1, ys + 1, ring.n - 1);
                 loc = c < 0 ? LOC_BOUNDARY : (c % 2 == 1 ? LOC_INTERIOR : LOC_EXTERIOR);
             } else {
-                loc = locate_in_ring(q, xs, ys, ring.n);
+                loc = locate_in_ring_finite(q, xs, ys, ring.n);
             }
         }
         else if (((int)marks[r] & MARK_ON) != 0) { loc = LOC_BOUNDARY; }
