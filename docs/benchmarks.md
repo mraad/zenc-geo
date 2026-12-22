@@ -88,7 +88,7 @@ The figure shows the data. The left part shows the first two polygons and their 
 - xeon96, xeon48 and xeon192 have the same CPU type. The report treats them as one machine type, "Xeon 8559C". Each row of a table ran on one of them.
 - On spark, the container could use only the ten fast cores (Cortex-X925). The join with 20 threads and the distributed join (section [5.8](#58-the-join-an-index-and-threads-help-a-raster-filter-does-not)) ran outside the container, on all 20 cores.
 - `zc`: [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) `main` at `071746b2`, plus a local correction for [#685](https://github.com/zenc-lang-ce/zenc/issues/685) and [#686](https://github.com/zenc-lang-ce/zenc/issues/686) (`docker/zenc-685-686.patch`). zenc-geo does not need the correction, because it avoids both problems. m4pro used a later version of the correction. The C code for the benchmark programs is the same with both.
-- **Mac:** it was in use for other work, so no table of times uses it, except the older comparison in section [5.11](#511-corrections-after-the-measurements). It ran tests (sections [5.7](#57-native-intersection-is-faster-and-does-less-work) and [zenc-notes.md](zenc-notes.md)).
+- **Mac:** it was in use for other work, so no table of times uses it, except the comparisons of two versions of the code in sections [5.11](#511-corrections-after-the-measurements) and [5.12](#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language) (the second with gcc 16.2 in the Docker image). It ran tests (sections [5.7](#57-native-intersection-is-faster-and-does-less-work) and [zenc-notes.md](zenc-notes.md)).
 - The data files of `run.sh` are the same on all Linux machines. On macOS the last bits are different (section [6 of setup.md](setup.md#6-run-the-join-benchmark)). The generator uses a fixed seed.
 - All checksums agree on all machines (`run.sh` prints `all checksums agree`).
 
@@ -452,7 +452,7 @@ N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
 
 ### 5.11 Corrections after the measurements
 
-All tables of times show the current code. These corrections came after the first runs of the project.
+All tables of times show the current code, except the comparisons with GEOS and `geo` in sections [5.12](#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language) and [5.13](#513-batch-calls-scale-over-threads), which are from before the height-first step. These corrections came after the first runs of the project.
 
 - **Contacts.** `intersect` examined only the vertices when the boundaries met without a proper crossing. An edge can pass through the other polygon between two contacts. Then the result was wrong, for example touches for two bars that make a plus sign. In a test with shapes on a grid, 224 of 4,000 pairs were wrong. Now each edge is cut at its contacts, and each piece is examined. In the current test, 0 of 6,000 pairs are wrong.
 - **Shared slanted edges.** On arm64, the compiler used a fused multiply-add in the orientation test. A point equal to the end of an edge then did not give 0. For 3,139 of 10,000 pairs of triangles with a shared edge, the Mac gave an error, not touches. Now all 10,000 pairs give touches.
@@ -519,6 +519,27 @@ The polygons are stars with random radius. "Prepared" includes the time to prepa
 - **`relate/` is faster than GEOS in all groups on these machines**, usually 1.8 to 2.6 times, with the same results. The nearest value is 0.95, for unprepared points in a polygon with 10,000 vertices on orin.
 - **Rust `geo` is faster for one point in one polygon.** Zen C takes 1.2 to 4.9 times as long, except on the Xeon with 1,000 vertices or more (0.79 to 0.9). It is also faster for some `intersects` calls with 10 vertices (up to 1.7 times). It has a small special function for these types, and the general engine has more work before it starts. For large geometries `geo` is much slower, because some of its functions compare all pairs of edges.
 - **Memory.** For the 48,000 polygons with 10 vertices and 24,000 lines, the peak on xeon48 is 71 MB for Zen C, 45 MB for GEOS and 33 MB for `geo`. Each small `Geom` has four allocations with spare room. For 10,000 vertices it is 59 MB, 74 MB and 29 MB.
+
+**The height-first step (2026-12-22).** The tables and the figure above are from before this change. For finite values, the ray count of a ring now tests the height of the point first (section [6.3 of relate-design.md](relate-design.md#63-vector-instructions)). The code before the change (`3e6404d`) and after it (`79b4884`) ran in turn, 7 rounds with 60 passes each, in the Docker image with gcc 16.2. All checksums agree. GEOS and `geo` did not run, so the ratios above are not recalculated.
+
+One `contains` call for a point in a polygon that is not prepared, in ns, before → after, and the ratio. A value is the median of the 7 rounds, with the lowest time of each round:
+
+| Vertices | Mac | spark | xeon192 | e5 |
+|--:|--:|--:|--:|--:|
+| 10 | 49.4 → 47.6 (0.96) | 39.1 → 37.0 (0.95) | 78.4 → 74.1 (0.95) | 94.5 → 88.4 (0.94) |
+| 20 | 60.8 → 55.5 (0.91) | 51.5 → 48.1 (0.93) | 105.5 → 96.8 (0.92) | 120.8 → 106.6 (0.88) |
+| 30 | 69.9 → 61.5 (0.88) | 61.2 → 55.9 (0.91) | 127.2 → 112.4 (0.88) | 146.3 → 122.9 (0.84) |
+| 40 | 82.6 → 74.1 (0.90) | 75.2 → 67.8 (0.90) | 159.8 → 136.3 (0.85) | 172.6 → 146.5 (0.85) |
+| 50 | 90.8 → 82.9 (0.91) | 82.3 → 74.0 (0.90) | 175.7 → 150.3 (0.86) | 185.2 → 160.8 (0.87) |
+| 60 | 105.6 → 97.7 (0.93) | 92.2 → 82.5 (0.89) | 194.8 → 170.4 (0.87) | 202.3 → 183.0 (0.90) |
+| 100 | 142.5 → 133.6 (0.94) | 128.3 → 123.8 (0.96) | 173.6 → 168.6 (0.97) | 267.3 → 269.2 (1.01) |
+| 1,000 | 1,113.7 → 1,102.3 (0.99) | 983.4 → 981.8 (1.00) | 1,185.2 → 1,170.4 (0.99) | 1,873.8 → 1,930.0 (1.03) |
+
+- **`intersects` with a small polygon** (not prepared) takes 0.94 to 0.99 of the time for 10 to 60 vertices.
+- **One group is slower on one machine.** Prepared points in a polygon with 10 to 100 vertices take 1.03 to 1.07 of the time on xeon192, approximately 2 ns to 3 ns more for each call. They take 1.00 on e5, 0.94 to 0.98 on spark and 0.89 to 0.99 on the Mac. The prepared ray count did not change in the source. The cause is not known.
+- `intersects` of a line and a polygon takes 0.91 to 1.01 of the time. The other groups stay within 5 %.
+- The Mac ran the image in a Linux virtual machine, and it is also used for other work, so its values are less reliable.
+- All values are in `results-height-first.csv` (`old` is before the change, `new` is after it).
 
 **Is Zen C itself faster than C++ or Rust? No.** `bench-relate/kernel/` has one function, the ray-crossing count with the orientation filter, written line by line in the three languages. This is an older run (2026-12-20). It gives the lowest time of 5 rounds, in ms for 2,000 points and a ring with 10,000 edges:
 
