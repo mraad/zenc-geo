@@ -1,9 +1,10 @@
-// Issue zenc-lang-ce/zenc#685: sort compares the structs with a raw `<`, so the C compiler stops.
+// Issue zenc-lang-ce/zenc#685: sort compares the structs with a raw `<` and `>`, so the C compiler stops.
 import "std/io.zc"
 import "std/sort.zc"
 struct P { x: f64; }
 impl P {
     fn lt(self, o: P) -> bool { return self.x < o.x; }
+    fn gt(self, o: P) -> bool { return self.x > o.x; }
 }
 fn main() {
     let a: P[3] = [P{x: 3.0}, P{x: 1.0}, P{x: 2.0}];
