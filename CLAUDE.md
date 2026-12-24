@@ -29,7 +29,7 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 - `join.sh` and `dist.sh` do not build `join-zenc`; build it first (`docs/setup.md`, section 6).
 - Docker gives the toolchain of the published Linux numbers: `docker build -t zenc-geo docker`, then `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" zenc-geo ./tests.sh`.
 
-**Fuzzing on a Mac shows a few mismatches that are not bugs here** (about 7 in 1,000,000 results): corner ties in GEOS's unstable `std::sort` differ between libc++ and libstdc++. Linux with gcc is the reference, and must give 0. `--suite` gives 0 mismatches on both. `HOSTS="..." tests/parity/farm.sh N SEED` runs fuzzing on remote Linux machines.
+**Fuzzing on a Mac shows a few mismatches that are not bugs here** (about 7 in 1,000,000 results): GEOS's unstable `std::sort` orders equal items (mostly edges in its spatial index) differently with libc++ and libstdc++ (`tests/parity/known.md`). Linux with gcc is the reference, and must give 0. `--suite` gives 0 mismatches on both. `HOSTS="..." tests/parity/farm.sh N SEED` runs fuzzing on remote Linux machines.
 
 ## Architecture
 
