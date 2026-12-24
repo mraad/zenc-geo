@@ -25,8 +25,9 @@ After this test, the project measured the tables of [`benchmarks.md`](benchmarks
 - Workaround: `native.zc` has `sort_points`, a copy of the std quicksort that calls `point_lt`.
 - Program: [`docs/zc-findings/generic_sort_ignores_lt.zc`](zc-findings/generic_sort_ignores_lt.zc).
 - With the correction, a struct must define `lt` and also `gt`. With `lt` only, `sort` still does not compile.
-- Status on 2026-12-23: [pull request 699](https://github.com/zenc-lang-ce/zenc/pull/699) corrects this problem, and [pull request 697](https://github.com/zenc-lang-ce/zenc/pull/697) corrects [#686](https://github.com/zenc-lang-ce/zenc/issues/686). They are not merged. `docker/zenc-685-686.patch` has a correction for the two problems.
-- Keep the patch for now. With the two pull requests, `zc` writes the same C code for zenc-geo as with the patch, and the tests pass. But 697 stops some generic calls that compile without it, for example `same(word[1])` for a string `word` ([report](https://github.com/zenc-lang-ce/zenc/pull/697#issuecomment-7995296597)).
+- Status on 2026-12-23: [pull request 699](https://github.com/zenc-lang-ce/zenc/pull/699) corrects this problem, and [pull request 697](https://github.com/zenc-lang-ce/zenc/pull/697) corrects [#686](https://github.com/zenc-lang-ce/zenc/issues/686). 697 contains [pull request 700](https://github.com/zenc-lang-ce/zenc/pull/700), which must be merged first. They are not merged. `docker/zenc-685-686.patch` has a correction for the two problems.
+- Keep the patch until the three pull requests are merged. An earlier version of 697 stopped some generic calls, for example `same(word[1])` for a string `word` ([report](https://github.com/zenc-lang-ce/zenc/pull/697#issuecomment-7995296597)). The version `9270290c` corrects this.
+- A test on the Mac compared the patch with the pull requests (697 at `9270290c` and 699 at `168b867c`, on `071746b2`). `zc` writes equivalent C code for zenc-geo: only the declared type of three locals is different (`int32_t` or `double`, not `ZC_AUTO`). `tests.sh` passes, and the parity suite has 0 mismatches. Random pairs give the same results with the two compilers. Before you change the compiler commit, do the random pairs test on Linux also.
 
 ## 3. Corrected in `zenc-lang-ce/zenc`
 
