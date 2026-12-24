@@ -27,7 +27,12 @@ After this test, the project measured the tables of [`benchmarks.md`](benchmarks
 - With the correction, a struct must define `lt` and also `gt`. With `lt` only, `sort` still does not compile.
 - Status on 2026-12-23: [pull request 699](https://github.com/zenc-lang-ce/zenc/pull/699) corrects this problem, and [pull request 697](https://github.com/zenc-lang-ce/zenc/pull/697) corrects [#686](https://github.com/zenc-lang-ce/zenc/issues/686). 697 contains [pull request 700](https://github.com/zenc-lang-ce/zenc/pull/700), which must be merged first. They are not merged. `docker/zenc-685-686.patch` has a correction for the two problems.
 - Keep the patch until the three pull requests are merged. An earlier version of 697 stopped some generic calls, for example `same(word[1])` for a string `word` ([report](https://github.com/zenc-lang-ce/zenc/pull/697#issuecomment-7995296597)). The version `9270290c` corrects this.
-- A test on the Mac compared the patch with the pull requests (697 at `9270290c` and 699 at `168b867c`, on `071746b2`). `zc` writes equivalent C code for zenc-geo: only the declared type of three locals is different (`int32_t` or `double`, not `ZC_AUTO`). `tests.sh` passes, and the parity suite has 0 mismatches. Random pairs give the same results with the two compilers. Before you change the compiler commit, do the random pairs test on Linux also.
+- A test on 2026-12-24 compared the patch with the pull requests (697 at `9270290c` and 699 at `168b867c`, on `071746b2`), on two Macs and three Linux machines. It found no regression:
+  - `zc` writes equivalent C code for zenc-geo: only the declared type of three locals is different (`int32_t` or `double`, not `ZC_AUTO`).
+  - `tests.sh` and `make test` of the compiler pass, and the parity suite has 0 mismatches, on all five machines.
+  - Random pairs on Linux: 0 mismatches in 10,000,000 (x86-64, gcc 13.3), 2,000,000 (arm64, gcc 13.3) and 1,000,000 (x86-64, gcc 11.4). The runs with `--nonfinite` and `--big` also have 0.
+  - Random pairs on the Mac: 277 mismatches in 1,000,000, the same number as with the patch. They come from GEOS on the Mac ([`known.md`](../tests/parity/known.md)).
+- If the pull requests change before they are merged, do this test again. It did not use gcc 16.2, and it did not measure time.
 
 ## 3. Corrected in `zenc-lang-ce/zenc`
 
