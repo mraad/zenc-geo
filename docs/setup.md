@@ -2,7 +2,7 @@
 
 This document tells how to install the tools, run the tests, run the benchmarks and use the examples.
 
-**Contents:** [1. Requirements](#1-requirements) · [2. Get the code](#2-get-the-code) · [3. Install GEOS](#3-install-geos) · [4. Run the tests](#4-run-the-tests) · [5. Run the benchmark](#5-run-the-benchmark) · [6. Run the join benchmark](#6-run-the-join-benchmark) · [7. Run the examples](#7-run-the-examples) · [8. Use Docker](#8-use-docker) · [9. Settings](#9-settings) · [10. Run a distributed join](#10-run-a-distributed-join) · [11. Troubleshooting](#11-troubleshooting)
+**Contents:** [1. Requirements](#1-requirements) · [2. Get the code](#2-get-the-code) · [3. Install GEOS](#3-install-geos) · [4. Run the tests](#4-run-the-tests) · [5. Run the benchmark](#5-run-the-benchmark) · [6. Run the join benchmark](#6-run-the-join-benchmark) · [7. Run the examples](#7-run-the-examples) · [8. Use Docker](#8-use-docker) · [9. Settings](#9-settings) · [10. Run a distributed join](#10-run-a-distributed-join) · [11. Troubleshooting](#11-troubleshooting) · [12. Stay in sync with the compiler](#12-stay-in-sync-with-the-compiler)
 
 If you have Docker, go to section [8](#8-use-docker). Docker gives you the same versions as the measurements.
 
@@ -235,3 +235,72 @@ The fourth value of the last line is the wall time of all shards, in ms. The fif
 | `Unknown type ... (assuming external C struct)` | `zc` did not find `zenc.json`. | Run `zc` in the `zenc-geo` directory. |
 | `ld: warning: reducing alignment of section __DATA,__common` on macOS | The Zen C standard library causes this warning. | No correction is necessary. The results do not change. |
 | The times change much between two runs | Other programs use the processor. | Run `uptime` before the benchmark, and stop the other programs. |
+
+## 12. Stay in sync with the compiler
+
+Do all geometry work in `zenc-geo`. Get compiler updates from `main` of [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), in the directory `../zenc`. Section [1 of zenc-notes.md](zenc-notes.md#1-the-compiler-repository) tells how the repositories are related.
+
+- Do not use the branch `next/0.6`. It can stop programs that compile now.
+- Do not use `Zuhaitz-dev/zenc-lang`. It is the older compiler.
+- Correct a compiler problem in `zenc`, on a branch from `main`, and send the pull request to `zenc-lang-ce/zenc`.
+
+The examples below start in the `zenc-geo` directory. The branch `local/fix-685-686` of `../zenc` holds the correction for [#685](https://github.com/zenc-lang-ce/zenc/issues/685) and [#686](https://github.com/zenc-lang-ce/zenc/issues/686). It is a local branch. If you do not have it, make it one time, from a clean `zenc` directory at the commit of section [2](#2-get-the-code):
+
+```sh
+git -C ../zenc switch -c local/fix-685-686 071746b2
+git -C ../zenc apply --index "$PWD/docker/zenc-685-686.patch"
+git -C ../zenc commit -m "Local correction for #685 and #686"
+```
+
+### Get an update
+
+1. Look for new commits, and look at the state of the pull requests:
+
+   ```sh
+   git -C ../zenc fetch origin
+   git -C ../zenc log --oneline 071746b2..origin/main
+   for n in 700 697 699; do gh pr view $n -R zenc-lang-ce/zenc --json number,state,mergedAt; done
+   ```
+
+   If there are no new commits, stop here.
+
+2. Update the source of the compiler:
+   - If one of the three pull requests is not merged, put the correction on the new `main`. If a part of the correction is already merged, a conflict can occur. Then keep the code of `main` for that part:
+
+     ```sh
+     git -C ../zenc rebase origin/main local/fix-685-686
+     ```
+
+   - If all three are merged, use `main` without the correction:
+
+     ```sh
+     git -C ../zenc switch main
+     git -C ../zenc merge --ff-only origin/main
+     ```
+
+3. Build the compiler and run the tests:
+
+   ```sh
+   make -C ../zenc
+   ./tests.sh
+   tests/parity/run.sh --suite
+   ```
+
+4. Make sure that all tests pass and that the last line of the parity suite has `mismatch 0`. If not, do not change the version. Find the cause first.
+
+### Change the version
+
+Do this only after the tests pass.
+
+1. Write the new commit in `docker/Dockerfile` (all 40 characters), `README.md`, `CLAUDE.md`, and sections [2](#2-get-the-code) and 12 of this document.
+2. Update the correction for Docker:
+   - If you still need it, write the patch again:
+
+     ```sh
+     git -C ../zenc diff origin/main local/fix-685-686 -- src > docker/zenc-685-686.patch
+     ```
+
+   - If you do not need it, remove the patch file, its lines in `docker/Dockerfile` and section [2](#2-get-the-code), and the text about it in `CLAUDE.md`, [`how-it-works.md`](how-it-works.md) and this section.
+3. Build the Docker image and run the tests in it (section [8](#8-use-docker)).
+4. Update the state in section [2 of zenc-notes.md](zenc-notes.md#2-open-the-generic-sort-cannot-sort-a-struct-685).
+5. Do not change the commit in `benchmarks.md` and `index.html` until you measure again. It is the version of the measurements.

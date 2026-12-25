@@ -31,6 +31,13 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 
 **Fuzzing on a Mac shows a few mismatches that are not bugs here** (about 7 in 1,000,000 results): GEOS's unstable `std::sort` orders equal items (mostly edges in its spatial index) differently with libc++ and libstdc++ (`tests/parity/known.md`). Linux with gcc is the reference, and must give 0. `--suite` gives 0 mismatches on both. `HOSTS="..." tests/parity/farm.sh N SEED` runs fuzzing on remote Linux machines.
 
+## Compiler updates
+
+`../zenc` is a clone of `zenc-lang-ce/zenc`, on the branch `local/fix-685-686` (`main` plus the correction that `docker/zenc-685-686.patch` holds). Follow its `main`, never `next/0.6`. `Zuhaitz-dev/zenc-lang` is the older compiler: do not build with it.
+
+- To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --suite` pass with the new compiler.
+- Correct compiler problems in `../zenc`, on a branch from `main`, not here. Pull requests go to `zenc-lang-ce/zenc`, from the fork `mraad/zenc-lang`.
+
 ## Architecture
 
 Two independent native stacks, plus the binding. Only `geos.zc` may depend on GEOS; the test `tests/test_examples.sh` builds the native examples without it.

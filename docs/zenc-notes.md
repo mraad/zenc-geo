@@ -8,6 +8,15 @@ Zen C is before version 1.0. This document gives the compiler problems that this
 
 This project started with `zc` from `Zuhaitz-dev/zenc-lang`. The development continues in [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), and zenc-geo now needs that compiler. With the older compiler, `tests/test_batch.zc` fails, because `@thread_local` on a global has no effect there.
 
+| Repository | Function | Use |
+|---|---|---|
+| [`Zuhaitz-dev/zenc-lang`](https://github.com/Zuhaitz-dev/zenc-lang) | The original compiler | Reference only. The last commit on `main` is from 2026-10-25 (`b3f550e9`) |
+| [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc) | A fork of the original. It has all commits of the original `main`, and the new work | The compiler for zenc-geo, in `../zenc` |
+| [`mraad/zenc-lang`](https://github.com/mraad/zenc-lang) | A personal fork | It holds the branch of [pull request 699](https://github.com/zenc-lang-ce/zenc/pull/699). Do not delete it while 699 is open |
+| [`mraad/zenc-geo`](https://github.com/mraad/zenc-geo) | This project. It is not a fork, and it has no compiler code except the patch in `docker/` | All geometry work |
+
+To get compiler updates, use section [12 of setup.md](setup.md#12-stay-in-sync-with-the-compiler). On 2026-12-25, `main` was still at `071746b2`, and the pull requests 697, 699 and 700 were open.
+
 A test compared the two compilers when the project changed to the new repository (commit `2b23e31a`):
 
 | Check | Result |
