@@ -36,6 +36,8 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 `../zenc` is a clone of `zenc-lang-ce/zenc`, on the branch `local/fix-685-686` (`main` plus the correction that `docker/zenc-685-686.patch` holds). Follow its `main`, never `next/0.6`. `Zuhaitz-dev/zenc-lang` is the older compiler: do not build with it.
 
 - To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --suite` pass with the new compiler.
+- To check for updates: `git -C ../zenc fetch origin && git -C ../zenc log --oneline 071746b2..origin/main`, and `gh pr view N -R zenc-lang-ce/zenc --json state,mergedAt` for N = 700, 697 and 699.
+- Keep the patch and the branch `local/fix-685-686` until 700, 697 and 699 are all `MERGED` and in `origin/main`, and the tests pass on `main` without the patch. `CLOSED` is not merged.
 - Correct compiler problems in `../zenc`, on a branch from `main`, not here. Pull requests go to `zenc-lang-ce/zenc`, from the fork `mraad/zenc-lang`.
 
 ## Architecture

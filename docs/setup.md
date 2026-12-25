@@ -262,7 +262,9 @@ git -C ../zenc commit -m "Local correction for #685 and #686"
    for n in 700 697 699; do gh pr view $n -R zenc-lang-ce/zenc --json number,state,mergedAt; done
    ```
 
-   If there are no new commits, stop here.
+   If there are no new commits, stop here. Pull request 700 must be merged before 697. 697 corrects #686, and 699 corrects #685.
+
+   **Caution:** Do not remove the correction before all three pull requests have the state `MERGED`. The state `CLOSED` without a `mergedAt` time means that the change was refused. Then keep the correction, and find out why.
 
 2. Update the source of the compiler:
    - If one of the three pull requests is not merged, put the correction on the new `main`. If a part of the correction is already merged, a conflict can occur. Then keep the code of `main` for that part:
@@ -271,7 +273,7 @@ git -C ../zenc commit -m "Local correction for #685 and #686"
      git -C ../zenc rebase origin/main local/fix-685-686
      ```
 
-   - If all three are merged, use `main` without the correction:
+   - If all three are merged, use `main` without the correction. Keep the local branch until the tests of step 4 pass:
 
      ```sh
      git -C ../zenc switch main
@@ -292,7 +294,7 @@ git -C ../zenc commit -m "Local correction for #685 and #686"
 
 Do this only after the tests pass.
 
-1. Write the new commit in `docker/Dockerfile` (all 40 characters), `README.md`, `CLAUDE.md`, and sections [2](#2-get-the-code) and 12 of this document.
+1. Write the new commit in `docker/Dockerfile` (all 40 characters), `README.md`, `CLAUDE.md` (two places), and sections [2](#2-get-the-code) and 12 of this document.
 2. Update the correction for Docker:
    - If you still need it, write the patch again:
 
@@ -300,7 +302,7 @@ Do this only after the tests pass.
      git -C ../zenc diff origin/main local/fix-685-686 -- src > docker/zenc-685-686.patch
      ```
 
-   - If you do not need it, remove the patch file, its lines in `docker/Dockerfile` and section [2](#2-get-the-code), and the text about it in `CLAUDE.md`, [`how-it-works.md`](how-it-works.md) and this section.
+   - If all three pull requests are merged and the tests pass on `main` without the correction, remove the local branch (`git -C ../zenc branch -D local/fix-685-686`), the patch file, its lines in `docker/Dockerfile` and section [2](#2-get-the-code), and the text about it in `CLAUDE.md`, [`how-it-works.md`](how-it-works.md) and this section.
 3. Build the Docker image and run the tests in it (section [8](#8-use-docker)).
 4. Update the state in section [2 of zenc-notes.md](zenc-notes.md#2-open-the-generic-sort-cannot-sort-a-struct-685).
 5. Do not change the commit in `benchmarks.md` and `index.html` until you measure again. It is the version of the measurements.
