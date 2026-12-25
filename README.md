@@ -193,11 +193,11 @@ There is one planned difference. For some inputs, GEOS 3.15.1 stops the process 
 
 | Document | Contents |
 |---|---|
-| [`docs/setup.md`](docs/setup.md) | Installation, tests, benchmarks, Docker, settings, troubleshooting |
+| [`docs/setup.md`](docs/setup.md) | Installation, tests, benchmarks, Docker, settings, troubleshooting, [compiler updates](docs/setup.md#12-stay-in-sync-with-the-compiler) |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | Architecture, files, algorithms with figures |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Method, machines, all times, findings, limits, terms |
 | [`docs/relate-design.md`](docs/relate-design.md) | Design of the predicates, sources, test method |
-| [`docs/zenc-notes.md`](docs/zenc-notes.md) | Compiler problems that this project found |
+| [`docs/zenc-notes.md`](docs/zenc-notes.md) | The compiler repositories, and the compiler problems that this project found |
 | [`examples/README.md`](examples/README.md) | Seven programs, explained line by line of output |
 | [`tests/parity/known.md`](tests/parity/known.md) | Known GEOS problems, and the decision for each |
 
