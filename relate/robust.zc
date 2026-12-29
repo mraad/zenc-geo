@@ -236,9 +236,9 @@ fn nearest_end(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
     return best;
 }
 
-/// The rounded crossing point of two lines. NaN if the arithmetic finds none.
+/// The rounded crossing point of two lines, and the size of its divisor. NaN if the arithmetic finds none.
 @noinline
-fn crossing_near(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
+fn crossing_near(p1: Pt, p2: Pt, q1: Pt, q2: Pt, divisor: f64*) -> Pt {
     let px = dd_sub(dd(p1.y), dd(p2.y));
     let py = dd_sub(dd(p2.x), dd(p1.x));
     let pw = dd_sub(dd_mul(dd(p1.x), dd(p2.y)), dd_mul(dd(p2.x), dd(p1.y)));
@@ -248,6 +248,7 @@ fn crossing_near(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
     let x = dd_sub(dd_mul(py, qw), dd_mul(qy, pw));
     let y = dd_sub(dd_mul(qx, pw), dd_mul(px, qw));
     let w = dd_sub(dd_mul(px, qy), dd_mul(qx, py));
+    *divisor = fabs(w.hi);
     if (!(w.hi == 0.0 && w.lo == 0.0)) {
         let xw = dd_div(x, w);
         let yw = dd_div(y, w);
@@ -258,7 +259,8 @@ fn crossing_near(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
 
 /// The rounded crossing point of two segments that cross in their interiors. It is in the boxes of both.
 fn crossing_point(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
-    let c = crossing_near(p1, p2, q1, q2);
+    let w: f64 = 0.0;
+    let c = crossing_near(p1, p2, q1, q2, &w);
     return in_box(p1, p2, c) && in_box(q1, q2, c) ? c : nearest_end(p1, p2, q1, q2);
 }
 

@@ -44,9 +44,18 @@ cases = []
 for _ in range(n):
     kind, scale = rng.randrange(4), rng.choice((1.0, 0.1, 5e5, 2.0**-1060, 2.0**1000, 1e-170, 1e155))
     p = [(number(kind, scale), number(kind, scale)) for _ in range(8)]
+    # Segments that are almost parallel: each has its ends on both sides of the other one, a few units in the last place away.
+    if rng.random() < 0.4:
+        (ax, ay), (bx, by) = p[0], p[1]
+        for i, t in ((2, rng.uniform(-0.2, 0.4)), (3, rng.uniform(0.6, 1.2))):
+            p[i] = ax + t * (bx - ax), ay + t * (by - ay)
+            if ay != by:
+                p[i] = p[i][0], p[i][1] * (1 + rng.choice((-8, -2, -1, 0, 1, 2, 8, 1000, -1000)) * 2.0**-52)
     # Often the two crossings share a segment, so they are near each other or equal.
     if rng.random() < 0.5:
         p[4:6] = p[0:2]
+    if rng.random() < 0.3:
+        p[4:8] = p[0], p[1], p[2], (p[3][0], p[3][1] * (1 + rng.choice((-1, 1)) * 2.0**-52))
     if rng.random() < 0.2:
         p[4:8] = p[2], p[3], p[0], p[1]
     cases.append(p)

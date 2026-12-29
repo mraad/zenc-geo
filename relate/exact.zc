@@ -17,6 +17,18 @@ struct Big {
     d: u32[352];
 }
 
+/// The numbers of one calculation. A local Big would be cleared for each call, which takes longer than the calculation.
+def WORK: int = 32;
+@thread_local let g_work: Big[32];
+@thread_local let g_work_used: int = 0;
+
+/// A number until the caller sets g_work_used back. Its value is not defined.
+fn big_new() -> Big* {
+    if (g_work_used == WORK) { abort(); }
+    g_work_used += 1;
+    return &g_work[g_work_used - 1];
+}
+
 /// A point of the plane: a vertex, or the crossing of the segments ab and cd in their interiors. For a crossing, `p` is near
 /// the point and `e` is a bound for the error, which can be infinite.
 struct Spot {
@@ -31,9 +43,9 @@ struct Spot {
 
 /// The point (x / w, y / w), with w > 0.
 struct Ratio {
-    x: Big;
-    y: Big;
-    w: Big;
+    x: Big*;
+    y: Big*;
+    w: Big*;
 }
 
 fn spot_of(p: Pt) -> Spot {
@@ -149,41 +161,49 @@ fn big_mul(r: Big*, a: Big*, b: Big*) {
 
 /// r = x - y
 fn big_diff(r: Big*, x: f64, y: f64, unit: int) {
-    let a: Big;
-    let b: Big;
-    big_set(&a, x, unit);
-    big_set(&b, y, unit);
-    big_sum(r, &a, &b, true);
+    let top = g_work_used;
+    let a = big_new();
+    let b = big_new();
+    big_set(a, x, unit);
+    big_set(b, y, unit);
+    big_sum(r, a, b, true);
+    g_work_used = top;
 }
 
 /// r = a * b - c * d
 fn big_det(r: Big*, a: Big*, b: Big*, c: Big*, d: Big*) {
-    let l: Big;
-    let m: Big;
-    big_mul(&l, a, b);
-    big_mul(&m, c, d);
-    big_sum(r, &l, &m, true);
+    let top = g_work_used;
+    let l = big_new();
+    let m = big_new();
+    big_mul(l, a, b);
+    big_mul(m, c, d);
+    big_sum(r, l, m, true);
+    g_work_used = top;
 }
 
 /// r = (b - a) x (d - c)
 fn big_cross(r: Big*, a: Pt, b: Pt, c: Pt, d: Pt, unit: int) {
-    let ux: Big;
-    let uy: Big;
-    let vx: Big;
-    let vy: Big;
-    big_diff(&ux, b.x, a.x, unit);
-    big_diff(&uy, b.y, a.y, unit);
-    big_diff(&vx, d.x, c.x, unit);
-    big_diff(&vy, d.y, c.y, unit);
-    big_det(r, &ux, &vy, &uy, &vx);
+    let top = g_work_used;
+    let ux = big_new();
+    let uy = big_new();
+    let vx = big_new();
+    let vy = big_new();
+    big_diff(ux, b.x, a.x, unit);
+    big_diff(uy, b.y, a.y, unit);
+    big_diff(vx, d.x, c.x, unit);
+    big_diff(vy, d.y, c.y, unit);
+    big_det(r, ux, vy, uy, vx);
+    g_work_used = top;
 }
 
 /// The sign of (b - a) x (d - c).
 @noinline
 fn cross_sign_exact(a: Pt, b: Pt, c: Pt, d: Pt) -> int {
-    let r: Big;
-    big_cross(&r, a, b, c, d, least_unit(least_unit(least_unit(least_unit(4096, a), b), c), d));
-    return big_sign(&r);
+    let top = g_work_used;
+    let r = big_new();
+    big_cross(r, a, b, c, d, least_unit(least_unit(least_unit(least_unit(4096, a), b), c), d));
+    g_work_used = top;
+    return big_sign(r);
 }
 
 fn spot_unit(unit: int, s: Spot*) -> int {
@@ -192,68 +212,79 @@ fn spot_unit(unit: int, s: Spot*) -> int {
 }
 
 fn ratio_set(r: Ratio*, s: Spot*, unit: int) {
+    let top = g_work_used;
     if (!s.cross) {
-        big_set(&r.x, s.p.x, unit);
-        big_set(&r.y, s.p.y, unit);
+        big_set(r.x, s.p.x, unit);
+        big_set(r.y, s.p.y, unit);
         r.w.n = 1;
         r.w.neg = false;
         r.w.d[0] = 1;
+        g_work_used = top;
         return;
     }
     // a + t (b - a), with t = (c - a) x (d - c) / (b - a) x (d - c)
-    let t: Big;
-    let u: Big;
-    let v: Big;
-    big_cross(&r.w, s.a, s.b, s.c, s.d, unit);
-    big_cross(&t, s.a, s.c, s.c, s.d, unit);
+    let t = big_new();
+    let u = big_new();
+    let v = big_new();
+    big_cross(r.w, s.a, s.b, s.c, s.d, unit);
+    big_cross(t, s.a, s.c, s.c, s.d, unit);
     if (r.w.neg) { r.w.neg = false; t.neg = t.n > 0 && !t.neg; }
-    big_set(&u, s.a.x, unit);
-    big_diff(&v, s.a.x, s.b.x, unit);
-    big_det(&r.x, &u, &r.w, &t, &v);
-    big_set(&u, s.a.y, unit);
-    big_diff(&v, s.a.y, s.b.y, unit);
-    big_det(&r.y, &u, &r.w, &t, &v);
+    big_set(u, s.a.x, unit);
+    big_diff(v, s.a.x, s.b.x, unit);
+    big_det(r.x, u, r.w, t, v);
+    big_set(u, s.a.y, unit);
+    big_diff(v, s.a.y, s.b.y, unit);
+    big_det(r.y, u, r.w, t, v);
+    g_work_used = top;
 }
 
 /// The order by x and then y.
 @noinline
 fn spot_cmp_exact(s: Spot*, t: Spot*) -> int {
+    let top = g_work_used;
     let unit = spot_unit(spot_unit(4096, s), t);
-    let p: Ratio;
-    let q: Ratio;
-    let r: Big;
+    let p = Ratio { x: big_new(), y: big_new(), w: big_new() };
+    let q = Ratio { x: big_new(), y: big_new(), w: big_new() };
+    let r = big_new();
     ratio_set(&p, s, unit);
     ratio_set(&q, t, unit);
-    big_det(&r, &p.x, &q.w, &q.x, &p.w);
-    if (r.n > 0) { return big_sign(&r); }
-    big_det(&r, &p.y, &q.w, &q.y, &p.w);
-    return big_sign(&r);
+    big_det(r, p.x, q.w, q.x, p.w);
+    if (r.n == 0) { big_det(r, p.y, q.w, q.y, p.w); }
+    g_work_used = top;
+    return big_sign(r);
 }
 
 /// The sign of (b - a) x (s - a).
 @noinline
 fn spot_side_exact(a: Pt, b: Pt, s: Spot*) -> int {
+    let top = g_work_used;
     let unit = spot_unit(least_unit(least_unit(4096, a), b), s);
-    let q: Ratio;
-    let ax: Big;
-    let ay: Big;
-    let ux: Big;
-    let uy: Big;
-    let vx: Big;
-    let vy: Big;
-    let m: Big;
-    let r: Big;
+    let q = Ratio { x: big_new(), y: big_new(), w: big_new() };
+    let ax = big_new();
+    let ay = big_new();
+    let ux = big_new();
+    let uy = big_new();
+    let vx = big_new();
+    let vy = big_new();
+    let m = big_new();
+    let r = big_new();
     ratio_set(&q, s, unit);
-    big_set(&ax, a.x, unit);
-    big_set(&ay, a.y, unit);
-    big_diff(&ux, b.x, a.x, unit);
-    big_diff(&uy, b.y, a.y, unit);
-    big_mul(&m, &ax, &q.w);
-    big_sum(&vx, &q.x, &m, true);
-    big_mul(&m, &ay, &q.w);
-    big_sum(&vy, &q.y, &m, true);
-    big_det(&r, &ux, &vy, &uy, &vx);
-    return big_sign(&r);
+    big_set(ax, a.x, unit);
+    big_set(ay, a.y, unit);
+    big_diff(ux, b.x, a.x, unit);
+    big_diff(uy, b.y, a.y, unit);
+    big_mul(m, ax, q.w);
+    big_sum(vx, q.x, m, true);
+    big_mul(m, ay, q.w);
+    big_sum(vy, q.y, m, true);
+    big_det(r, ux, vy, uy, vx);
+    g_work_used = top;
+    return big_sign(r);
+}
+
+/// True for the same two ends, in any order.
+fn same_segment(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    return (pt_eq(a, c) && pt_eq(b, d)) || (pt_eq(a, d) && pt_eq(b, c));
 }
 
 /// The order by y of two points with the same x. 0 if it is not sure.
@@ -265,7 +296,7 @@ fn spot_cmp_far_y(s: Spot*, t: Spot*) -> int {
 
 /// The order of two crossings on the segment ab, if y gives it. 0 if it is not sure.
 fn spot_cmp_along(s: Spot*, t: Spot*, a: Pt, b: Pt) -> int {
-    if (!(pt_eq(a, t.a) && pt_eq(b, t.b)) && !(pt_eq(a, t.c) && pt_eq(b, t.d))) { return 0; }
+    if (!same_segment(a, b, t.a, t.b) && !same_segment(a, b, t.c, t.d)) { return 0; }
     let c = spot_cmp_far_y(s, t);
     return a.x == b.x || (a.x < b.x) == (a.y < b.y) ? c : -c;
 }
@@ -286,8 +317,8 @@ fn spot_cmp(s: Spot*, t: Spot*) -> int {
         let c = spot_cmp_along(s, t, s.a, s.b);
         if (c == 0) { c = spot_cmp_along(s, t, s.c, s.d); }
         if (c != 0) { return c; }
-        let same = pt_eq(s.a, t.a) && pt_eq(s.b, t.b) && pt_eq(s.c, t.c) && pt_eq(s.d, t.d);
-        if (same || (pt_eq(s.a, t.c) && pt_eq(s.b, t.d) && pt_eq(s.c, t.a) && pt_eq(s.d, t.b))) { return 0; }
+        if (same_segment(s.a, s.b, t.a, t.b) && same_segment(s.c, s.d, t.c, t.d)) { return 0; }
+        if (same_segment(s.a, s.b, t.c, t.d) && same_segment(s.c, s.d, t.a, t.b)) { return 0; }
     }
     return spot_cmp_exact(s, t);
 }
@@ -295,6 +326,7 @@ fn spot_cmp(s: Spot*, t: Spot*) -> int {
 /// 1 if s is left of a->b, -1 if it is right, 0 if it is on the line.
 fn spot_side(a: Pt, b: Pt, s: Spot*) -> int {
     if (!s.cross) { return orient_sign(a, b, s.p); }
+    if (same_segment(a, b, s.a, s.b) || same_segment(a, b, s.c, s.d)) { return 0; }
     let ux: f64 = b.x - a.x;
     let uy: f64 = b.y - a.y;
     let l: f64 = ux * (s.p.y - a.y);
@@ -347,23 +379,23 @@ fn spot_on(s: Spot*, a: Pt, b: Pt) -> bool {
 
 /// The crossing of the segments ab and cd, which cross in their interiors.
 fn spot_crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Spot {
-    let s = Spot { p: crossing_near(a, b, c, d), e: Pt { x: (f64)INFINITY, y: (f64)INFINITY }, cross: true, a: a, b: b, c: c, d: d };
-    // The error of crossing_point: about 2^-100 of the largest terms, which can cancel. The factor leaves room.
+    let w: f64 = 0.0;
+    let s = Spot { p: crossing_near(a, b, c, d, &w), e: Pt { x: (f64)INFINITY, y: (f64)INFINITY }, cross: true, a: a, b: b, c: c, d: d };
+    // The error of crossing_near: about 1e-30 of the largest terms, which can cancel. The factor leaves room.
     let px: f64 = a.y - b.y;
     let py: f64 = b.x - a.x;
     let qx: f64 = c.y - d.y;
     let qy: f64 = d.x - c.x;
     let l: f64 = px * qy;
     let r: f64 = qx * py;
-    let w: f64 = fabs(l - r);
     let sum: f64 = fabs(l) + fabs(r);
-    if (!(w > 1e-3 * sum * 1e-9) || !(w > 1e-200) || !(sum < 1e200)) { return s; }
+    if (!(w > 1e-26 * sum) || !(w > 1e-200) || !(sum < 1e200)) { return s; }
     let pw: f64 = fabs(a.x * b.y) + fabs(b.x * a.y);
     let qw: f64 = fabs(c.x * d.y) + fabs(d.x * c.y);
-    let k: f64 = 1e-26 / w;
+    let k: f64 = 1e-28 / w;
     let tiny: f64 = 1e-280 * (1.0 + fabs(px) + fabs(py) + fabs(qx) + fabs(qy)) / w;     // underflow
-    let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 1e-15 * fabs(s.p.x) + tiny;
-    let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 1e-15 * fabs(s.p.y) + tiny;
+    let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 3e-16 * fabs(s.p.x) + tiny;
+    let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 3e-16 * fabs(s.p.y) + tiny;
     if (ex < 1e200 && ey < 1e200) { s.e = Pt { x: ex, y: ey }; }
     // A vertical or horizontal segment gives one coordinate without an error.
     if (a.x == b.x || c.x == d.x) { s.p.x = a.x == b.x ? a.x : c.x; s.e.x = 0.0; }
