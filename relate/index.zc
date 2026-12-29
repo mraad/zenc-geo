@@ -93,3 +93,95 @@ fn tree_build(t: Tree*) {
         n = t.n - from;
     }
 }
+
+/// An item to sort by the bits of a number.
+struct Coded {
+    code: u64;
+    item: usize;
+}
+
+/// Twice the middle of a box as a number with the same order. NaN and infinity have an order too.
+fn code_of(sum: f64) -> u64 {
+    let bits: u64 = 0;
+    memcpy(&bits, &sum, 8);
+    let top: u64 = (u64)1 << 63;
+    return (bits & top) == 0 ? bits | top : ~bits;
+}
+
+/// Sorts n items by code, one byte at a time from the lowest. `other` is scratch for n items.
+fn radix_sort(a: Coded*, other: Coded*, n: usize) {
+    let next: usize[2048];
+    memset(&next[0], 0, 2048 * sizeof(usize));
+    for i in 0..n {
+        for d in 0..8 { next[256 * d + (int)((a[i].code >> (8 * d)) & 255)] += 1; }
+    }
+    let from = a;
+    let to = other;
+    for d in 0..8 {
+        let at = &next[256 * d];
+        let sum: usize = 0;
+        let same = false;
+        for k in 0..256 {
+            let count = at[k];
+            if (count == n) { same = true; }
+            at[k] = sum;
+            sum += count;
+        }
+        if (same) { continue; }
+        for i in 0..n {
+            let k = (int)((from[i].code >> (8 * d)) & 255);
+            to[at[k]] = from[i];
+            at[k] += 1;
+        }
+        let t = from;
+        from = to;
+        to = t;
+    }
+    if (from != a) { memcpy(a, from, n * sizeof(Coded)); }
+}
+
+/// tree_build for searches only, and much faster for many leaves: the order of the nodes is not that of GEOS, so nothing may
+/// depend on it. The leaves are sorted by x, and each slice of them by y, up and down in turns, so that the last leaves of a
+/// slice are near the first ones of the next.
+fn tree_build_search(t: Tree*) {
+    let n = t.n;
+    // For few leaves, the counts of the radix sort take longer than a plain sort.
+    if (n < 2000) { tree_build(t); return; }
+    t.leaves = n;
+    let order = (Coded*)geom_grow(NULL, 2 * n * sizeof(Coded));
+    for i in 0..n { order[i] = Coded { code: code_of(t.nodes[i].box.x0 + t.nodes[i].box.x1), item: (usize)i }; }
+    radix_sort(order, order + n, n);
+    t.cap = n + n / 8 + 64;
+    let nodes = (Node*)geom_grow(NULL, t.cap * sizeof(Node));
+    let size = NODE_SIZE * (usize)ceil(sqrt((f64)n / (f64)NODE_SIZE));
+    let from: usize = 0;
+    let up = true;
+    while (from < n) {
+        let end = from + size < n ? from + size : n;
+        for i in from..end {
+            let box = t.nodes[order[i].item].box;
+            let code = code_of(box.y0 + box.y1);
+            order[i].code = up ? code : ~code;
+        }
+        radix_sort(order + from, order + n, end - from);
+        for i in from..end { nodes[i] = t.nodes[order[i].item]; }
+        up = !up;
+        from = end;
+    }
+    free(order);
+    free(t.nodes);
+    t.nodes = nodes;
+    from = 0;
+    while (t.n - from > 1) {
+        let end = t.n;
+        let i = from;
+        while (i < end) {
+            let last = i + NODE_SIZE < end ? i + NODE_SIZE : end;
+            let box = t.nodes[i].box;
+            for k in i + 1..last { box_join(&box, t.nodes[k].box); }
+            tree_push(t, box, i, last);
+            i = last;
+        }
+        from = end;
+    }
+}

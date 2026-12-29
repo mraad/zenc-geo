@@ -106,3 +106,53 @@ test "threads_share_prepared_points" {
     free(bs);
     free(out);
 }
+
+fn find_boxes(t: Tree*, k: usize, box: Rect, hits: u8*) {
+    let node = t.nodes[k];
+    if (!box_meets(node.box, box)) { return; }
+    if (node.end == 0) { hits[node.first] = (u8)((int)hits[node.first] + 1); return; }
+    for c in node.first..node.end { find_boxes(t, c, box, hits); }
+}
+
+test "a_search_tree_finds_each_box_once" {
+    let sizes: usize[6] = [1, 11, 1999, 2000, 2001, 25000];
+    let same = true;
+    let found: usize = 0;
+    for k in 0..6 {
+        let n = sizes[k];
+        let boxes = (Rect*)malloc(n * sizeof(Rect));
+        let hits = (u8*)malloc(n);
+        let t = (Tree*)calloc(1, sizeof(Tree));
+        for i in 0..n {
+            // Negative and equal numbers, points and boxes, and some that are empty, infinite or very far away.
+            let x: f64 = (f64)(i * 7919 % 2111) - 1055.0;
+            let y: f64 = (f64)(i * 104729 % 1999) / 3.0 - 333.0;
+            let size: f64 = (f64)(i % 4);
+            if (i % 97 == 5) { x += 1e300; }
+            if (i % 97 == 6) { x = (f64)INFINITY; }
+            if (i % 97 == 7) { y = -(f64)INFINITY; }
+            boxes[i] = i % 97 == 8 ? box_empty() : Rect { x0: x, y0: y, x1: x + size, y1: y + size };
+            tree_push(t, boxes[i], (usize)i, 0);
+        }
+        tree_build_search(t);
+        for q in 0..100 {
+            let x: f64 = (f64)(q * 37 % 100) * 22.0 - 1100.0;
+            let y: f64 = (f64)(q * 53 % 100) * 7.0 - 350.0;
+            let size: f64 = (f64)(q % 7 * q);
+            let box = Rect { x0: x, y0: y, x1: x + size, y1: y + size };
+            memset(hits, 0, n);
+            find_boxes(t, t.n - 1, box, hits);
+            for i in 0..n {
+                let want = box_meets(boxes[i], box) ? 1 : 0;
+                same = same && (int)hits[i] == want;
+                found += (usize)want;
+            }
+        }
+        tree_free(t);
+        free(t);
+        free(boxes);
+        free(hits);
+    }
+    assert(same, "the search finds the boxes that a test of every box finds");
+    assert(found > 1000, "the test has boxes to find");
+}

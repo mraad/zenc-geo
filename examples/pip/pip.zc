@@ -115,7 +115,7 @@ fn find_zones(zones: Table, points: Table) -> Found* {
     // Most points are far from a zone. An index of the points gives those in its box.
     let t = (Tree*)calloc(1, sizeof(Tree));
     for i in 0..points.n { tree_push(t, points.rows[i].g.elems[0].box, (usize)i, 0); }
-    tree_build(t);
+    tree_build_search(t);
     for z in 0..zones.n {
         let n: usize = t.n == 0 ? 0 : points_in_box(t, t.n - 1, zones.rows[z].g.elems[0].box, index, 0);
         if (n == 0) { continue; }
