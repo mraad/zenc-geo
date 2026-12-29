@@ -3,7 +3,7 @@
 //     let s = rel_scratch();              // one per thread, reused for every call
 //     let r = rel_intersects(a, b, s);    // 1 true, 0 false, 2 error
 //
-// The results are those of the unprepared C API of GEOS 3.15.1. The method is RelateNG
+// For valid finite geometries the results are exact (tests/parity/run.sh --exact). The method is RelateNG
 // (Martin Davis, JTS; relate/LICENSE-JTS.txt): the matrix is built from points where the
 // geometries meet and from end points and vertices. There is no topology graph, so invalid
 // geometries are no problem.
@@ -34,6 +34,10 @@ struct Scratch {
     secs: Sec*;      // the sections of all nodes
     nsecs: usize;
     csecs: usize;
+    keys: SecKey*;   // scratch of sort_sections
+    ckeys: usize;
+    sorted: Sec*;
+    csorted: usize;
     group: Sec*;     // the sections of one node
     ngroup: usize;
     cgroup: usize;
@@ -54,6 +58,8 @@ fn rel_scratch_free(s: Scratch*) {
     edges_free(&s.edges_b);
     tree_free(&s.both);
     free(s.secs);
+    free(s.keys);
+    free(s.sorted);
     free(s.group);
     star_free(&s.star);
     free(s);
@@ -329,7 +335,8 @@ fn cross_segments(s: Scratch*, eu: Edges*, u: SegRef, ev: Edges*, v: SegRef) {
 
 /// The contact of two segments. Each contact point gives a section of both lines.
 fn meet_segments(s: Scratch*, eu: Edges*, u: SegRef, ev: Edges*, v: SegRef) {
-    let h = seg_hit(eu.pts[u.i], eu.pts[u.i + 1], ev.pts[v.i], ev.pts[v.i + 1]);
+    let h = s.a.finite ? seg_meet(eu.pts[u.i], eu.pts[u.i + 1], ev.pts[v.i], ev.pts[v.i + 1])
+        : seg_hit(eu.pts[u.i], eu.pts[u.i + 1], ev.pts[v.i], ev.pts[v.i + 1]);
     if (h.proper && s.a.finite) { cross_segments(s, eu, u, ev, v); return; }
     for k in 0..h.n {
         let p: Pt = k == 0 ? h.a : h.b;
@@ -493,7 +500,7 @@ fn cross_chains(s: Scratch*, e: Edges*, u: int, a0: usize, a1: usize, v: int, b0
     let p = e.pts;
     if (!boxes_meet(p[a0], p[a1], p[b0], p[b1])) { return; }
     if (a1 - a0 == 1 && b1 - b0 == 1) {
-        if (a1 == b0 || b1 == a0 || !seg_hit(p[a0], p[a1], p[b0], p[b1]).proper) { return; }
+        if (a1 == b0 || b1 == a0 || !seg_meet(p[a0], p[a1], p[b0], p[b1]).proper) { return; }
         let at = spot_crossing(p[a0], p[a1], p[b0], p[b1]);
         add_section(s, crossing_section(e, SegRef { str: u, i: a0 }, &at, p[b0], p[b1], 0));
         add_section(s, crossing_section(e, SegRef { str: v, i: b0 }, &at, p[a0], p[a1], 0));
@@ -544,11 +551,26 @@ fn self_touches(s: Scratch*, g: Geom*, e: Edges*, p: Pt) {
     }
 }
 
+/// Sorts the sections by sec_cmp_c. It moves small keys, and each section only once.
+fn sort_sections(s: Scratch*) {
+    s.keys = (SecKey*)grow_to(s.keys, s.nsecs, &s.ckeys, sizeof(SecKey));
+    s.sorted = (Sec*)grow_to(s.sorted, s.nsecs, &s.csorted, sizeof(Sec));
+    for i in 0..s.nsecs { s.keys[i] = SecKey { x: s.secs[i].p.x, e: s.secs[i].e.x, s: &s.secs[i] }; }
+    qsort(s.keys, s.nsecs, sizeof(SecKey), sec_key_c);
+    for i in 0..s.nsecs { s.sorted[i] = *s.keys[i].s; }
+    let t = s.secs;
+    let c = s.csecs;
+    s.secs = s.sorted;
+    s.csecs = s.csorted;
+    s.sorted = t;
+    s.csorted = c;
+}
+
 /// The cells from all nodes. With `lazy`, the edges of one geometry that meet at a node of
 /// both geometries are still to be found.
 fn nodes_to_cells(s: Scratch*, lazy: bool) {
     if (s.nsecs == 0) { return; }
-    qsort(s.secs, s.nsecs, sizeof(Sec), s.a.finite ? sec_cmp_c : sec_found_c);
+    if (s.a.finite) { sort_sections(s); } else { qsort(s.secs, s.nsecs, sizeof(Sec), sec_found_c); }
     let i: usize = 0;
     while (i < s.nsecs) {
         let k = i + 1;

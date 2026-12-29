@@ -312,7 +312,7 @@ fn locate_on_shared_edges(s: Side*, q: Spot*) -> int {
                     t.secs = (Sec*)geom_grow(t.secs, t.csecs * sizeof(Sec));
                 }
                 t.secs[n] = Sec {
-                    p: q.p, v0: a, v1: b, cross: q.cross, w0: a, w1: b, e: q.e, id: 1, ring: 0, poly: -1, side: 0, seq: 0, area: true,
+                    p: q.p, v0: a, v1: b, cross: q.cross, w0: a, w1: b, e: q.e, id: i, ring: r - e.ring0, poly: -1, side: 0, seq: 0, area: true,
                     at_vertex: false, has0: true, has1: true
                 };
                 n += 1;

@@ -1,0 +1,169 @@
+// The random pairs and our answers for the exact judge, ../blood-geo/parity/exact.py. `run.sh --exact` uses it.
+//
+//     exact gen N SEED FROM [big] > CASES       random pairs
+//     exact read PART PARTS < SUITE > CASES     each PARTS-th line of a file of test cases, from PART on
+//     exact run < CASES > ANSWERS               42 answers for each pair
+//     exact signs < POINTS                      for signs.py: 10 signs for each 8 points
+//     exact valid < CASES > ANSWERS             the validity of the two shapes
+//
+// The formats are those of blood-geo/parity/oracle.c. `run` stops with exit code 1 if a prepared geometry gives another answer.
+
+import "oracle.zc"
+import "fuzz.zc"
+import "../../relate/repair.zc"
+import "../../relate/wkb.zc"
+
+let g_pat: const char*[10] = ["T*F**F***", "FF*FF****", "T********", "0********", "212101212", "T*T***T**", "F***T****", "T*F", "T*F**F**X", "t*f**f***"];
+
+fn build(w: u64*, at: usize*, g: Geom*) {
+    let kind = (int)w[*at];
+    let n = w[*at + 1];
+    *at += 2;
+    geom_begin(g, kind);
+    for _i in 0..n {
+        if (kind <= 3) {
+            let m = (u32)w[*at];
+            *at += 1;
+            let r = Wkb { b: (const u8*)(w + *at), n: (usize)m * 16, i: 0 };
+            wkb_points(&r, g, m);
+            *at += 2 * (usize)m;
+        } else { build(w, at, g); }
+    }
+    geom_end(g);
+}
+
+/// The number of words that put_elem writes.
+fn words(g: Geom*) -> u64 {
+    let n = (u64)(2 * g.nelems + g.nrings) + 2 * (u64)g.npts;
+    for i in 0..g.nelems {
+        let e = &g.elems[i];
+        if (!e.empty || e.kind > G_POLYGON) { continue; }
+        for r in e.ring0..e.ring0 + e.nrings { n -= 1 + 2 * (u64)g.rings[r].n; }
+    }
+    return n;
+}
+
+/// The judge can't read a shape that breaks a construction rule.
+fn put_pair(a: Geom*, b: Geom*) {
+    if (geom_done(a) && geom_done(b)) {
+        put(stdout, words(a) + words(b));
+        put_elem(stdout, a, 0);
+        put_elem(stdout, b, 0);
+    }
+    geom_free(a);
+    geom_free(b);
+}
+
+fn crosses(p: Pt*) -> bool {
+    return seg_meet(p[0], p[1], p[2], p[3]).proper;
+}
+
+fn signs() -> int {
+    let p: Pt[8];
+    while (fread(&p[0], sizeof(Pt), 8, stdin) == 8) {
+        let o: int[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        o[0] = orient_sign(p[0], p[1], p[2]);
+        o[1] = cross_sign_exact(p[0], p[1], p[0], p[2]);
+        o[2] = cross_sign(p[0], p[1], p[2], p[3]);
+        o[3] = cross_sign_exact(p[0], p[1], p[2], p[3]);
+        if (crosses(&p[0]) && crosses(&p[4])) {
+            let s = spot_crossing(p[0], p[1], p[2], p[3]);
+            let t = spot_crossing(p[4], p[5], p[6], p[7]);
+            o[4] = spot_cmp(&s, &t);
+            o[5] = spot_cmp_exact(&s, &t);
+            o[6] = spot_side(p[4], p[5], &s);
+            o[7] = spot_side_exact(p[4], p[5], &s);
+            o[8] = spot_cmp_x(&s, p[4].x);
+            o[9] = spot_cmp_y(&s, p[4].y);
+        }
+        fwrite(&o[0], 4, 10, stdout);
+    }
+    return 0;
+}
+
+/// Lines with a name, A and B, separated by tabs.
+fn read_suite(part: u64, parts: u64) -> int {
+    let ctx = GEOS_init_r();
+    let line: char* = NULL;
+    let cap: usize = 0;
+    let i: u64 = 0;
+    while (getline(&line, &cap, stdin) > 0) {
+        if (line[0] == '#' || line[0] == '\n') { continue; }
+        i += 1;
+        if (i % parts != part) { continue; }
+        line[strcspn(line, "\n")] = (char)0;
+        let p: char* = line;
+        strsep(&p, "\t");
+        let a = load(ctx, strsep(&p, "\t"));
+        let b = load(ctx, strsep(&p, "\t"));
+        if (a != NULL && b != NULL) { put_pair(geom_from_geos(ctx, a), geom_from_geos(ctx, b)); }
+        GEOSGeom_destroy_r(ctx, a);
+        GEOSGeom_destroy_r(ctx, b);
+    }
+    free(line);
+    GEOS_finish_r(ctx);
+    return 0;
+}
+
+fn gen(n: u64, seed: u64, from: u64, big: bool) -> int {
+    for i in 0..n {
+        let a: Geom* = NULL;
+        let b: Geom* = NULL;
+        fuzz_pair(seed, from + i, false, big, &a, &b);
+        put_pair(a, b);
+    }
+    return 0;
+}
+
+fn answer(op: int, x: Geom*, p: Prepared*, y: Geom*, s: Scratch*) -> u32 {
+    let o = op < 11 ? op : REL_PATTERN;
+    let pattern: const char* = op < 11 ? NULL : g_pat[op - 11];
+    let r = p == NULL ? rel_op(o, x, y, pattern, s) : rel_prepared_op(o, p, y, pattern, s);
+    if (op != REL_RELATE || r != REL_TRUE) { return (u32)r; }
+    let m: char[16];
+    let code: u32 = 0;
+    rel_matrix(s, &m[0]);
+    for i in 0..9 { code = 4 * code + (m[i] == 'F' ? (u32)0 : (u32)((int)m[i] - 47)); }
+    return 16 + code;
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc >= 5 && strcmp(argv[1], "gen") == 0) {
+        return gen(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10), strtoull(argv[4], NULL, 10), argc > 5);
+    }
+    if (argc == 4 && strcmp(argv[1], "read") == 0) { return read_suite(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10)); }
+    if (argc == 2 && strcmp(argv[1], "signs") == 0) { return signs(); }
+    let validity = argc == 2 && strcmp(argv[1], "valid") == 0;
+    if (!validity && (argc != 2 || strcmp(argv[1], "run") != 0)) { return 3; }
+    let s = rel_scratch();
+    let n: u64 = 0;
+    while (fread(&n, 8, 1, stdin) == 1) {
+        let w = (u64*)malloc((usize)n * 8 + 8);
+        if (w == NULL || fread(w, 8, (usize)n, stdin) != (usize)n) { return 3; }
+        let at: usize = 0;
+        let g: Geom*[2] = [geom_new(), geom_new()];
+        build(w, &at, g[0]);
+        build(w, &at, g[1]);
+        let ok = geom_done(g[0]);
+        ok = geom_done(g[1]) && ok;
+        for k in 0..2 {
+            if (validity) {
+                let v: u32 = geom_done(g[k]) ? (u32)rel_is_valid(g[k]) : (u32)2;
+                fwrite(&v, 4, 1, stdout);
+                continue;
+            }
+            let p: Prepared* = ok ? rel_prepare(g[k]) : NULL;
+            for op in 0..21 {
+                let v: u32 = ok ? answer(op, g[k], NULL, g[1 - k], s) : (u32)2;
+                if (ok && answer(op, g[k], p, g[1 - k], s) != v) { fprintf(stderr, "a prepared geometry gives another answer\n"); return 1; }
+                fwrite(&v, 4, 1, stdout);
+            }
+            if (p != NULL) { rel_prepared_free(p); }
+        }
+        geom_free(g[0]);
+        geom_free(g[1]);
+        free(w);
+    }
+    rel_scratch_free(s);
+    return 0;
+}

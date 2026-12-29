@@ -103,11 +103,6 @@ fn ours_call(ctx: GEOSContextHandle_t, op: int, a: Geom*, b: Geom*) -> int {
     return r;
 }
 
-fn load(ctx: GEOSContextHandle_t, text: const char*) -> GEOSGeometry* {
-    if (text[0] == '0') { return GEOSGeomFromHEX_buf_r(ctx, (u8*)text, strlen(text)); }
-    return geos_from_wkt(ctx, text);
-}
-
 fn pattern_ok(code: int, pat: const char*) -> bool {
     let m: char[16];
     result_text(code, &m[0]);

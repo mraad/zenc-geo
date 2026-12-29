@@ -1,4 +1,4 @@
-// Whether a geometry is valid by the OGC rules, with the results of GEOSisValid. The rules are
+// Whether a geometry is valid by the OGC rules, with exact signs. The rules are
 // those of IsValidOp and PolygonTopologyAnalyzer in JTS (relate/LICENSE-JTS.txt).
 //
 // An error in the arithmetic sets g_rel_fail. Each step then stops, and rel_is_valid returns REL_ERROR.

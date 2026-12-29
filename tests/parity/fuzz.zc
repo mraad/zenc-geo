@@ -214,3 +214,32 @@ fn fuzz_pair(seed: u64, i: u64, nonfinite: bool, big: bool, a: Geom**, b: Geom**
     g.other = *a;
     gen_geom(&g, *b, g_top_kinds[pick(&g, 10)], 0);
 }
+
+fn put(f: FILE*, v: u64) {
+    fwrite(&v, 8, 1, f);
+}
+
+/// One element: its type, the number of members or rings, and then these.
+fn put_elem(f: FILE*, g: Geom*, i: int) {
+    let e = &g.elems[i];
+    put(f, (u64)e.kind);
+    if (e.kind > G_POLYGON) {
+        let n: u64 = 0;
+        let k = i + 1;
+        while (k < e.end) { n += 1; k = g.elems[k].end; }
+        put(f, n);
+        k = i + 1;
+        while (k < e.end) { put_elem(f, g, k); k = g.elems[k].end; }
+        return;
+    }
+    let rings = e.empty ? 0 : e.nrings;
+    put(f, (u64)rings);
+    for r in e.ring0..e.ring0 + rings {
+        let ring = g.rings[r];
+        put(f, (u64)ring.n);
+        for v in ring.first..ring.first + ring.n {
+            fwrite(&g.xs[v], 8, 1, f);
+            fwrite(&g.ys[v], 8, 1, f);
+        }
+    }
+}

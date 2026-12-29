@@ -1,12 +1,10 @@
 // Arithmetic of the relate engine: orientation, segment intersection, ring direction and
-// ray crossing. Every result must have the same bits as in GEOS 3.15.1, so the order of the
-// floating-point operations matters and no operation may be fused or reordered.
+// ray crossing. Each filter gives a sign only if rounding cannot change it, and exact.zc gives the
+// others, so no operation may be fused or reordered.
 //
 // The algorithms come from the JTS Topology Suite: CGAlgorithmsDD, DD, RobustLineIntersector,
 // Orientation, RayCrossingCounter and Distance (Copyright (c) Martin Davis, Vivid Solutions
 // and others, used under the Eclipse Distribution License 1.0; see relate/LICENSE-JTS.txt).
-// Double-double numbers are not exact. An exact predicate (Shewchuk) would be more correct
-// and would give other results than GEOS on near-degenerate input.
 
 import "exact.zc"
 
@@ -134,7 +132,7 @@ fn is_exact_diff(a: f64, b: f64, d: f64) -> bool {
     return (a - v) + (u - b) == 0.0;
 }
 
-/// Whether the size of a product leaves room for its error term.
+/// Whether the size of a product or a factor leaves room for the splits and the error term of dd_mul.
 fn is_moderate(v: f64) -> bool {
     return fabs(v) > 1e-250 && fabs(v) < 1e250;
 }
@@ -154,7 +152,7 @@ fn cross_sign(a: Pt, b: Pt, c: Pt, d: Pt) -> int {
     let no_r = uy == 0.0 || vx == 0.0;
     if (no_l && no_r) { return 0; }
     if (is_exact_diff(b.x, a.x, ux) && is_exact_diff(b.y, a.y, uy) && is_exact_diff(d.x, c.x, vx) && is_exact_diff(d.y, c.y, vy)
-        && is_moderate(l) && is_moderate(r)) {
+        && is_moderate(l) && is_moderate(r) && is_moderate(ux) && is_moderate(uy) && is_moderate(vx) && is_moderate(vy)) {
         let s = dd_mul(dd(ux), dd(vy));
         let t = dd_mul(dd(uy), dd(vx));
         if (s.hi != t.hi) { return s.hi > t.hi ? 1 : -1; }
@@ -286,6 +284,13 @@ fn collinear_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
 }
 
 fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
+    let h = seg_meet(p1, p2, q1, q2);
+    if (h.proper) { h.a = crossing_point(p1, p2, q1, q2); }
+    return h;
+}
+
+/// seg_hit without the point of a proper crossing.
+fn seg_meet(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
     let none = Hit { n: 0, proper: false, a: p1, b: p1 };
     if (!boxes_meet(p1, p2, q1, q2)) { return none; }
     let pq1 = orient_sign(p1, p2, q1);
@@ -296,7 +301,7 @@ fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
     if (qp1 * qp2 > 0) { return none; }
     if (pq1 == 0 && pq2 == 0 && qp1 == 0 && qp2 == 0) { return collinear_hit(p1, p2, q1, q2); }
     if (pq1 != 0 && pq2 != 0 && qp1 != 0 && qp2 != 0) {
-        return Hit { n: 1, proper: true, a: crossing_point(p1, p2, q1, q2), b: p1 };
+        return Hit { n: 1, proper: true, a: p1, b: p1 };
     }
     // An end point is on the other segment. Equal end points come first: an orientation can
     // be zero for a point that is only very near.

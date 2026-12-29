@@ -278,3 +278,25 @@ test "prepared" {
     geom_free(a);
     rel_scratch_free(s);
 }
+
+// GEOS 3.15.1 gives F01FF0102 for the first pair, because it rounds the crossing to an end of the first line.
+test "exact_answers" {
+    let s = rel_scratch();
+    let t: f64 = 1.0 / 3.0;
+    let steep: f64[4] = [2.0 * t, 2.0 * t, t, 0.0];
+    let flat: f64[4] = [0.0, t, 0.5, t];
+    let a = shape(G_LINE, 2, &steep[0]);
+    let b = shape(G_LINE, 2, &flat[0]);
+    assert(matrix_is(a, b, "0F1FF0102", s), "the lines cross very near an end");
+    // Products of these coordinates underflow, and in the last pair the range is too wide to scale.
+    let up: f64[6] = [0.0, 0.0, 3e-170, 3e-170, 1e160, 0.0];
+    let down: f64[4] = [0.0, 2e-170, 2e-170, 0.0];
+    let c = shape(G_LINE, 2, &up[0]);
+    let d = shape(G_LINE, 2, &down[0]);
+    let e = shape(G_LINE, 3, &up[0]);
+    assert(matrix_is(c, d, "0F1FF0102", s), "tiny lines cross");
+    assert(matrix_is(e, d, "0F1FF0102", s), "tiny and huge coordinates");
+    let all: Geom*[5] = [a, b, c, d, e];
+    for i in 0..5 { geom_free(all[i]); }
+    rel_scratch_free(s);
+}

@@ -72,6 +72,8 @@ fn sec_spot(s: Sec*) -> Spot {
 }
 
 fn sec_spot_cmp(a: Sec*, b: Sec*) -> int {
+    let gap: f64 = a.p.x - b.p.x;
+    if (fabs(gap) > a.e.x + b.e.x) { return gap < 0.0 ? -1 : 1; }
     let s = sec_spot(a);
     let t = sec_spot(b);
     return spot_cmp(&s, &t);
@@ -84,6 +86,21 @@ fn sec_from0(s: Sec*) -> Pt {
 
 fn sec_from1(s: Sec*) -> Pt {
     return s.cross ? s.v0 : s.p;
+}
+
+/// What the sort needs from most sections: the range of x.
+struct SecKey {
+    x: f64;
+    e: f64;
+    s: Sec*;
+}
+
+fn sec_key_c(x: const void*, y: const void*) -> int {
+    let a = (SecKey*)x;
+    let b = (SecKey*)y;
+    let gap: f64 = a.x - b.x;
+    if (fabs(gap) > a.e + b.e) { return gap < 0.0 ? -1 : 1; }
+    return sec_cmp_c(a.s, b.s);
 }
 
 /// All sections by point, and then in the order of sec_cmp.

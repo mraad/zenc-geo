@@ -1,8 +1,10 @@
-// Compares the functions of relate/robust.zc with the same GEOS functions, bit for bit.
+// Compares the functions of relate/robust.zc with the same GEOS functions, bit for bit. A case where GEOS rounds an
+// orientation to a wrong sign counts as `rounded`; signs.py checks our signs with fractions.
 
 import "oracle.zc"
 import "fuzz.zc"
 import "../../relate/robust.zc"
+import "../../relate/exact.zc"
 
 fn same_bits(a: f64, b: f64) -> bool {
     return memcmp(&a, &b, sizeof(f64)) == 0;
@@ -16,6 +18,22 @@ fn near_line(g: Gen*, a: Pt, b: Pt) -> Pt {
     if (k == 0 || k == 2) { q.x = nudge(g, q.x); }
     if (k == 1 || k == 2) { q.y = nudge(g, q.y); }
     return q;
+}
+
+/// True if GEOS gives a wrong orientation for one of n triples of the points.
+fn geos_rounds(ctx: GEOSContextHandle_t, p: Pt*, n: int) -> bool {
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                let a = p[i];
+                let b = p[j];
+                let q = p[k];
+                if (!isfinite(a.x + a.y) || !isfinite(b.x + b.y) || !isfinite(q.x + q.y)) { continue; }
+                if (GEOSOrientationIndex_r(ctx, a.x, a.y, b.x, b.y, q.x, q.y) != cross_sign_exact(a, b, a, q)) { return true; }
+            }
+        }
+    }
+    return false;
 }
 
 fn lattice(g: Gen*) -> Pt {
@@ -32,6 +50,7 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
     let near: usize = 0;     // orientations that the filter does not decide
     let hits: usize = 0;
     let proper: usize = 0;
+    let rounded: usize = 0;
     for i in 0..n {
         let g = Gen { s: seed * 0xD1342543DE82EF95 + (from + (u64)i) * 0x2545F4914F6CDD1D, map: 0, size: 0, other: NULL, nonfinite: false };
         g.map = pick(&g, 12);
@@ -82,6 +101,11 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
         ok = ok && (got_ok == 0) == g_rel_fail && (g_rel_fail || ccw == (want == (char)1));
 
         if (!ok) {
+            let p: Pt[8] = [c, d, a, b, c, d, a, b];
+            for v in 0..m { p[v] = Pt { x: xs[v], y: ys[v] }; }
+            let n = m;
+            if (m == 3) { p[3] = d; n = 4; }
+            if (geos_rounds(ctx, &p[0], n)) { rounded += 1; continue; }
             bad += 1;
             if (bad <= (usize)show) {
                 printf("MISMATCH primitives --seed %lu --from %lu: orientation %d GEOS %d, segments %d GEOS %d\n"
@@ -92,6 +116,6 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
     }
     g_rel_fail = false;
     geos_finish(ctx);
-    printf("cases %zu  mismatch %zu  near %zu  hits %zu  proper %zu\n", n, bad, near, hits, proper);
+    printf("cases %zu  mismatch %zu  near %zu  hits %zu  proper %zu  rounded %zu\n", n, bad, near, hits, proper, rounded);
     return bad == 0 ? 0 : 1;
 }
