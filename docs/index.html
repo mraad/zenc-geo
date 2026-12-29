@@ -291,7 +291,7 @@ r = rel_prepared_op(REL_CONTAINS, p, b, NULL, s);</code></pre></li>
 <pre><code>rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);</code></pre></li>
 </ol>
 <p>The programs <code>examples/predicates.zc</code> and <code>examples/geofence.zc</code> do all these steps (<a href="#usage-examples">6.5</a>).</p>
-<p>To compare the predicates with GEOS, run <code>tests/parity/run.sh --suite</code>. Then run <code>tests/parity/run.sh --fuzz 200000 --seed 1</code>. The last line must show <code>mismatch 0</code>. On a Mac, the second command can show a small number of mismatches, because the Mac build of GEOS sorts equal angles differently.</p>
+<p>To compare the predicates with GEOS, run <code>tests/parity/run.sh --suite</code>. Then run <code>tests/parity/run.sh --fuzz 200000 --seed 1</code>. Both show mismatches, because GEOS rounds. To check the answers for valid shapes with finite coordinates, run <code>tests/parity/run.sh --exact-suite</code>. The last line must show <code>exact: ok</code>. This check needs <a href="https://github.com/mraad/blood-geo">blood-geo</a> in <code>../blood-geo</code>.</p>
 
 <h3 id="usage-examples">6.5 Examples</h3>
 <p>The folder <code>examples/</code> has six small programs, and one program for real data (<a href="#usage-pip">6.6</a>). The file <code>examples/README.md</code> explains each program and its output.</p>

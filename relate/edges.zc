@@ -60,7 +60,7 @@ struct Edges {
     nslots: usize;   // a power of 2
     cslots: usize;
     slots_ready: bool;
-    slabs: Slabs;    // only for a prepared geometry
+    slabs: Slabs;    // only for a prepared geometry, or as the rays of a Side
 }
 
 /// The edges of the rings by height, for a ray in the direction of x. Slab k has the items
@@ -206,6 +206,15 @@ fn owns_point(e: Edges*, u: SegRef, p: Pt) -> bool {
     return !t.closed && u.i + 2 == t.first + t.n;
 }
 
+/// The section of segment u at its crossing with the segment from w0 to w1.
+fn crossing_section(e: Edges*, u: SegRef, at: Spot*, w0: Pt, w1: Pt, seq: int) -> Sec {
+    let t = &e.strs[u.str];
+    return Sec {
+        p: at.p, v0: e.pts[u.i], v1: e.pts[u.i + 1], cross: true, w0: w0, w1: w1, e: at.e, id: t.id, ring: t.ring, poly: t.poly,
+        side: t.side, seq: seq, area: t.area, at_vertex: false, has0: true, has1: true
+    };
+}
+
 fn make_section(e: Edges*, u: SegRef, p: Pt, seq: int) -> Sec {
     let t = &e.strs[u.str];
     let last = t.first + t.n - 1;
@@ -214,7 +223,7 @@ fn make_section(e: Edges*, u: SegRef, p: Pt, seq: int) -> Sec {
     let on_a = pt_eq(a, p);
     let on_b = pt_eq(b, p);
     let s = Sec {
-        p: p, v0: a, v1: b, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: seq, area: t.area,
+        p: p, v0: a, v1: b, cross: false, w0: p, w1: p, e: Pt { x: 0.0, y: 0.0 }, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: seq, area: t.area,
         at_vertex: on_a || on_b, has0: true, has1: true
     };
     if (on_a) {
@@ -263,10 +272,17 @@ def MARK_ODD: int = 1;    // the ray crosses the ring an odd number of times
 def MARK_ON: int = 2;     // the point is on the ring
 def MARK_SEEN: int = 4;
 
-/// Counts the crossings of the ray from q to the right for every ring of a prepared
-/// geometry. The steps are those of locate_in_ring, in another order.
-fn cast_ray(s: Side*, q: Pt) -> u8* {
+/// Counts the crossings of the ray from q to the right for every ring, with the slabs of `rays`. The steps are those of
+/// locate_in_ring, in another order. NULL if it is not sure which slab has q.
+fn cast_ray(s: Side*, q: Spot*) -> u8* {
     let t = s.tmp;
+    let e = s.rays;
+    let k: usize = 0;
+    if (e.slabs.n > 0) {
+        if (!(q.e.y < (f64)INFINITY)) { return NULL; }
+        k = slab_of(&e.slabs, q.p.y - q.e.y);
+        if (q.cross && slab_of(&e.slabs, q.p.y + q.e.y) != k) { return NULL; }
+    }
     let n = (usize)s.g.nrings;
     if (n > t.cmarks) {
         free(t.marks);
@@ -275,12 +291,10 @@ fn cast_ray(s: Side*, q: Pt) -> u8* {
         t.cmarks = n;
     }
     t.nrings = 0;
-    let e = s.ix;
     if (e.slabs.n == 0) { return t.marks; }
-    let k = slab_of(&e.slabs, q.y);
     for i in e.slabs.start[k]..e.slabs.start[k + 1] {
         let u = e.slabs.items[i];
-        let m = ray_step(q, e.pts[u.a], e.pts[u.b]);
+        let m = q.cross ? spot_ray(q, e.pts[u.a], e.pts[u.b]) : ray_step(q.p, e.pts[u.a], e.pts[u.b]);
         if (m == 0) { continue; }
         let r = e.strs[u.str].src;
         let old = (int)t.marks[r];
@@ -302,6 +316,9 @@ fn slab_of(t: Slabs*, y: f64) -> usize {
 /// Builds the slabs, with about 8 items for each edge at most.
 fn edges_slabs(e: Edges*) {
     let t = &e.slabs;
+    free(t.items);
+    free(t.start);
+    *t = Slabs { items: NULL, start: NULL, n: 0, y0: 0.0, scale: 0.0 };
     let n: usize = 0;
     let lo: f64 = (f64)INFINITY;
     let hi: f64 = -(f64)INFINITY;
@@ -347,7 +364,7 @@ fn edges_slabs(e: Edges*) {
 
 fn clear_marks(s: Side*) {
     let t = s.tmp;
-    for i in 0..t.nrings { t.marks[s.ix.strs[t.rings[i]].src] = (u8)0; }
+    for i in 0..t.nrings { t.marks[s.rays.strs[t.rings[i]].src] = (u8)0; }
     t.nrings = 0;
 }
 

@@ -17,7 +17,9 @@ Run everything from the repository root: `zc` reads `./zenc.json` (the GEOS C ty
 tests/test_examples.sh                  # examples against examples/expected.txt; UPDATE=1 accepts a planned change
 tests/test_join.sh                      # geos, native and raster joins agree
 
-tests/parity/run.sh --suite             # relate/ against GEOS: GEOS and JTS files, cases/*.txt
+tests/parity/run.sh --exact 40000 --seed 5     # relate/ against exact arithmetic: random pairs; also --big. Must give 0 wrong
+tests/parity/run.sh --exact-suite       # the same for the GEOS and JTS files and cases/*.txt; both need ../blood-geo
+tests/parity/run.sh --suite             # relate/ against GEOS: lists the differences
 tests/parity/run.sh --fuzz 1000000 --seed 5    # random pairs; also --nonfinite, --big
 tests/parity/run.sh --primitives 1000000       # robust arithmetic, bit for bit
 tests/parity/repair.sh 60000 5          # validity and repair against GEOS; needs ../blood-geo
@@ -30,13 +32,13 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 - `join.sh` and `dist.sh` do not build `join-zenc`; build it first (`docs/setup.md`, section 6).
 - Docker gives the toolchain of the published Linux numbers: `docker build -t zenc-geo docker`, then `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" zenc-geo ./tests.sh`.
 
-**Fuzzing on a Mac shows a few mismatches that are not bugs here** (about 7 in 1,000,000 results): GEOS's unstable `std::sort` orders equal items (mostly edges in its spatial index) differently with libc++ and libstdc++ (`tests/parity/known.md`). Linux with gcc is the reference, and must give 0. `--suite` gives 0 mismatches on both. `HOSTS="..." tests/parity/farm.sh N SEED` runs fuzzing on remote Linux machines.
+**`--fuzz` and `--suite` against GEOS show mismatches that are not bugs here**: about 1 to 2 % of the results, mostly pairs with extreme coordinates and invalid shapes, because GEOS rounds (`tests/parity/known.md`). They exit non-zero. Use them to look at differences. For valid shapes with finite coordinates, `--exact` decides who is right. Invalid shapes, NaN and infinity have no exact answer: compare them with the version before the change. `HOSTS="..." tests/parity/farm.sh N SEED` runs the comparison on remote Linux machines.
 
 ## Compiler updates
 
 `../zenc` is a clone of `zenc-lang-ce/zenc`, on the branch `local/fix-685-686` (`main` plus the correction that `docker/zenc-685-686.patch` holds). Follow its `main`, never `next/0.6`. `Zuhaitz-dev/zenc-lang` is the older compiler: do not build with it.
 
-- To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --suite` pass with the new compiler.
+- To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --exact-suite` pass with the new compiler.
 - To check for updates: `git -C ../zenc fetch origin && git -C ../zenc log --oneline 071746b2..origin/main`, and `gh pr view N -R zenc-lang-ce/zenc --json state,mergedAt` for N = 700, 697 and 699.
 - Keep the patch and the branch `local/fix-685-686` until 700, 697 and 699 are all `MERGED` and in `origin/main`, and the tests pass on `main` without the patch. `CLOSED` is not merged.
 - Correct compiler problems in `../zenc`, on a branch from `main`, not here. Pull requests go to `zenc-lang-ce/zenc`, from the fork `mraad/zenc-lang`.
@@ -46,7 +48,7 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 Two independent native stacks, plus the binding. Only `geos.zc` may depend on GEOS; the test `tests/test_examples.sh` builds the native examples without it.
 
 - **Overlay stack:** `native.zc` (WKB, area, centroid, hull, point in polygon) → `overlay.zc` (intersection) → `buffer.zc`. Simple polygons without holes, interleaved x, y. The fast `orient` in `minmax.h` is not robust, so degenerate contacts return `Err`, never a wrong area. Keep that contract.
-- **`relate/`:** a port of JTS RelateNG for all 2D types, also invalid, empty and non-finite. `geom.zc` holds an immutable `Geom` with flat arrays. `relate.zc` is the engine: cheap cases first (dimension, envelope, `rectangle.zc`, `locate.zc`), then `edges.zc` finds contacts as flat node records, `node.zc` evaluates each point, and `matrix.zc` raises DE-9IM cells until the predicate is decided. `batch.zc` adds threads. Predicates return 0, 1 or 2 (error). `valid.zc` (range and validity) and `repair.zc` use these modules, and no other module calls them.
+- **`relate/`:** a port of JTS RelateNG for all 2D types, also invalid, empty and non-finite. `geom.zc` holds an immutable `Geom` with flat arrays. `relate.zc` is the engine: cheap cases first (dimension, envelope, `rectangle.zc`, `locate.zc`), then `edges.zc` finds contacts as flat node records, `node.zc` evaluates each point, `exact.zc` decides the signs that rounding can change, and `matrix.zc` raises DE-9IM cells until the predicate is decided. `batch.zc` adds threads. Predicates return 0, 1 or 2 (error). `valid.zc` (range and validity) and `repair.zc` use these modules, and no other module calls them.
 - `join.zc` (threads, shards, raster filter) uses the overlay stack. `records.zc` reads the data files and times the passes for all benchmarks.
 - `tests/parity/`: `oracle.zc` wraps GEOS (also used by the `bench-relate` and `bench-batch` programs), `fuzz.zc` makes the pairs, `parity.zc` runs GEOS in a separate process because some inputs crash it.
 
@@ -54,10 +56,11 @@ Memory pattern: a scratch object grows and is used again. Use one per thread; `G
 
 ### Rules for `relate/`
 
-- The goal is **the same result as unprepared GEOS 3.15.1, including its wrong answers**, not a more correct one. Do not "fix" the arithmetic.
-- Operation order in `robust.zc`, edge order in `index.zc` (STR tree), `sort.zc` (libstdc++ `std::sort`) and `nanset.zc` (`std::set` with NaN) copy GEOS on purpose. Do not replace them with simpler equivalents.
+- The goal is **the exact answer** for each valid pair with finite coordinates. `tests/parity/run.sh --exact` decides, not GEOS: GEOS 3.15.1 has wrong answers (`tests/parity/known.md`).
+- No decision may come from a rounded number. `robust.zc` has filters: they give a sign only if it is sure, and `exact.zc` gives the others. A crossing of two edges is a `Spot` (the two edges and a near point), never only a rounded point.
+- Invalid and non-finite input has no exact answer. It keeps the method of JTS, and must not stop the process. For NaN and infinity, `index.zc` (STR tree), `sort.zc` (libstdc++ `std::sort`) and `nanset.zc` (`std::set`) copy the order of GEOS.
 - No fused multiply-add: it changes signs in the orientation test. Do not use `orient` from `minmax.h` here.
-- A mismatch is accepted only with a decision in `tests/parity/known.md`. Add each new mismatch as a case in `tests/parity/cases/`.
+- Add each new wrong answer as a case in `tests/parity/cases/`.
 - Write from the JTS source (EDL license, `relate/LICENSE-JTS.txt`), not from the GEOS source (LGPL).
 
 ## Zen C pitfalls

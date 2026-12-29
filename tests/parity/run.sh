@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# The GEOS parity harness (docs/relate-design.md, section 5). It exits non-zero on any mismatch.
+# The checks of relate/ (docs/how-it-works.md, section 8). `--exact` decides if an answer is right. The other modes compare with GEOS,
+# which has wrong answers (known.md), so a mismatch there needs a look. Each mode exits non-zero on any mismatch.
 #
+#   run.sh --exact N [--seed S] [--from I] [--big]
+#                                   random pairs against exact arithmetic: no answer may differ
+#   run.sh --exact-suite            GEOS and JTS test files, and cases/*.txt, against exact arithmetic
 #   run.sh --self-test              checks the harness: GEOS against GEOS, and planted errors
 #   run.sh --suite                  GEOS and JTS test files, and cases/*.txt
 #   run.sh --primitives N [--seed S] [--from I]
@@ -19,8 +23,8 @@ P=target/parity
 mode=""; n=0; seed=1; base=0; opts=()
 while [ $# -gt 0 ]; do
 	case $1 in
-	--self-test | --suite) mode=$1 ;;
-	--fuzz | --primitives) mode=$1; n=$2; shift ;;
+	--self-test | --suite | --exact-suite) mode=$1 ;;
+	--fuzz | --primitives | --exact) mode=$1; n=$2; shift ;;
 	--seed) seed=$2; shift ;;
 	--from) base=$2; shift ;;
 	--nonfinite | --big) opts+=("$1") ;;
@@ -29,10 +33,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ -n "$mode" ] || { sed -n '2,11p' "$0"; exit 3; }
-
-mkdir -p target
-"$ZC" build tests/parity/parity.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o "$P"
+[ -n "$mode" ] || { sed -n '2,16p' "$0"; exit 3; }
 
 # The test files keep their own licenses, so they are downloaded and not committed.
 suite() {
@@ -51,6 +52,55 @@ suite() {
 	python3 -I tests/parity/xml2cases.py data/suite/geos-$GEOS_SHA data/suite/jts-$JTS_SHA > "$out.tmp"
 	mv "$out.tmp" "$out"
 }
+
+mkdir -p target
+if [[ "$mode" = --exact* ]]; then
+	export mode JUDGE=${BLOOD:-../blood-geo}/parity/exact.py D=target/exact.d JOBS=1 MAX_EDGES=400 seed base n
+	big=""; [[ " ${opts[*]-} " != *" --big "* ]] || big=big
+	export big block=1000; [ -z "$big" ] || block=50
+	rm -rf "$D" && mkdir "$D"
+	"$ZC" build tests/parity/exact.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o "$D/run"
+	# The judge gives 2 for a shape that it leaves out.
+	export same='import sys
+x, y = (memoryview(open(f, "rb").read()).cast("I") for f in sys.argv[1:])
+bad = [i for i in range(max(len(x), len(y))) if x[i] != 2 and x[i] != y[i]]
+sys.exit(f"validity: wrong for shapes {bad[:9]}" if bad else 0)'
+	python3 -I tests/parity/signs.py "$D/run" 20000 "$seed"
+	# The judge itself has to find changed answers.
+	printf '#!/bin/sh\n"%s" "$@" | LC_ALL=C tr "\\000\\001" "\\001\\000"\n' "$PWD/$D/run" > "$D/planted"
+	chmod +x "$D/planted"
+	"$D/run" gen 100 "$seed" 0 > "$D/planted.cases"
+	python3 -I "$JUDGE" judge "$D/planted.cases" "$D/planted" > "$D/planted.out" 2>&1 || true
+	grep -q ': wrong in [1-9]' "$D/planted.out" || { echo "exact: planted errors were not found"; exit 1; }
+	python3 -I "$JUDGE" valid "$D/planted.cases" > "$D/planted.v1"
+	"$D/planted" valid < "$D/planted.cases" > "$D/planted.v2"
+	! python3 -I -c "$same" "$D/planted.v1" "$D/planted.v2" 2> /dev/null || { echo "exact: planted validity errors were not found"; exit 1; }
+	one() {
+		local f=$D/$1 left=$((n - $1 * block))
+		[ "$left" -lt "$block" ] || left=$block
+		if [ "$mode" = --exact ]; then "$D/run" gen "$left" "$seed" $((base + $1 * block)) $big > "$f.cases"
+		else "$D/run" read "$1" "$n" < target/cases.txt > "$f.cases"; fi &&
+			python3 -I "$JUDGE" judge "$f.cases" "$D/run" > "$f.log" 2>&1 &&
+			python3 -I "$JUDGE" valid "$f.cases" > "$f.v1" && "$D/run" valid < "$f.cases" > "$f.v2" &&
+			python3 -I -c "$same" "$f.v1" "$f.v2" >> "$f.log" 2>&1 && ! grep -q ': wrong in [1-9]' "$f.log" ||
+			{ echo "FAILED: $f.cases" | tee -a "$f.log"; return 0; }
+		rm "$f.cases" "$f.v1" "$f.v2"
+	}
+	export -f one
+	last=$(((n - 1) / block))
+	if [ "$mode" = --exact-suite ]; then
+		suite
+		cat target/suite.txt tests/parity/cases/*.txt > target/cases.txt
+		export n=100
+		last=99
+	fi
+	seq 0 $last | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'one {}'
+	awk '/ pairs judged/ { s += $1 } END { print s, "valid pairs judged" }' "$D"/*.log
+	! grep -q FAILED "$D"/*.log || { cat "$D"/*.log | grep -A3 'wrong in [1-9]\|wrong for' | cut -c1-600 | head -40 || true; echo "exact: FAILED"; exit 1; }
+	echo "exact: ok"
+	exit
+fi
+"$ZC" build tests/parity/parity.zc --release -q $(geos-config --cflags) $(geos-config --clibs) -o "$P"
 
 # fuzz <total> <seed> [options]: blocks of cases, one process each; prints the added counts.
 fuzz() {

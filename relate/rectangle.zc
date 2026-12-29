@@ -37,7 +37,8 @@ fn rectangle_meets(g: Geom*, o: Geom*, side: Side*) -> bool {
         for k in 0..4 {
             let q = geom_pt(g, k);
             if (!box_has(o.elems[0].box, q.x, q.y)) { continue; }
-            let marks = cast_ray(side, q);
+            let at = spot_of(q);
+            let marks = cast_ray(side, &at);
             let in = false;
             for i in 0..side.tmp.nrings {
                 let e = &o.elems[side.ix.strs[side.tmp.rings[i]].id];

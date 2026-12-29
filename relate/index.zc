@@ -1,7 +1,6 @@
 // A static packed tree (STR, Leutenegger et al. 1997) over boxes, with 10 children per
-// node. The order of the nodes is that of GEOS, because two results depend on it: the
-// contact point of two edges of one geometry, and, with infinite coordinates, whether a
-// contact or an error comes first.
+// node. The order of the nodes is that of GEOS, because one result depends on it: with
+// infinite coordinates, whether a contact or an error comes first.
 
 import "geom.zc"
 import "sort.zc"

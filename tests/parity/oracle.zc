@@ -195,3 +195,9 @@ fn wkt_elem(f: FILE*, g: Geom*, e: int, named: bool) {
     }
     fprintf(f, ")");
 }
+
+/// A geometry from WKT or HEX.
+fn load(ctx: GEOSContextHandle_t, text: const char*) -> GEOSGeometry* {
+    if (text[0] == '0') { return GEOSGeomFromHEX_buf_r(ctx, (u8*)text, strlen(text)); }
+    return geos_from_wkt(ctx, text);
+}

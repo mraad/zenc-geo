@@ -10,35 +10,6 @@ import "oracle.zc"
 import "fuzz.zc"
 import "../../relate/repair.zc"
 
-fn put(f: FILE*, v: u64) {
-    fwrite(&v, 8, 1, f);
-}
-
-/// One element: its type, the number of members or rings, and then these.
-fn put_elem(f: FILE*, g: Geom*, i: int) {
-    let e = &g.elems[i];
-    put(f, (u64)e.kind);
-    if (e.kind > G_POLYGON) {
-        let n: u64 = 0;
-        let k = i + 1;
-        while (k < e.end) { n += 1; k = g.elems[k].end; }
-        put(f, n);
-        k = i + 1;
-        while (k < e.end) { put_elem(f, g, k); k = g.elems[k].end; }
-        return;
-    }
-    let rings = e.empty ? 0 : e.nrings;
-    put(f, (u64)rings);
-    for r in e.ring0..e.ring0 + rings {
-        let ring = g.rings[r];
-        put(f, (u64)ring.n);
-        for v in ring.first..ring.first + ring.n {
-            fwrite(&g.xs[v], 8, 1, f);
-            fwrite(&g.ys[v], 8, 1, f);
-        }
-    }
-}
-
 fn main(argc: int, argv: char**) -> int {
     if (argc != 7) { return 3; }
     let n = strtoul(argv[1], NULL, 10);
@@ -50,6 +21,7 @@ fn main(argc: int, argv: char**) -> int {
     let ctx = GEOS_init_r();
     let bad: u64 = 0;
     let same: u64 = 0;
+    let extreme: u64 = 0;
     for i in 0..n {
         let g: Geom*[2] = [NULL, NULL];
         fuzz_pair((u64)seed, (u64)(from + i), strcmp(argv[4], "nonfinite") == 0, strcmp(argv[4], "big") == 0, &g[0], &g[1]);
@@ -63,6 +35,8 @@ fn main(argc: int, argv: char**) -> int {
                 GEOSGeom_destroy_r(ctx, h);
                 let got = rel_is_valid(g[k]);
                 if (got == want) { same += 1; }
+                // GEOS rounds here, or gives an error for NaN. exact.py judges the finite shapes (run.sh --exact).
+                else if (!g[k].tame && (g[k].finite || (got == 0 && want == 2))) { extreme += 1; }
                 else {
                     bad += 1;
                     if (bad < 6) { printf("pair %lu: GEOS %d, ours %d: ", (c_ulong)(from + i), want, got); wkt_elem(stdout, g[k], 0, true); printf("\n"); }
@@ -79,7 +53,7 @@ fn main(argc: int, argv: char**) -> int {
     }
     let written = fclose(cases) == 0 && fclose(answers) == 0;
     GEOS_finish_r(ctx);
-    printf("valid %lu match, %lu mismatch\n", (c_ulong)same, (c_ulong)bad);
+    printf("valid %lu match, %lu mismatch, %lu extreme\n", (c_ulong)same, (c_ulong)bad, (c_ulong)extreme);
     if (!written) { return 3; }
     return bad > 0 ? 1 : 0;
 }

@@ -285,10 +285,10 @@ git -C ../zenc commit -m "Local correction for #685 and #686"
    ```sh
    make -C ../zenc
    ./tests.sh
-   tests/parity/run.sh --suite
+   tests/parity/run.sh --exact-suite
    ```
 
-4. Make sure that all tests pass and that the last line of the parity suite has `mismatch 0`. If not, do not change the version. Find the cause first.
+4. Make sure that all tests pass and that the last line of the suite is `exact: ok` (it needs [blood-geo](https://github.com/mraad/blood-geo) in `../blood-geo`). If not, do not change the version. Find the cause first.
 
 ### Change the version
 

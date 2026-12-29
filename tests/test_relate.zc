@@ -278,3 +278,72 @@ test "prepared" {
     geom_free(a);
     rel_scratch_free(s);
 }
+
+// GEOS 3.15.1 gives F01FF0102 for the first pair, because it rounds the crossing to an end of the first line.
+test "exact_answers" {
+    let s = rel_scratch();
+    let t: f64 = 1.0 / 3.0;
+    let steep: f64[4] = [2.0 * t, 2.0 * t, t, 0.0];
+    let flat: f64[4] = [0.0, t, 0.5, t];
+    let a = shape(G_LINE, 2, &steep[0]);
+    let b = shape(G_LINE, 2, &flat[0]);
+    assert(matrix_is(a, b, "0F1FF0102", s), "the lines cross very near an end");
+    // Products of these coordinates underflow, and in the last pair the range is too wide to scale.
+    let up: f64[6] = [0.0, 0.0, 3e-170, 3e-170, 1e200, 0.0];
+    let down: f64[4] = [0.0, 2e-170, 2e-170, 0.0];
+    let c = shape(G_LINE, 2, &up[0]);
+    let d = shape(G_LINE, 2, &down[0]);
+    let e = shape(G_LINE, 3, &up[0]);
+    assert(matrix_is(c, d, "0F1FF0102", s), "tiny lines cross");
+    assert(matrix_is(e, d, "0F1FF0102", s), "tiny and huge coordinates");
+    let p = Pt { x: 1.1019260524083996, y: 5e-324 };
+    let q = Pt { x: -1.9855411470877776e+60, y: 1.16339335379484e-301 };
+    let u = Pt { x: -4.592294162863363e-61, y: -2.3029632509167185e+60 };
+    let v = Pt { x: -25.158746738476793, y: 8.91043941204013e-302 };
+    let at = spot_crossing(p, q, u, v);
+    assert(at.p.y < 1e-300 && at.e.y > 0.0, "a crossing at the smallest numbers has an error");
+    let all: Geom*[5] = [a, b, c, d, e];
+    for i in 0..5 { geom_free(all[i]); }
+    rel_scratch_free(s);
+}
+
+/// A square ring with 100 points on each side.
+fn add_long_ring(g: Geom*, x: f64, y: f64, size: f64) {
+    geom_ring(g);
+    for i in 0..401 {
+        let t: f64 = size * (f64)(i % 100) / 100.0;
+        let side = i / 100 % 4;
+        geom_xy(g, x + (side == 0 ? t : (side == 1 ? size : (side == 2 ? size - t : 0.0))), y + (side == 0 ? 0.0 : (side == 1 ? t : (side == 2 ? size : size - t))));
+    }
+}
+
+// With so many points, side_rays builds its slabs.
+test "large_collection" {
+    let s = rel_scratch();
+    let a = geom_new();
+    geom_begin(a, G_COLLECTION);
+    for i in 0..100 {
+        let y: f64 = (f64)(i % 10);
+        let x: f64 = (f64)(i / 10) + 0.5 * (f64)(i % 2);
+        geom_begin(a, G_POLYGON);
+        geom_ring(a);
+        for k in 0..5 { geom_xy(a, k % 4 == 1 || k % 4 == 2 ? x + 1.25 : x, k % 4 >= 2 ? y + 1.25 : y); }
+        geom_end(a);
+    }
+    geom_end(a);
+    // No hole, a hole around all squares, and a hole that one square covers.
+    let want: const char*[3] = ["2FF1FF212", "FF2FF1212", "2121FF212"];
+    for i in 0..3 {
+        let b = geom_new();
+        geom_begin(b, G_POLYGON);
+        add_long_ring(b, -10.0, -10.0, 40.0);
+        if (i == 1) { add_long_ring(b, -1.0, -1.0, 16.0); }
+        if (i == 2) { add_long_ring(b, 5.1, 5.1, 0.5); }
+        geom_end(b);
+        assert(geom_done(a) && geom_done(b), "the shapes are complete");
+        assert(matrix_is(a, b, want[i], s), "squares that overlap");
+        geom_free(b);
+    }
+    geom_free(a);
+    rel_scratch_free(s);
+}

@@ -1,12 +1,12 @@
 // Arithmetic of the relate engine: orientation, segment intersection, ring direction and
-// ray crossing. Every result must have the same bits as in GEOS 3.15.1, so the order of the
-// floating-point operations matters and no operation may be fused or reordered.
+// ray crossing. Each filter gives a sign only if rounding cannot change it, and exact.zc gives the
+// others, so no operation may be fused or reordered.
 //
 // The algorithms come from the JTS Topology Suite: CGAlgorithmsDD, DD, RobustLineIntersector,
 // Orientation, RayCrossingCounter and Distance (Copyright (c) Martin Davis, Vivid Solutions
 // and others, used under the Eclipse Distribution License 1.0; see relate/LICENSE-JTS.txt).
-// Double-double numbers are not exact. An exact predicate (Shewchuk) would be more correct
-// and would give other results than GEOS on near-degenerate input.
+
+import "exact.zc"
 
 include <math.h>
 include <float.h>
@@ -112,7 +112,7 @@ fn dd_div(a: DD, b: DD) -> DD {
     return DD { hi: u, lo: (C - u) + c };
 }
 
-/// Side of `q` as seen along a->b, in double-double arithmetic.
+/// Side of `q` as seen along a->b, in double-double arithmetic. Only for a and b that are not finite, as in GEOS.
 @noinline
 fn orient_dd(a: Pt, b: Pt, q: Pt) -> int {
     let dx1 = dd_add(dd(b.x), dd(-a.x));
@@ -125,7 +125,43 @@ fn orient_dd(a: Pt, b: Pt, q: Pt) -> int {
     return 0;
 }
 
-/// 1 if q is left of a->b, -1 if it is right, 0 if the three are collinear. A NaN or
+/// a - b = d without rounding
+fn is_exact_diff(a: f64, b: f64, d: f64) -> bool {
+    let u: f64 = a - d;
+    let v: f64 = d + u;
+    return (a - v) + (u - b) == 0.0;
+}
+
+/// Whether the size of a product or a factor leaves room for the splits and the error term of dd_mul.
+fn is_moderate(v: f64) -> bool {
+    return fabs(v) > 1e-250 && fabs(v) < 1e250;
+}
+
+/// The sign of (b - a) x (d - c) for finite points, exactly.
+fn cross_sign(a: Pt, b: Pt, c: Pt, d: Pt) -> int {
+    let ux: f64 = b.x - a.x;
+    let uy: f64 = b.y - a.y;
+    let vx: f64 = d.x - c.x;
+    let vy: f64 = d.y - c.y;
+    let l: f64 = ux * vy;
+    let r: f64 = uy * vx;
+    let det: f64 = l - r;
+    if (is_moderate(det) && fabs(det) > (fabs(l) + fabs(r)) * 1e-15) { return det > 0.0 ? 1 : -1; }
+    // A difference of doubles is 0 only if they are equal.
+    let no_l = ux == 0.0 || vy == 0.0;
+    let no_r = uy == 0.0 || vx == 0.0;
+    if (no_l && no_r) { return 0; }
+    if (is_exact_diff(b.x, a.x, ux) && is_exact_diff(b.y, a.y, uy) && is_exact_diff(d.x, c.x, vx) && is_exact_diff(d.y, c.y, vy)
+        && is_moderate(l) && is_moderate(r) && is_moderate(ux) && is_moderate(uy) && is_moderate(vx) && is_moderate(vy)) {
+        let s = dd_mul(dd(ux), dd(vy));
+        let t = dd_mul(dd(uy), dd(vx));
+        if (s.hi != t.hi) { return s.hi > t.hi ? 1 : -1; }
+        return s.lo > t.lo ? 1 : (s.lo < t.lo ? -1 : 0);
+    }
+    return cross_sign_exact(a, b, c, d);
+}
+
+/// 1 if q is left of a->b, -1 if it is right, 0 if the three are collinear, without rounding. A NaN or
 /// infinite q is an error; a and b are not checked, as in GEOS.
 fn orient_sign(a: Pt, b: Pt, q: Pt) -> int {
     if (!isfinite(q.x) || !isfinite(q.y)) {
@@ -136,10 +172,12 @@ fn orient_sign(a: Pt, b: Pt, q: Pt) -> int {
     let l: f64 = (a.x - q.x) * (b.y - q.y);
     let r: f64 = (a.y - q.y) * (b.x - q.x);
     let det: f64 = l - r;
-    if (fabs(det) >= fabs(l + r) * 3.3306690621773724e-16) {
-        return det > 0.0 ? 1 : (det < 0.0 ? -1 : 0);
+    if (is_moderate(det) && fabs(det) >= fabs(l + r) * 3.3306690621773724e-16) { return det > 0.0 ? 1 : -1; }
+    if (!isfinite(a.x) || !isfinite(a.y) || !isfinite(b.x) || !isfinite(b.y)) {
+        if (fabs(det) >= fabs(l + r) * 3.3306690621773724e-16) { return det > 0.0 ? 1 : (det < 0.0 ? -1 : 0); }
+        return orient_dd(a, b, q);
     }
-    return orient_dd(a, b, q);
+    return cross_sign(q, a, q, b);
 }
 
 /// True if q is in the box of a and b.
@@ -198,9 +236,9 @@ fn nearest_end(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
     return best;
 }
 
-/// The rounded crossing point of two segments that cross in their interiors.
+/// The rounded crossing point of two lines, and the size of its divisor. NaN if the arithmetic finds none.
 @noinline
-fn crossing_point(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
+fn crossing_near(p1: Pt, p2: Pt, q1: Pt, q2: Pt, divisor: f64*) -> Pt {
     let px = dd_sub(dd(p1.y), dd(p2.y));
     let py = dd_sub(dd(p2.x), dd(p1.x));
     let pw = dd_sub(dd_mul(dd(p1.x), dd(p2.y)), dd_mul(dd(p2.x), dd(p1.y)));
@@ -210,13 +248,20 @@ fn crossing_point(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
     let x = dd_sub(dd_mul(py, qw), dd_mul(qy, pw));
     let y = dd_sub(dd_mul(qx, pw), dd_mul(px, qw));
     let w = dd_sub(dd_mul(px, qy), dd_mul(qx, py));
+    *divisor = fabs(w.hi);
     if (!(w.hi == 0.0 && w.lo == 0.0)) {
         let xw = dd_div(x, w);
         let yw = dd_div(y, w);
-        let c = Pt { x: xw.hi + xw.lo, y: yw.hi + yw.lo };
-        if (in_box(p1, p2, c) && in_box(q1, q2, c)) { return c; }
+        return Pt { x: xw.hi + xw.lo, y: yw.hi + yw.lo };
     }
-    return nearest_end(p1, p2, q1, q2);
+    return Pt { x: (f64)NAN, y: (f64)NAN };
+}
+
+/// The rounded crossing point of two segments that cross in their interiors. It is in the boxes of both.
+fn crossing_point(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Pt {
+    let w: f64 = 0.0;
+    let c = crossing_near(p1, p2, q1, q2, &w);
+    return in_box(p1, p2, c) && in_box(q1, q2, c) ? c : nearest_end(p1, p2, q1, q2);
 }
 
 struct Hit {
@@ -241,6 +286,13 @@ fn collinear_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
 }
 
 fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
+    let h = seg_meet(p1, p2, q1, q2);
+    if (h.proper) { h.a = crossing_point(p1, p2, q1, q2); }
+    return h;
+}
+
+/// seg_hit without the point of a proper crossing.
+fn seg_meet(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
     let none = Hit { n: 0, proper: false, a: p1, b: p1 };
     if (!boxes_meet(p1, p2, q1, q2)) { return none; }
     let pq1 = orient_sign(p1, p2, q1);
@@ -251,7 +303,7 @@ fn seg_hit(p1: Pt, p2: Pt, q1: Pt, q2: Pt) -> Hit {
     if (qp1 * qp2 > 0) { return none; }
     if (pq1 == 0 && pq2 == 0 && qp1 == 0 && qp2 == 0) { return collinear_hit(p1, p2, q1, q2); }
     if (pq1 != 0 && pq2 != 0 && qp1 != 0 && qp2 != 0) {
-        return Hit { n: 1, proper: true, a: crossing_point(p1, p2, q1, q2), b: p1 };
+        return Hit { n: 1, proper: true, a: p1, b: p1 };
     }
     // An end point is on the other segment. Equal end points come first: an orientation can
     // be zero for a point that is only very near.

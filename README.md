@@ -172,9 +172,9 @@ The version is 0.2.0, the first with a number. `zenc.json` has it. It adds the r
 
 ## Accuracy
 
-| Module | Test against GEOS 3.15.1 | Result |
+| Module | Test (against GEOS 3.15.1 if not stated) | Result |
 |---|---|---|
-| `relate/` | GEOS and JTS test files, and 98,000,000 random pairs | 0 mismatches |
+| `relate/` | GEOS and JTS test files, and random pairs, against exact arithmetic | 0 wrong answers ([`known.md`](tests/parity/known.md)) |
 | `overlay.zc` | 3,000 random pairs | All relations are the same. The largest relative area error is 3.2e-14 |
 | `overlay.zc` | 6,000 pairs of shapes on a grid | No wrong result. 2,428 pairs give an error |
 | `buffer.zc` | 35,643 buffers, outward and inward | The same number of rings and vertices. The largest relative area error is 3.5e-15 |
@@ -183,7 +183,7 @@ The version is 0.2.0, the first with a number. `zenc.json` has it. It adds the r
 
 *The test of the predicates. It compares each call in the two argument orders.*
 
-There is one planned difference. For some inputs, GEOS 3.15.1 stops the process ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)). For these inputs, `relate/` returns an error.
+`relate/` gives the exact answer for valid shapes with finite coordinates. GEOS 3.15.1 does not always do this: it is wrong for some collections and lines, for edges that almost touch, and for very large or very small coordinates. For these inputs the results are different on purpose.
 
 ## Limits
 

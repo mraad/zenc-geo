@@ -20,7 +20,7 @@ A program imports only the modules that it needs. The native modules do not use 
 | `relate/` | Two geometries of any 2D type | Ten predicates and the DE-9IM matrix | No |
 | `geos.zc` | GEOS geometries | All functions of the GEOS C API | Yes |
 
-`relate/` gives the same results as GEOS. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
+`relate/` gives the exact answer for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
 
 ## 2. Project layout
 
@@ -190,7 +190,25 @@ rel_batch(REL_INTERSECTS, as, bs, n, NULL, out, NULL, 8);
 rel_prepared_batch(REL_CONTAINS, p, bs, n, NULL, out, NULL, 8);
 ```
 
-The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its errors. The tests compare each call in both argument orders:
+For valid shapes with finite coordinates, the results are exact. GEOS 3.15.1 rounds the point where two edges cross, so it can be wrong. `relate` does not round there:
+
+- A fast test with normal numbers gives the sign of a determinant if the sign is sure. If not, `exact.zc` calculates it with large integers.
+- The point where two edges cross is not stored as a rounded point only. The program keeps the two edges, and compares such points exactly if they are near each other.
+- If coordinates are very large or very small, the program first multiplies both shapes by a power of 2. This does not round.
+
+The judge is `../blood-geo/parity/exact.py`. It uses fractions and the definition of the matrix, and no code of GEOS or of this project. The table gives the runs on 2026-12-29:
+
+| Test (`tests/parity/run.sh`) | Valid pairs | Wrong answers |
+|---|--:|--:|
+| `--exact-suite`: GEOS and JTS test files, and hand-written cases | 4,453 | 0 |
+| `--exact 40000 --seed 11`: random pairs | 26,334 | 0 |
+| `--exact 600 --seed 12 --big`: large random pairs | 404 | 0 |
+
+Invalid shapes, NaN and infinity have no exact answer. There the method is that of JTS.
+
+### The earlier comparison with GEOS
+
+Until version 0.2.0 the goal was the same result as GEOS, also where GEOS is wrong. The tests compared each call in both argument orders:
 
 <p align="center"><img src="images/parity.png" width="640" alt="Diagram: a pair of shapes goes to relate and to GEOS, and the results of each call are compared"></p>
 
@@ -205,7 +223,7 @@ The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its 
 
 The table is from the first complete version with prepared geometries. The changes after it have their own runs, also without a mismatch: 98,000,000 pairs for the vector instructions, 24,500,000 for the batch calls, 10,000,000 from a clean clone of the final code (seed 99), and 6,050,000 for the height-first step of the point-in-ring test. Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
 
-There is one planned difference, in 49,604 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
+These numbers are for the code before the exact arithmetic. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
 
 ### Check and repair
 
