@@ -227,11 +227,34 @@ fn star_inside(t: Star*, i: int, side: int) {
     dir_fill(&t.dirs[i], side, LOC_INTERIOR, LOC_INTERIOR, LOC_INTERIOR);
 }
 
+/// True if an earlier area of the same geometry covers the direction o->d, and no edge of that area has this direction.
+fn star_covered(t: Star*, side: int, o: Pt, d: Pt) -> bool {
+    let some = false;
+    for i in 0..t.n { some = some || t.dirs[i].loc[3 * side] == LOC_INTERIOR; }
+    if (!some) { return false; }
+    // The location left of the edge before o->d. The last edge is before the first one.
+    let left = -1;
+    for i in 0..t.n {
+        let e = &t.dirs[i];
+        let c = way_cmp(e.o, e.d, o, d);
+        if (c == 0 && e.dim[side] >= 0) { return false; }
+        if (c >= 0 && left >= 0) { break; }
+        if (e.loc[3 * side] >= 0) { left = e.loc[3 * side]; }
+        if (c >= 0) {
+            for k in i..t.n { if (t.dirs[k].loc[3 * side] >= 0) { left = t.dirs[k].loc[3 * side]; } }
+            break;
+        }
+    }
+    return left == LOC_INTERIOR;
+}
+
 /// Adds the edge to v0 of s and the edge to v1 of u, which is s or another section of the same polygon. The edges between them
 /// lie inside the area.
 fn star_section(t: Star*, s: Sec*, u: Sec*) {
     let side = s.side;
     let area = s.area;
+    let in0 = area && s.has0 && star_covered(t, side, sec_from0(s), s.v0);
+    let in1 = area && u.has1 && star_covered(t, side, sec_from1(u), u.v1);
     let a = star_edge(t, side, s.has0, sec_from0(s), s.v0, area, false);
     let b = star_edge(t, side, u.has1, sec_from1(u), u.v1, area, true);
     if (!area) { return; }
@@ -247,9 +270,9 @@ fn star_section(t: Star*, s: Sec*, u: Sec*) {
         i = (i + 1) % t.n;
     }
     let prev = (a + t.n - 1) % t.n;
-    if (t.dirs[prev].loc[3 * side] == LOC_INTERIOR) { star_inside(t, a, side); }
+    if (in0 || t.dirs[prev].loc[3 * side] == LOC_INTERIOR) { star_inside(t, a, side); }
     let next = (b + 1) % t.n;
-    if (t.dirs[next].loc[3 * side + 2] == LOC_INTERIOR) { star_inside(t, b, side); }
+    if (in1 || t.dirs[next].loc[3 * side + 2] == LOC_INTERIOR) { star_inside(t, b, side); }
 }
 
 fn corner_less(a: const void*, b: const void*) -> bool {
