@@ -44,6 +44,13 @@ fn batch_worker(arg: void*) -> void* {
     while (from < b.n) {
         let to = from + b.block < b.n ? from + b.block : b.n;
         for i in from..to {
+            // The geometries can lie anywhere in memory. First ask for one, and later for its parts.
+            if (i + 16 < to) { __builtin_prefetch((void*)b.bs[i + 16]); }
+            if (i + 8 < to) {
+                __builtin_prefetch((void*)b.bs[i + 8].elems);
+                __builtin_prefetch((void*)b.bs[i + 8].xs);
+                __builtin_prefetch((void*)b.bs[i + 8].ys);
+            }
             let r: int = 0;
             if (b.prep != NULL) { r = rel_prepared_op(b.op, b.prep, b.bs[i], b.pattern, s); }
             else { r = rel_op(b.op, b.as[i], b.bs[i], b.pattern, s); }

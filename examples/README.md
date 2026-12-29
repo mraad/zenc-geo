@@ -268,6 +268,18 @@ Time zone data, commit `2b23e31a` of `zc`, GEOS 3.15.1, on the Mac (2026-12-20):
 | 1,000,000 (each 5th point) | 343,180 | 656,820 | 0 | **0** | **0** | 361 |
 | 20,000 vertices of the polygons | 20,000 | 0 | 4,673 | **0** | No label | 126 |
 
+These times are from before the faster index. All 5,000,000 points, on the DGX Spark (Cortex-X925 cores, Linux, gcc 16.2, 2026-12-29), in ms:
+
+| | 1 thread | 10 threads | 20 threads |
+|---|--:|--:|--:|
+| zenc-geo | 792 | 664 | 693 |
+| zenc-geo 0.3.0, with the index of GEOS | 1,638 | 1,144 | 1,166 |
+| GEOS, prepared, a geometry for each point | 1,426 | 912 | 912 |
+| GEOS, prepared, coordinates (`GEOSPreparedIntersectsXY`) | 1,146 | 863 | 904 |
+
+All four give the same zones. For these times, GEOS has a program with the same method: an index of the points, and a prepared zone. The number of threads is an
+argument there. These are the medians of 5 runs, or of 3 runs for 1 thread of GEOS and of 0.3.0.
+
 - Most points are in an ocean, and the polygons cover only land.
 - The third row is the most difficult case: each point is exactly on a boundary. 4,673 of them are on the boundary of more than one polygon.
 - The time includes the two indexes and all comparisons, but not the time to read the files. It is from one run, or the median of three runs for 10,000 points. Other programs used the Mac at the same time.
@@ -276,7 +288,7 @@ Time zone data, commit `2b23e31a` of `zc`, GEOS 3.15.1, on the Mac (2026-12-20):
 ### How it works
 
 1. `geom_from_wkb` (`relate/wkb.zc`) makes a `Geom` from the bytes. `geom_done` is false if the bytes are not valid, and `g.err` tells why.
-2. `tree_push` and `tree_build` (`relate/index.zc`) make an index of the points. For each zone, the index gives the points in its box. Most zones have none.
+2. `tree_push` and `tree_build_search` (`relate/index.zc`) make an index of the points. For each zone, the index gives the points in its box. Most zones have none.
 3. `rel_prepare` makes an index of the edges of the zone.
 4. `rel_prepared_batch` compares the zone with these points, on 8 threads at most.
 
