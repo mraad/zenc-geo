@@ -135,7 +135,7 @@ To run the tests and the benchmarks, install GEOS or use the Docker image. [`doc
 
 ## Version
 
-The version is 0.2.0, the first with a number. `zenc.json` has it. It adds the range check, the validity and the repair in `relate/`.
+The version is 0.3.0. `zenc.json` has it. Its answers in `relate/` are exact, where 0.2.0 copied the wrong answers of GEOS.
 
 ## Use a module
 
