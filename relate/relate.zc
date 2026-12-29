@@ -95,8 +95,6 @@ fn raise_dims(s: Scratch*) {
         if (g.dim_real < 0) { continue; }
         let is_a = side == 0;
         if (g.dim == 1) {
-            // GEOS stops here if the only line is empty (known.md, decision 1).
-            if (!g.has_l) { g_rel_fail = true; return; }
             if (side_has_boundary(g)) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 0); }
         }
         if (g.dim == 2) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
@@ -164,39 +162,41 @@ fn points_on_other(s: Scratch*, is_a: bool) -> bool {
         if (me.dim_real > 0 && side_locate(me, q, false, -1).dim != 0) { continue; }
         let t = side_locate(other, q, false, -1);
         raise_cell(s, is_a, LOC_INTERIOR, t.loc, 0);
-        if (other.dim_real >= 0 && t.dim == 2) {
+        // Around the point, the area of the other geometry has nothing of this one.
+        if (t.dim == 2 && t.loc != LOC_EXTERIOR) {
             raise_cell(s, is_a, LOC_EXTERIOR, LOC_INTERIOR, 2);
-            raise_cell(s, is_a, LOC_EXTERIOR, LOC_BOUNDARY, 1);
+            if (t.loc == LOC_BOUNDARY) { raise_cell(s, is_a, LOC_EXTERIOR, LOC_BOUNDARY, 1); }
         }
         if (s.p.known >= 0) { return true; }
     }
     return false;
 }
 
-/// One line end against the other geometry. True if it lies outside.
+/// One line end against the other geometry. True if it lies outside and tells all that a line outside can tell.
 fn line_end(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool {
     let end = side_locate_end(me, q);
     if (end.dim != 1) { return false; }
     let t = side_locate(other, q, false, -1);
     raise_cell(s, is_a, end.loc, t.loc, 0);
     if (other.dim_real >= 0) {
-        if (t.dim == 1 && t.loc == LOC_EXTERIOR) { raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 1); }
+        // Next to its end, the line leaves a point of the other geometry.
+        if (t.dim < 2 && (t.dim == 0 || t.loc == LOC_EXTERIOR)) { raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 1); }
         if (t.dim == 2 && t.loc != LOC_BOUNDARY) {
             raise_cell(s, is_a, LOC_INTERIOR, t.loc, 1);
             raise_cell(s, is_a, LOC_EXTERIOR, t.loc, 2);
         }
     }
-    return t.loc == LOC_EXTERIOR;
+    return t.loc == LOC_EXTERIOR && end.loc == LOC_BOUNDARY;
 }
 
-/// The first vertex of a ring against the other geometry. True if it lies outside.
+/// A vertex of a ring against the other geometry. True if it lies outside and tells all that a ring outside can tell.
 fn ring_vertex(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool {
     let at = side_locate(me, q, true, -1).loc;
     let t = side_locate(other, q, false, -1);
     if (t.loc == LOC_EXTERIOR) {
         raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2);
         if (at == LOC_BOUNDARY) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
-        return true;
+        return at == LOC_BOUNDARY;
     }
     if (t.dim == 0) {
         raise_cell(s, is_a, at, LOC_INTERIOR, 0);
@@ -204,7 +204,7 @@ fn ring_vertex(s: Scratch*, is_a: bool, me: Side*, other: Side*, q: Pt) -> bool 
         if (at == LOC_BOUNDARY) { raise_cell(s, is_a, LOC_BOUNDARY, LOC_EXTERIOR, 1); }
     } else if (t.dim == 1) {
         raise_cell(s, is_a, at, t.loc, 0);
-        if (at == LOC_INTERIOR) { raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2); }
+        raise_cell(s, is_a, LOC_INTERIOR, LOC_EXTERIOR, 2);
     } else if (t.loc == LOC_INTERIOR) {
         raise_cell(s, is_a, LOC_INTERIOR, LOC_INTERIOR, 2);
         if (at == LOC_BOUNDARY) {

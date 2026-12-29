@@ -9,7 +9,7 @@ import "nanset.zc"
 
 struct Side {
     g: Geom*;
-    dim: int;          // the dimension of the type; an empty member counts
+    dim: int;          // the highest dimension of a member that is not empty; -1 if all are
     dim_real: int;     // -1 if empty; lines without length count as points
     has_p: bool;       // a member of this dimension that is not empty
     has_l: bool;
@@ -104,17 +104,18 @@ fn side_init(s: Side*, g: Geom*, finite: bool) {
     let has_length = false;
     for i in 0..g.nelems {
         let e = &g.elems[i];
+        if (e.empty) { continue; }
         let d = -1;
-        if (e.kind == G_POINT || e.kind == G_MULTIPOINT) { d = 0; s.has_p = s.has_p || !e.empty; }
+        if (e.kind == G_POINT || e.kind == G_MULTIPOINT) { d = 0; s.has_p = true; }
         else if (is_line(e.kind) || e.kind == G_MULTILINE) {
             d = 1;
-            s.has_l = s.has_l || !e.empty;
+            s.has_l = true;
             if (is_line(e.kind) && !has_length && !zero_length(g, e)) { has_length = true; }
         }
         else if (e.kind != G_COLLECTION) { 
             d = 2;
-            s.has_a = s.has_a || !e.empty;
-            if (!e.empty && is_polygonal(g, i)) { s.npoly += 1; }
+            s.has_a = true;
+            if (is_polygonal(g, i)) { s.npoly += 1; }
         }
         if (d > s.dim) { s.dim = d; }
     }
