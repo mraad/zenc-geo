@@ -244,3 +244,47 @@ fn geom_done(g: Geom*) -> bool {
     if (g.open >= 0 || g.nelems == 0) { geom_fail(g, "the geometry is not complete"); }
     return g.err == NULL;
 }
+
+/// The lowest and the highest power of 2 of the coordinates that are not 0.
+fn geom_powers(g: Geom*, lo: int*, hi: int*) {
+    for i in 0..2 * g.npts {
+        let v: f64 = i < g.npts ? g.xs[i] : g.ys[i - g.npts];
+        if (v == 0.0) { continue; }
+        let e: int = ilogb(v);
+        if (e < *lo) { *lo = e; }
+        if (e > *hi) { *hi = e; }
+    }
+}
+
+fn box_scaled(b: Rect, k: int) -> Rect {
+    return Rect { x0: ldexp(b.x0, k), y0: ldexp(b.y0, k), x1: ldexp(b.x1, k), y1: ldexp(b.y1, k) };
+}
+
+/// A copy of g with all coordinates times 2^k.
+fn geom_scaled(g: Geom*, k: int) -> Geom* {
+    let r = geom_new();
+    *r = *g;
+    let n = g.npts * sizeof(f64);
+    r.xs = (f64*)geom_grow(NULL, n + 1);
+    r.ys = (f64*)geom_grow(NULL, n + 1);
+    r.rings = (Ring*)geom_grow(NULL, (usize)g.nrings * sizeof(Ring) + 1);
+    r.elems = (Elem*)geom_grow(NULL, (usize)g.nelems * sizeof(Elem) + 1);
+    r.cpts = g.npts;
+    r.crings = g.nrings;
+    r.celems = g.nelems;
+    r.tame = true;
+    for i in 0..g.npts {
+        r.xs[i] = ldexp(g.xs[i], k);
+        r.ys[i] = ldexp(g.ys[i], k);
+        r.tame = r.tame && is_tame(r.xs[i]) && is_tame(r.ys[i]);
+    }
+    for i in 0..g.nrings {
+        r.rings[i] = g.rings[i];
+        r.rings[i].box = box_scaled(g.rings[i].box, k);
+    }
+    for i in 0..g.nelems {
+        r.elems[i] = g.elems[i];
+        r.elems[i].box = box_scaled(g.elems[i].box, k);
+    }
+    return r;
+}

@@ -204,18 +204,15 @@ fn ratio_set(r: Ratio*, s: Spot*, unit: int) {
     let t: Big;
     let u: Big;
     let v: Big;
-    let m: Big;
     big_cross(&r.w, s.a, s.b, s.c, s.d, unit);
     big_cross(&t, s.a, s.c, s.c, s.d, unit);
     if (r.w.neg) { r.w.neg = false; t.neg = t.n > 0 && !t.neg; }
     big_set(&u, s.a.x, unit);
     big_diff(&v, s.a.x, s.b.x, unit);
-    big_det(&m, &u, &r.w, &t, &v);
-    r.x = m;
+    big_det(&r.x, &u, &r.w, &t, &v);
     big_set(&u, s.a.y, unit);
     big_diff(&v, s.a.y, s.b.y, unit);
-    big_det(&m, &u, &r.w, &t, &v);
-    r.y = m;
+    big_det(&r.y, &u, &r.w, &t, &v);
 }
 
 /// The order by x and then y.
@@ -259,6 +256,20 @@ fn spot_side_exact(a: Pt, b: Pt, s: Spot*) -> int {
     return big_sign(&r);
 }
 
+/// The order by y of two points with the same x. 0 if it is not sure.
+fn spot_cmp_far_y(s: Spot*, t: Spot*) -> int {
+    let gap: f64 = s.p.y - t.p.y;
+    if (fabs(gap) > s.e.y + t.e.y) { return gap < 0.0 ? -1 : 1; }
+    return 0;
+}
+
+/// The order of two crossings on the segment ab, if y gives it. 0 if it is not sure.
+fn spot_cmp_along(s: Spot*, t: Spot*, a: Pt, b: Pt) -> int {
+    if (!(pt_eq(a, t.a) && pt_eq(b, t.b)) && !(pt_eq(a, t.c) && pt_eq(b, t.d))) { return 0; }
+    let c = spot_cmp_far_y(s, t);
+    return a.x == b.x || (a.x < b.x) == (a.y < b.y) ? c : -c;
+}
+
 /// The order of two points by x and then y.
 fn spot_cmp(s: Spot*, t: Spot*) -> int {
     if (!s.cross && !t.cross) {
@@ -267,7 +278,14 @@ fn spot_cmp(s: Spot*, t: Spot*) -> int {
     }
     let gap: f64 = s.p.x - t.p.x;
     if (fabs(gap) > s.e.x + t.e.x) { return gap < 0.0 ? -1 : 1; }
+    if (s.e.x + t.e.x == 0.0) {
+        let c = spot_cmp_far_y(s, t);
+        if (c != 0) { return c; }
+    }
     if (s.cross && t.cross) {
+        let c = spot_cmp_along(s, t, s.a, s.b);
+        if (c == 0) { c = spot_cmp_along(s, t, s.c, s.d); }
+        if (c != 0) { return c; }
         let same = pt_eq(s.a, t.a) && pt_eq(s.b, t.b) && pt_eq(s.c, t.c) && pt_eq(s.d, t.d);
         if (same || (pt_eq(s.a, t.c) && pt_eq(s.b, t.d) && pt_eq(s.c, t.a) && pt_eq(s.d, t.b))) { return 0; }
     }
@@ -343,8 +361,12 @@ fn spot_crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Spot {
     let pw: f64 = fabs(a.x * b.y) + fabs(b.x * a.y);
     let qw: f64 = fabs(c.x * d.y) + fabs(d.x * c.y);
     let k: f64 = 1e-26 / w;
-    let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 1e-15 * fabs(s.p.x);
-    let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 1e-15 * fabs(s.p.y);
+    let tiny: f64 = 1e-280 * (1.0 + fabs(px) + fabs(py) + fabs(qx) + fabs(qy)) / w;     // underflow
+    let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 1e-15 * fabs(s.p.x) + tiny;
+    let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 1e-15 * fabs(s.p.y) + tiny;
     if (ex < 1e200 && ey < 1e200) { s.e = Pt { x: ex, y: ey }; }
+    // A vertical or horizontal segment gives one coordinate without an error.
+    if (a.x == b.x || c.x == d.x) { s.p.x = a.x == b.x ? a.x : c.x; s.e.x = 0.0; }
+    if (a.y == b.y || c.y == d.y) { s.p.y = a.y == b.y ? a.y : c.y; s.e.y = 0.0; }
     return s;
 }

@@ -707,7 +707,21 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*, prep: Prepared*) -> int {
 fn rel_op(op: int, a: Geom*, b: Geom*, pattern: const char*, s: Scratch*) -> int {
     g_rel_fail = false;
     if (!pred_init(&s.p, op, pattern)) { return REL_ERROR; }
-    return rel_run(s, a, b, NULL);
+    if ((a.tame && b.tame) || !a.finite || !b.finite) { return rel_run(s, a, b, NULL); }
+    // Extreme coordinates need the slow exact arithmetic. A power of 2 can move them to the usual range without rounding.
+    let lo: int = 2000;
+    let hi: int = -2000;
+    geom_powers(a, &lo, &hi);
+    geom_powers(b, &lo, &hi);
+    // The largest number becomes about 2^150. The smallest one must stay a normal number.
+    let k = 150 - hi;
+    if (lo + k < -1021) { return rel_run(s, a, b, NULL); }
+    let x = geom_scaled(a, k);
+    let y = geom_scaled(b, k);
+    let r = rel_run(s, x, y, NULL);
+    geom_free(x);
+    geom_free(y);
+    return r;
 }
 
 /// Geometry A with an index of its edges. It is read-only: threads can share it. The
