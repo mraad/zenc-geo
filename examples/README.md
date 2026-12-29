@@ -10,7 +10,7 @@ Six small programs show how to use zenc-geo. The shapes are simple, so you can c
 | Know how two geometries relate | [`predicates.zc`](predicates.zc) | `relate/relate.zc` |
 | Compare one geometry with many | [`geofence.zc`](geofence.zc) | `relate/batch.zc` |
 | Use GEOS, for shapes that the native code does not accept | [`geos_wkt.zc`](geos_wkt.zc) | `geos.zc` |
-| Find the polygon of each point, for many polygons and points | [`pip/pip.zc`](pip/pip.zc) | `relate/batch.zc`, `relate/wkb.zc` |
+| Find the polygon of each point, for many polygons and points | [`pip/pip.zc`](pip/pip.zc) | `relate/pairs.zc`, `relate/wkb.zc` |
 
 ## Run
 
@@ -272,13 +272,13 @@ These times are from before the faster index. All 5,000,000 points, on the DGX S
 
 | | 1 thread | 10 threads | 20 threads |
 |---|--:|--:|--:|
-| zenc-geo | 792 | 664 | 693 |
+| zenc-geo, `rel_join` | 770 | 190 | 170 to 180 |
+| zenc-geo, one zone at a time, `rel_prepared_batch` | 792 | 664 | 693 |
 | zenc-geo 0.3.0, with the index of GEOS | 1,638 | 1,144 | 1,166 |
-| GEOS, prepared, a geometry for each point | 1,426 | 912 | 912 |
-| GEOS, prepared, coordinates (`GEOSPreparedIntersectsXY`) | 1,146 | 863 | 904 |
+| GEOS, the method of `rel_join`, coordinates | 1,162 | 725 | 721 |
+| GEOS, one zone at a time, coordinates | 1,146 | 863 | 904 |
 
-All four give the same zones. For these times, GEOS has a program with the same method: an index of the points, and a prepared zone. The number of threads is an
-argument there. These are the medians of 5 runs, or of 3 runs for 1 thread of GEOS and of 0.3.0.
+All of them give the same zones. "Coordinates" is `GEOSPreparedIntersectsXY`, the fastest call of GEOS for points. GEOS makes its index on one thread, and this takes about 670 ms. The search and the comparisons take about 50 ms on 10 threads in both: the difference is the index. The number of threads is an argument in these programs, and the times are the medians of 3 to 7 runs.
 
 - Most points are in an ocean, and the polygons cover only land.
 - The third row is the most difficult case: each point is exactly on a boundary. 4,673 of them are on the boundary of more than one polygon.
@@ -288,16 +288,16 @@ argument there. These are the medians of 5 runs, or of 3 runs for 1 thread of GE
 ### How it works
 
 1. `geom_from_wkb` (`relate/wkb.zc`) makes a `Geom` from the bytes. `geom_done` is false if the bytes are not valid, and `g.err` tells why.
-2. `tree_push` and `tree_build_search` (`relate/index.zc`) make an index of the points. For each zone, the index gives the points in its box. Most zones have none.
-3. `rel_prepare` makes an index of the edges of the zone.
-4. `rel_prepared_batch` compares the zone with these points, on 8 threads at most.
+2. `rel_join` (`relate/pairs.zc`) gives the pairs of a zone and a point in it. It makes an index of the points, and an index of the edges of each zone.
 
 ```zc
-let zone = rel_prepare(zones.rows[z].g);
-rel_prepared_batch(REL_INTERSECTS, zone, near, n, NULL, out, NULL, 8);
-rel_prepared_free(zone);
+let r = rel_join(REL_INTERSECTS, zones, nzones, points, npoints, 8);
+for i in 0..r.n { printf("zone %zu, point %zu\n", r.pairs[i].a, r.pairs[i].b); }
+pairs_free(r);
 ```
 
+- **The threads take the zones one by one.** The points of a very large zone are divided over all threads: here, one zone has more than a quarter of the points in a zone.
+- **`r.errors` is the number of pairs without an answer.** Only NaN or infinity in a geometry can cause this.
 - **Use `REL_INTERSECTS` if a point on the boundary must count.** `REL_CONTAINS` does not count it. With `REL_CONTAINS`, the 20,000 vertices are in no zone.
 - **The coordinates are on a plane.** An edge is a straight line in degrees, as in GEOS. If a polygon crosses longitude 180, cut it there first. The time zone polygons are already cut.
 

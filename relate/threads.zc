@@ -1,0 +1,46 @@
+// One loop on several threads.
+
+include <pthread.h>
+
+/// One step of the loop: the data, the number of the step, and the number of the thread.
+alias ParStep = fn*(void*, usize, usize);
+
+struct ParLoop {
+    step: ParStep;
+    data: void*;
+    count: usize;
+    next: usize;     // atomic: the first step that no thread has
+}
+
+struct ParThread {
+    work: ParLoop*;
+    k: usize;
+    thread: pthread_t;
+    started: bool;
+}
+
+fn par_worker(arg: void*) -> void* {
+    let me = (ParThread*)arg;
+    let l = me.work;
+    while (true) {
+        let i: usize = (usize)__atomic_fetch_add(&l.next, 1, 0);
+        if (i >= l.count) { return NULL; }
+        l.step(l.data, i, me.k);
+    }
+    return NULL;
+}
+
+/// Runs step(data, i, k) for each i below count. The next free thread k takes the next i, and this thread is one of them.
+fn par_for(threads: usize, count: usize, step: ParStep, data: void*) {
+    let l = ParLoop { step: step, data: data, count: count, next: 0 };
+    let n = threads < count ? threads : count;
+    if (n < 1) { n = 1; }
+    let all = (ParThread*)calloc(n, sizeof(ParThread));
+    if (all == NULL) { abort(); }
+    for k in 0..n { all[k].work = &l; all[k].k = (usize)k; }
+    // If a thread does not start, the others do its part.
+    for k in 1..n { all[k].started = pthread_create(&all[k].thread, NULL, par_worker, (void*)&all[k]) == 0; }
+    par_worker((void*)&all[0]);
+    for k in 1..n { if (all[k].started) { pthread_join(all[k].thread, NULL); } }
+    free(all);
+}
