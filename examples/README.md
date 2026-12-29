@@ -139,6 +139,7 @@ path: 1F20F1102 crosses
 plot: FF2F11212 touches
 plot: next to the park
 open ring: a ring is not closed
+bow tie: valid 0, repaired: valid 1, 2 polygons
 ```
 
 The 9 characters are the DE-9IM matrix. Read them as three rows: the interior, boundary and exterior of the park. The columns are the same parts of the other geometry. Each character is the dimension of the common part: `0` for points, `1` for lines, `2` for an area, and `F` for nothing.

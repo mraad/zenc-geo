@@ -20,7 +20,7 @@ I have always loved C and, for many years, skipped C++. When Java arrived, it tr
 
 *Time of the native programs, divided by the GEOS time. A value below 1× is faster than GEOS. Intel Xeon 8559C, 100,000 polygons with 64 vertices, one thread.*
 
-**Contents:** [A personal note](#a-personal-note) · [What it does](#what-it-does) · [Results](#results) · [Start](#start) · [Use a module](#use-a-module) · [Accuracy](#accuracy) · [Limits](#limits) · [Documentation](#documentation) · [License](#license)
+**Contents:** [A personal note](#a-personal-note) · [What it does](#what-it-does) · [Results](#results) · [Start](#start) · [Version](#version) · [Use a module](#use-a-module) · [Accuracy](#accuracy) · [Limits](#limits) · [Documentation](#documentation) · [License](#license)
 
 ## What it does
 
@@ -128,9 +128,14 @@ You need `git`, `make` and a C compiler (gcc or clang), on macOS or Linux. The f
    plot: FF2F11212 touches
    plot: next to the park
    open ring: a ring is not closed
+   bow tie: valid 0, repaired: valid 1, 2 polygons
    ```
 
 To run the tests and the benchmarks, install GEOS or use the Docker image. [`docs/setup.md`](docs/setup.md) has the procedures.
+
+## Version
+
+The version is 0.2.0, the first with a number. `zenc.json` has it. It adds the range check, the validity and the repair in `relate/`.
 
 ## Use a module
 

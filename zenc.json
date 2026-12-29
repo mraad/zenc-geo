@@ -1,1 +1,1 @@
-{"c_types": ["GEOSContextHandle_t", "GEOSGeometry", "GEOSPreparedGeometry", "FILE", "GEOSSTRtree", "pthread_t"]}
+{"version": "0.2.0", "c_types": ["GEOSContextHandle_t", "GEOSGeometry", "GEOSPreparedGeometry", "FILE", "GEOSSTRtree", "pthread_t"]}
