@@ -27,6 +27,7 @@ struct Side {
     pset: PtSet;
     eset: PtSet;
     ix: Edges*;        // the edges with their tree if the geometry is prepared, or else NULL
+    rays: Edges*;      // the edges by height (slabs) if many points are to be located, or else NULL
     tmp: Local*;
 }
 
@@ -94,6 +95,7 @@ fn zero_length(g: Geom*, e: Elem*) -> bool {
 fn side_init(s: Side*, g: Geom*, finite: bool) {
     s.finite = finite;
     s.g = g;
+    s.rays = NULL;
     s.dim = -1;
     s.has_p = false;
     s.has_l = false;
@@ -338,6 +340,7 @@ fn spot_near(q: Spot*, b: Rect) -> bool {
 /// locate_on_polygons for a crossing.
 fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
     let on_edge = 0;
+    let marks: u8* = s.rays != NULL ? cast_ray(s, q) : NULL;
     for i in 0..s.g.nelems {
         let top = &s.g.elems[i];
         if (top.empty || !is_polygonal(s.g, i)) { continue; }
@@ -350,7 +353,9 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
             for r in e.ring0..e.ring0 + e.nrings {
                 let ring = s.g.rings[r];
                 let odd = 0;
-                if (spot_near(q, ring.box)) {
+                if (marks != NULL) {
+                    odd = (marks[r] & MARK_ON) != 0 ? -1 : (int)(marks[r] & MARK_ODD);
+                } else if (spot_near(q, ring.box)) {
                     for j in ring.first + 1..ring.first + ring.n {
                         let c = spot_ray(q, geom_pt(s.g, j - 1), geom_pt(s.g, j));
                         if (c < 0) { odd = -1; break; }
@@ -361,9 +366,11 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
                 if ((odd == 1) == (r > e.ring0)) { at = LOC_EXTERIOR; break; }
             }
         }
-        if (at == LOC_INTERIOR) { return LOC_INTERIOR; }
+        if (at == LOC_INTERIOR) { on_edge = -1; break; }
         if (at == LOC_BOUNDARY) { on_edge += 1; }
     }
+    if (marks != NULL) { clear_marks(s); }
+    if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
     return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s, q);
 }
@@ -373,7 +380,8 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
 fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
     let on_edge = 0;
     let marks: u8* = NULL;
-    if (s.ix != NULL && box_has(s.g.elems[0].box, q.x, q.y)) { marks = cast_ray(s, q); }
+    let at = spot_of(q);
+    if (s.rays != NULL && box_has(s.g.elems[0].box, q.x, q.y)) { marks = cast_ray(s, &at); }
     for i in 0..s.g.nelems {
         if (s.g.elems[i].empty || !is_polygonal(s.g, i)) { continue; }
         let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q, marks);
@@ -384,7 +392,6 @@ fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
     if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
     if (on_edge == 1) { return LOC_BOUNDARY; }
-    let at = spot_of(q);
     return locate_on_shared_edges(s, &at);
 }
 

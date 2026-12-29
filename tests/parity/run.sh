@@ -66,6 +66,15 @@ x, y = (memoryview(open(f, "rb").read()).cast("I") for f in sys.argv[1:])
 bad = [i for i in range(max(len(x), len(y))) if x[i] != 2 and x[i] != y[i]]
 sys.exit(f"validity: wrong for shapes {bad[:9]}" if bad else 0)'
 	python3 -I tests/parity/signs.py "$D/run" 20000 "$seed"
+	# The judge itself has to find changed answers.
+	printf '#!/bin/sh\n%s "$@" | LC_ALL=C tr "\\000\\001" "\\001\\000"\n' "$PWD/$D/run" > "$D/planted"
+	chmod +x "$D/planted"
+	"$D/run" gen 100 "$seed" 0 > "$D/planted.cases"
+	python3 -I "$JUDGE" judge "$D/planted.cases" "$D/planted" > "$D/planted.out" 2>&1 || true
+	grep -q ': wrong in [1-9]' "$D/planted.out" || { echo "exact: planted errors were not found"; exit 1; }
+	python3 -I "$JUDGE" valid "$D/planted.cases" > "$D/planted.v1"
+	"$D/planted" valid < "$D/planted.cases" > "$D/planted.v2"
+	! python3 -I -c "$same" "$D/planted.v1" "$D/planted.v2" 2> /dev/null || { echo "exact: planted validity errors were not found"; exit 1; }
 	one() {
 		local f=$D/$1 left=$((n - $1 * block))
 		[ "$left" -lt "$block" ] || left=$block

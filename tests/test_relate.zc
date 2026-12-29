@@ -300,3 +300,44 @@ test "exact_answers" {
     for i in 0..5 { geom_free(all[i]); }
     rel_scratch_free(s);
 }
+
+/// A square ring with 100 points on each side.
+fn add_long_ring(g: Geom*, x: f64, y: f64, size: f64) {
+    geom_ring(g);
+    for i in 0..401 {
+        let t: f64 = size * (f64)(i % 100) / 100.0;
+        let side = i / 100 % 4;
+        geom_xy(g, x + (side == 0 ? t : (side == 1 ? size : (side == 2 ? size - t : 0.0))), y + (side == 0 ? 0.0 : (side == 1 ? t : (side == 2 ? size : size - t))));
+    }
+}
+
+// With so many points, side_rays builds its slabs.
+test "large_collection" {
+    let s = rel_scratch();
+    let a = geom_new();
+    geom_begin(a, G_COLLECTION);
+    for i in 0..100 {
+        let y: f64 = (f64)(i % 10);
+        let x: f64 = (f64)(i / 10) + 0.5 * (f64)(i % 2);
+        geom_begin(a, G_POLYGON);
+        geom_ring(a);
+        for k in 0..5 { geom_xy(a, k % 4 == 1 || k % 4 == 2 ? x + 1.25 : x, k % 4 >= 2 ? y + 1.25 : y); }
+        geom_end(a);
+    }
+    geom_end(a);
+    // No hole, a hole around all squares, and a hole that one square covers.
+    let want: const char*[3] = ["2FF1FF212", "FF2FF1212", "2121FF212"];
+    for i in 0..3 {
+        let b = geom_new();
+        geom_begin(b, G_POLYGON);
+        add_long_ring(b, -10.0, -10.0, 40.0);
+        if (i == 1) { add_long_ring(b, -1.0, -1.0, 16.0); }
+        if (i == 2) { add_long_ring(b, 5.1, 5.1, 0.5); }
+        geom_end(b);
+        assert(geom_done(a) && geom_done(b), "the shapes are complete");
+        assert(matrix_is(a, b, want[i], s), "squares that overlap");
+        geom_free(b);
+    }
+    geom_free(a);
+    rel_scratch_free(s);
+}

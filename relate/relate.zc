@@ -29,6 +29,8 @@ struct Scratch {
     local: Local;
     edges_a: Edges;
     edges_b: Edges;
+    rays_a: Edges;   // for side_rays
+    rays_b: Edges;
     box: Rect;       // where the boxes of A and B meet: GEOS ignores all edges outside
     both: Tree;      // over the chains of A, then those of B, in the order of GEOS
     secs: Sec*;      // the sections of all nodes
@@ -56,6 +58,8 @@ fn rel_scratch_free(s: Scratch*) {
     local_free(&s.local);
     edges_free(&s.edges_a);
     edges_free(&s.edges_b);
+    edges_free(&s.rays_a);
+    edges_free(&s.rays_b);
     tree_free(&s.both);
     free(s.secs);
     free(s.keys);
@@ -199,6 +203,16 @@ fn is_union(s: Side*) -> bool {
     return s.npoly > 1 && s.finite;
 }
 
+/// Prepares `other` for the many points that union_vertices and lone_crossing locate in it. For a few points it takes longer.
+fn side_rays(s: Scratch*, me: Side*, other: Side*, e: Edges*) {
+    if (!is_union(me) || !other.has_a || other.rays != NULL || !pred_self_noding(&s.p)) { return; }
+    if (me.g.npts < 200 || other.g.npts < 64 || !other.g.tame || !box_meets(me.g.elems[0].box, other.g.elems[0].box)) { return; }
+    let inf: f64 = (f64)INFINITY;
+    edges_add(e, other, 0, Rect { x0: -inf, y0: -inf, x1: inf, y1: inf });
+    edges_slabs(e);
+    other.rays = e;
+}
+
 /// The cells from a boundary point of an area that lies inside an area of the other geometry, or outside it.
 fn boundary_in(s: Scratch*, is_a: bool, loc: int) {
     raise_cell(s, is_a, LOC_INTERIOR, loc, 2);
@@ -305,7 +319,7 @@ fn vertices_on_other(s: Scratch*, is_a: bool) {
                     if (s.p.known >= 0) { return; }
                 }
             }
-            if (pass == 1 && is_union(me) && union_vertices(s, is_a, me, other, i)) { return; }
+            if (pass == 1 && is_union(me) && pred_self_noding(&s.p) && union_vertices(s, is_a, me, other, i)) { return; }
         }
     }
 }
@@ -710,6 +724,8 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*, prep: Prepared*) -> int {
     if (da == 0 && db == 0) {
         points_on_points(s);
     } else {
+        side_rays(s, s.a, s.b, &s.rays_b);
+        side_rays(s, s.b, s.a, &s.rays_a);
         vertices_on_other(s, false);
         if (p.known < 0) { vertices_on_other(s, true); }
         if (p.known < 0 && (s.a.has_l || s.a.has_a) && (s.b.has_l || s.b.has_a)) {
@@ -768,6 +784,7 @@ fn rel_prepare(g: Geom*) -> Prepared* {
     edges_hash(&p.edges);
     edges_slabs(&p.edges);
     p.side.ix = &p.edges;
+    p.side.rays = &p.edges;
     return p;
 }
 
