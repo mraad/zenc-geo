@@ -1,0 +1,350 @@
+// Exact signs, for the cases where the filter in robust.zc is not sure.
+//
+// Each finite double is an integer times a power of 2. With the smallest power of all inputs as the unit, the inputs are
+// integers, and so are the determinants. A crossing point is a fraction of two integers, so it is never rounded here.
+
+import "robust.zc"
+
+include <string.h>
+include <stdint.h>
+
+/// A double needs 2,099 bits in the worst case. The comparison of two crossing points has products of five.
+def BIG_LIMBS: int = 352;
+
+struct Big {
+    n: int;             // limbs in use, 0 for the value 0
+    neg: bool;
+    d: u32[352];
+}
+
+/// A point of the plane: a vertex, or the crossing of the segments ab and cd in their interiors. For a crossing, `p` is near
+/// the point and `e` is a bound for the error, which can be infinite.
+struct Spot {
+    p: Pt;
+    e: Pt;
+    cross: bool;
+    a: Pt;
+    b: Pt;
+    c: Pt;
+    d: Pt;
+}
+
+/// The point (x / w, y / w), with w > 0.
+struct Ratio {
+    x: Big;
+    y: Big;
+    w: Big;
+}
+
+fn spot_of(p: Pt) -> Spot {
+    return Spot { p: p, e: Pt { x: 0.0, y: 0.0 }, cross: false, a: p, b: p, c: p, d: p };
+}
+
+/// The power of 2 of the last bit, plus 1075. A zero has none.
+fn unit_of(v: f64) -> int {
+    let bits: u64 = 0;
+    memcpy(&bits, &v, 8);
+    if ((bits << 1) == 0) { return 4096; }
+    let e = (int)((bits >> 52) & (u64)2047);
+    return e == 0 ? 1 : e;
+}
+
+fn least_unit(unit: int, p: Pt) -> int {
+    let u = unit_of(p.x);
+    let v = unit_of(p.y);
+    let m = u < v ? u : v;
+    return m < unit ? m : unit;
+}
+
+fn big_trim(r: Big*) {
+    while (r.n > 0 && r.d[r.n - 1] == 0) { r.n -= 1; }
+    if (r.n == 0) { r.neg = false; }
+}
+
+/// v as a multiple of the unit.
+fn big_set(r: Big*, v: f64, unit: int) {
+    r.n = 0;
+    r.neg = v < 0.0;
+    if (v == 0.0) { return; }
+    let bits: u64 = 0;
+    memcpy(&bits, &v, 8);
+    let e = (int)((bits >> 52) & (u64)2047);
+    let m: u64 = bits & (((u64)1 << 52) - 1);
+    if (e > 0) { m |= (u64)1 << 52; }
+    let shift = unit_of(v) - unit;
+    let k = shift / 32;
+    let s = shift % 32;
+    for i in 0..k { r.d[i] = 0; }
+    let low: u64 = (m & (u64)4294967295) << s;
+    let high: u64 = ((m >> 32) << s) + (low >> 32);
+    r.d[k] = (u32)(low & (u64)4294967295);
+    r.d[k + 1] = (u32)(high & (u64)4294967295);
+    r.d[k + 2] = (u32)(high >> 32);
+    r.n = k + 3;
+    big_trim(r);
+}
+
+fn big_sign(a: Big*) -> int {
+    return a.n == 0 ? 0 : (a.neg ? -1 : 1);
+}
+
+fn big_cmp_size(a: Big*, b: Big*) -> int {
+    if (a.n != b.n) { return a.n < b.n ? -1 : 1; }
+    let i = a.n - 1;
+    while (i >= 0) {
+        if (a.d[i] != b.d[i]) { return a.d[i] < b.d[i] ? -1 : 1; }
+        i -= 1;
+    }
+    return 0;
+}
+
+/// r = a + b, or a - b with `minus`. r must be another number.
+fn big_sum(r: Big*, a: Big*, b: Big*, minus: bool) {
+    let bneg = b.neg != minus;
+    let x = a;
+    let y = b;
+    let neg = a.neg;
+    if (big_cmp_size(a, b) < 0) { x = b; y = a; neg = bneg; }
+    let same = a.neg == bneg;
+    let carry: u64 = 0;
+    for i in 0..x.n {
+        let u = (u64)x.d[i];
+        let v: u64 = i < y.n ? (u64)y.d[i] : (u64)0;
+        if (same) {
+            let t: u64 = u + v + carry;
+            r.d[i] = (u32)(t & (u64)4294967295);
+            carry = t >> 32;
+        } else {
+            let t: u64 = u + (u64)4294967296 - v - carry;
+            r.d[i] = (u32)(t & (u64)4294967295);
+            carry = (u64)1 - (t >> 32);
+        }
+    }
+    r.n = x.n;
+    if (same && carry > 0) { r.d[r.n] = (u32)carry; r.n += 1; }
+    r.neg = neg;
+    big_trim(r);
+}
+
+fn big_mul(r: Big*, a: Big*, b: Big*) {
+    r.n = 0;
+    r.neg = false;
+    if (a.n == 0 || b.n == 0) { return; }
+    r.n = a.n + b.n;
+    if (r.n > BIG_LIMBS) { abort(); }
+    for i in 0..r.n { r.d[i] = 0; }
+    for i in 0..a.n {
+        let carry: u64 = 0;
+        let u = (u64)a.d[i];
+        for j in 0..b.n {
+            let t: u64 = u * (u64)b.d[j] + (u64)r.d[i + j] + carry;
+            r.d[i + j] = (u32)(t & (u64)4294967295);
+            carry = t >> 32;
+        }
+        r.d[i + b.n] = (u32)carry;
+    }
+    r.neg = a.neg != b.neg;
+    big_trim(r);
+}
+
+/// r = x - y
+fn big_diff(r: Big*, x: f64, y: f64, unit: int) {
+    let a: Big;
+    let b: Big;
+    big_set(&a, x, unit);
+    big_set(&b, y, unit);
+    big_sum(r, &a, &b, true);
+}
+
+/// r = a * b - c * d
+fn big_det(r: Big*, a: Big*, b: Big*, c: Big*, d: Big*) {
+    let l: Big;
+    let m: Big;
+    big_mul(&l, a, b);
+    big_mul(&m, c, d);
+    big_sum(r, &l, &m, true);
+}
+
+/// r = (b - a) x (d - c)
+fn big_cross(r: Big*, a: Pt, b: Pt, c: Pt, d: Pt, unit: int) {
+    let ux: Big;
+    let uy: Big;
+    let vx: Big;
+    let vy: Big;
+    big_diff(&ux, b.x, a.x, unit);
+    big_diff(&uy, b.y, a.y, unit);
+    big_diff(&vx, d.x, c.x, unit);
+    big_diff(&vy, d.y, c.y, unit);
+    big_det(r, &ux, &vy, &uy, &vx);
+}
+
+/// The sign of (b - a) x (d - c).
+@noinline
+fn cross_sign_exact(a: Pt, b: Pt, c: Pt, d: Pt) -> int {
+    let r: Big;
+    big_cross(&r, a, b, c, d, least_unit(least_unit(least_unit(least_unit(4096, a), b), c), d));
+    return big_sign(&r);
+}
+
+fn spot_unit(unit: int, s: Spot*) -> int {
+    if (!s.cross) { return least_unit(unit, s.p); }
+    return least_unit(least_unit(least_unit(least_unit(unit, s.a), s.b), s.c), s.d);
+}
+
+fn ratio_set(r: Ratio*, s: Spot*, unit: int) {
+    if (!s.cross) {
+        big_set(&r.x, s.p.x, unit);
+        big_set(&r.y, s.p.y, unit);
+        r.w.n = 1;
+        r.w.neg = false;
+        r.w.d[0] = 1;
+        return;
+    }
+    // a + t (b - a), with t = (c - a) x (d - c) / (b - a) x (d - c)
+    let t: Big;
+    let u: Big;
+    let v: Big;
+    let m: Big;
+    big_cross(&r.w, s.a, s.b, s.c, s.d, unit);
+    big_cross(&t, s.a, s.c, s.c, s.d, unit);
+    if (r.w.neg) { r.w.neg = false; t.neg = t.n > 0 && !t.neg; }
+    big_set(&u, s.a.x, unit);
+    big_diff(&v, s.a.x, s.b.x, unit);
+    big_det(&m, &u, &r.w, &t, &v);
+    r.x = m;
+    big_set(&u, s.a.y, unit);
+    big_diff(&v, s.a.y, s.b.y, unit);
+    big_det(&m, &u, &r.w, &t, &v);
+    r.y = m;
+}
+
+/// The order by x and then y.
+@noinline
+fn spot_cmp_exact(s: Spot*, t: Spot*) -> int {
+    let unit = spot_unit(spot_unit(4096, s), t);
+    let p: Ratio;
+    let q: Ratio;
+    let r: Big;
+    ratio_set(&p, s, unit);
+    ratio_set(&q, t, unit);
+    big_det(&r, &p.x, &q.w, &q.x, &p.w);
+    if (r.n > 0) { return big_sign(&r); }
+    big_det(&r, &p.y, &q.w, &q.y, &p.w);
+    return big_sign(&r);
+}
+
+/// The sign of (b - a) x (s - a).
+@noinline
+fn spot_side_exact(a: Pt, b: Pt, s: Spot*) -> int {
+    let unit = spot_unit(least_unit(least_unit(4096, a), b), s);
+    let q: Ratio;
+    let ax: Big;
+    let ay: Big;
+    let ux: Big;
+    let uy: Big;
+    let vx: Big;
+    let vy: Big;
+    let m: Big;
+    let r: Big;
+    ratio_set(&q, s, unit);
+    big_set(&ax, a.x, unit);
+    big_set(&ay, a.y, unit);
+    big_diff(&ux, b.x, a.x, unit);
+    big_diff(&uy, b.y, a.y, unit);
+    big_mul(&m, &ax, &q.w);
+    big_sum(&vx, &q.x, &m, true);
+    big_mul(&m, &ay, &q.w);
+    big_sum(&vy, &q.y, &m, true);
+    big_det(&r, &ux, &vy, &uy, &vx);
+    return big_sign(&r);
+}
+
+/// The order of two points by x and then y.
+fn spot_cmp(s: Spot*, t: Spot*) -> int {
+    if (!s.cross && !t.cross) {
+        if (s.p.x != t.p.x) { return s.p.x < t.p.x ? -1 : 1; }
+        return s.p.y < t.p.y ? -1 : (s.p.y > t.p.y ? 1 : 0);
+    }
+    let gap: f64 = s.p.x - t.p.x;
+    if (fabs(gap) > s.e.x + t.e.x) { return gap < 0.0 ? -1 : 1; }
+    if (s.cross && t.cross) {
+        let same = pt_eq(s.a, t.a) && pt_eq(s.b, t.b) && pt_eq(s.c, t.c) && pt_eq(s.d, t.d);
+        if (same || (pt_eq(s.a, t.c) && pt_eq(s.b, t.d) && pt_eq(s.c, t.a) && pt_eq(s.d, t.b))) { return 0; }
+    }
+    return spot_cmp_exact(s, t);
+}
+
+/// 1 if s is left of a->b, -1 if it is right, 0 if it is on the line.
+fn spot_side(a: Pt, b: Pt, s: Spot*) -> int {
+    if (!s.cross) { return orient_sign(a, b, s.p); }
+    let ux: f64 = b.x - a.x;
+    let uy: f64 = b.y - a.y;
+    let l: f64 = ux * (s.p.y - a.y);
+    let r: f64 = uy * (s.p.x - a.x);
+    let det: f64 = l - r;
+    let err: f64 = 2.0 * (fabs(ux) * s.e.y + fabs(uy) * s.e.x) + 1e-15 * (fabs(l) + fabs(r));
+    if (fabs(det) > err && fabs(det) > 1e-290 && fabs(det) < 1e290) { return det > 0.0 ? 1 : -1; }
+    return spot_side_exact(a, b, s);
+}
+
+/// The sign of s.x - v or s.y - v.
+fn spot_cmp_x(s: Spot*, v: f64) -> int {
+    let t = spot_of(Pt { x: v, y: 0.0 });
+    let gap: f64 = s.p.x - v;
+    if (!s.cross || fabs(gap) > s.e.x) { return gap < 0.0 ? -1 : (gap > 0.0 ? 1 : 0); }
+    let up = Pt { x: v, y: 1.0 };
+    return -spot_side_exact(t.p, up, s);
+}
+
+fn spot_cmp_y(s: Spot*, v: f64) -> int {
+    let gap: f64 = s.p.y - v;
+    if (!s.cross || fabs(gap) > s.e.y) { return gap < 0.0 ? -1 : (gap > 0.0 ? 1 : 0); }
+    return spot_side_exact(Pt { x: 0.0, y: v }, Pt { x: 1.0, y: v }, s);
+}
+
+/// ray_step for a point that can be a crossing.
+fn spot_ray(s: Spot*, a: Pt, b: Pt) -> int {
+    let ya = spot_cmp_y(s, a.y);
+    let yb = spot_cmp_y(s, b.y);
+    if (ya == 0 && yb == 0) {
+        let xa = spot_cmp_x(s, a.x);
+        let xb = spot_cmp_x(s, b.x);
+        return xa * xb <= 0 ? -1 : 0;
+    }
+    if (ya == 0 && spot_cmp_x(s, a.x) == 0) { return -1; }
+    if (yb == 0 && spot_cmp_x(s, b.x) == 0) { return -1; }
+    // The edge has one end above the point, and the other one not above it.
+    if ((ya < 0) == (yb < 0)) { return 0; }
+    let side = spot_side(a, b, s);
+    if (side == 0) { return -1; }
+    return (side > 0) == (yb < 0) ? 1 : 0;
+}
+
+/// True if s is on the segment ab.
+fn spot_on(s: Spot*, a: Pt, b: Pt) -> bool {
+    if (!s.cross) { return on_segment(s.p, a, b); }
+    if (spot_side(a, b, s) != 0) { return false; }
+    return spot_cmp_x(s, a.x) * spot_cmp_x(s, b.x) <= 0 && spot_cmp_y(s, a.y) * spot_cmp_y(s, b.y) <= 0;
+}
+
+/// The crossing of the segments ab and cd, which cross in their interiors.
+fn spot_crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Spot {
+    let s = Spot { p: crossing_near(a, b, c, d), e: Pt { x: (f64)INFINITY, y: (f64)INFINITY }, cross: true, a: a, b: b, c: c, d: d };
+    // The error of crossing_point: about 2^-100 of the largest terms, which can cancel. The factor leaves room.
+    let px: f64 = a.y - b.y;
+    let py: f64 = b.x - a.x;
+    let qx: f64 = c.y - d.y;
+    let qy: f64 = d.x - c.x;
+    let l: f64 = px * qy;
+    let r: f64 = qx * py;
+    let w: f64 = fabs(l - r);
+    let sum: f64 = fabs(l) + fabs(r);
+    if (!(w > 1e-3 * sum * 1e-9) || !(w > 1e-200) || !(sum < 1e200)) { return s; }
+    let pw: f64 = fabs(a.x * b.y) + fabs(b.x * a.y);
+    let qw: f64 = fabs(c.x * d.y) + fabs(d.x * c.y);
+    let k: f64 = 1e-26 / w;
+    let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 1e-15 * fabs(s.p.x);
+    let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 1e-15 * fabs(s.p.y);
+    if (ex < 1e200 && ey < 1e200) { s.e = Pt { x: ex, y: ey }; }
+    return s;
+}

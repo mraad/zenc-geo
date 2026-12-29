@@ -6,13 +6,18 @@
 // PolygonNodeTopology in JTS (relate/LICENSE-JTS.txt).
 
 import "robust.zc"
+import "exact.zc"
 import "sort.zc"
 import "nanset.zc"
 
 struct Sec {
-    p: Pt;
+    p: Pt;           // near the point if `cross`
     v0: Pt;          // the vertex before and after p on the line or ring
     v1: Pt;
+    cross: bool;     // the node is the crossing of v0-v1 and w0-w1, and `e` is a bound for the error of p
+    w0: Pt;
+    w1: Pt;
+    e: Pt;
     id: int;         // the element, the ring in it, and the polygonal element (-1 for lines)
     ring: int;
     poly: int;
@@ -24,15 +29,15 @@ struct Sec {
     has1: bool;
 }
 
-// An edge direction at the node. loc holds left, on and right for A, then for B.
+// An edge direction at the node, from o to d. loc holds left, on and right for A, then for B.
 struct Dir {
+    o: Pt;
     d: Pt;
     loc: int[6];
     dim: int[2];
 }
 
 struct Star {
-    p: Pt;
     dirs: Dir*;
     n: int;
     cap: int;
@@ -62,11 +67,30 @@ fn sec_cmp(a: Sec*, b: Sec*) -> int {
     return a.has1 ? pt_cmp(a.v1, b.v1) : 0;
 }
 
+fn sec_spot(s: Sec*) -> Spot {
+    return Spot { p: s.p, e: s.e, cross: s.cross, a: s.v0, b: s.v1, c: s.w0, d: s.w1 };
+}
+
+fn sec_spot_cmp(a: Sec*, b: Sec*) -> int {
+    let s = sec_spot(a);
+    let t = sec_spot(b);
+    return spot_cmp(&s, &t);
+}
+
+/// Where the edge to v0 starts. The node of a crossing has no exact coordinates, but the direction is that of the segment.
+fn sec_from0(s: Sec*) -> Pt {
+    return s.cross ? s.v1 : s.p;
+}
+
+fn sec_from1(s: Sec*) -> Pt {
+    return s.cross ? s.v0 : s.p;
+}
+
 /// All sections by point, and then in the order of sec_cmp.
 fn sec_cmp_c(x: const void*, y: const void*) -> int {
     let a = (Sec*)x;
     let b = (Sec*)y;
-    let c = pt_cmp(a.p, b.p);
+    let c = a.cross || b.cross ? sec_spot_cmp(a, b) : pt_cmp(a.p, b.p);
     return c != 0 ? c : sec_cmp(a, b);
 }
 
@@ -119,6 +143,15 @@ fn angle_cmp(o: Pt, p: Pt, q: Pt) -> int {
     return orient_sign(o, q, p);
 }
 
+/// angle_cmp for the directions o->p and u->q.
+fn way_cmp(o: Pt, p: Pt, u: Pt, q: Pt) -> int {
+    if (pt_eq(o, u)) { return angle_cmp(o, p, q); }
+    let a = quadrant(o, p);
+    let b = quadrant(u, q);
+    if (a != b) { return a > b ? 1 : -1; }
+    return cross_sign(u, q, o, p);
+}
+
 /// 1 if o->p is between the two directions, -1 if not, 0 if it is equal to one of them.
 fn between(o: Pt, p: Pt, lo: Pt, hi: Pt) -> int {
     let a = angle_cmp(o, p, lo);
@@ -139,11 +172,6 @@ fn paths_cross(o: Pt, a0: Pt, a1: Pt, b0: Pt, b1: Pt) -> bool {
     return y != 0 && x != y;
 }
 
-fn star_start(t: Star*, p: Pt) {
-    t.p = p;
-    t.n = 0;
-}
-
 fn dir_fill(e: Dir*, side: int, l: int, on: int, r: int) {
     e.loc[3 * side] = l;
     e.loc[3 * side + 1] = on;
@@ -153,8 +181,8 @@ fn dir_fill(e: Dir*, side: int, l: int, on: int, r: int) {
 /// Adds one edge, or merges it with the edge in the same direction. `fwd` is for an area:
 /// the edge leaves the node along the ring, so the interior is on its right.
 /// Returns the index, with bit 30 set if the edge is new. -1 if there is no edge.
-fn star_edge(t: Star*, side: int, has: bool, d: Pt, area: bool, fwd: bool) -> int {
-    if (!has || pt_eq(t.p, d)) { return -1; }
+fn star_edge(t: Star*, side: int, has: bool, o: Pt, d: Pt, area: bool, fwd: bool) -> int {
+    if (!has || pt_eq(o, d)) { return -1; }
     let on = area ? LOC_BOUNDARY : LOC_INTERIOR;
     let l = area && !fwd ? LOC_INTERIOR : LOC_EXTERIOR;
     let r = area && fwd ? LOC_INTERIOR : LOC_EXTERIOR;
@@ -162,7 +190,7 @@ fn star_edge(t: Star*, side: int, has: bool, d: Pt, area: bool, fwd: bool) -> in
     let at = t.n;
     for i in 0..t.n {
         let e = &t.dirs[i];
-        let c = angle_cmp(t.p, e.d, d);
+        let c = way_cmp(e.o, e.d, o, d);
         if (c == 0) {
             if (e.dim[side] < 0) {
                 e.dim[side] = dim;
@@ -184,6 +212,7 @@ fn star_edge(t: Star*, side: int, has: bool, d: Pt, area: bool, fwd: bool) -> in
     memmove(&t.dirs[at + 1], &t.dirs[at], (usize)(t.n - at) * sizeof(Dir));
     t.n += 1;
     let e = &t.dirs[at];
+    e.o = o;
     e.d = d;
     e.dim[side] = dim;
     e.dim[1 - side] = -1;
@@ -198,10 +227,13 @@ fn star_inside(t: Star*, i: int, side: int) {
     dir_fill(&t.dirs[i], side, LOC_INTERIOR, LOC_INTERIOR, LOC_INTERIOR);
 }
 
-/// Adds the two edges of a section. The edges between them lie inside the area.
-fn star_section(t: Star*, side: int, area: bool, has0: bool, v0: Pt, has1: bool, v1: Pt) {
-    let a = star_edge(t, side, has0, v0, area, false);
-    let b = star_edge(t, side, has1, v1, area, true);
+/// Adds the edge to v0 of s and the edge to v1 of u, which is s or another section of the same polygon. The edges between them
+/// lie inside the area.
+fn star_section(t: Star*, s: Sec*, u: Sec*) {
+    let side = s.side;
+    let area = s.area;
+    let a = star_edge(t, side, s.has0, sec_from0(s), s.v0, area, false);
+    let b = star_edge(t, side, u.has1, sec_from1(u), u.v1, area, true);
     if (!area) { return; }
     if (a < 0 || b < 0) { g_rel_fail = true; return; }
     a = a & (NEW_EDGE - 1);
@@ -223,7 +255,7 @@ fn star_section(t: Star*, side: int, area: bool, has0: bool, v0: Pt, has1: bool,
 fn corner_less(a: const void*, b: const void*) -> bool {
     let x = (Sec*)a;
     let y = (Sec*)b;
-    return angle_cmp(x.p, x.v0, y.v0) < 0;
+    return way_cmp(sec_from0(x), x.v0, sec_from0(y), y.v0) < 0;
 }
 
 /// Adds n sections of one polygon. Rings that meet at the node are joined, so that each
@@ -238,9 +270,8 @@ fn star_polygon(t: Star*, s: Sec*, n: int) {
     for i in 1..n {
         if (sec_cmp(a[m - 1], a[i]) != 0) { a[m] = a[i]; m += 1; }
     }
-    let side = s.side;
     if (m == 1) {
-        star_section(t, side, true, a[0].has0, a[0].v0, a[0].has1, a[0].v1);
+        star_section(t, a[0], a[0]);
         return;
     }
     let shell = 0;
@@ -249,7 +280,7 @@ fn star_polygon(t: Star*, s: Sec*, n: int) {
         // Only holes: the interior is between each hole and the next one.
         for i in 0..m {
             let k = (i + 1) % m;
-            star_section(t, side, true, a[i].has0, a[i].v0, a[k].has1, a[k].v1);
+            star_section(t, a[i], a[k]);
         }
         return;
     }
@@ -259,18 +290,18 @@ fn star_polygon(t: Star*, s: Sec*, n: int) {
         let in = a[i];
         i = (i + 1) % m;
         while (a[i].ring != 0) {
-            star_section(t, side, true, in.has0, in.v0, a[i].has1, a[i].v1);
+            star_section(t, in, a[i]);
             in = a[i];
             i = (i + 1) % m;
         }
-        star_section(t, side, true, in.has0, in.v0, from.has1, from.v1);
+        star_section(t, in, from);
         if (i == shell) { break; }
     }
 }
 
 /// All edges around a node from its n sections, which are sorted by sec_cmp.
 fn star_build(t: Star*, s: Sec*, n: int) {
-    star_start(t, s.p);
+    t.n = 0;
     let i = 0;
     while (i < n) {
         let k = i + 1;
@@ -278,7 +309,7 @@ fn star_build(t: Star*, s: Sec*, n: int) {
             while (k < n && s[k].side == s[i].side && s[k].id == s[i].id) { k += 1; }
         }
         if (k - i > 1) { star_polygon(t, &s[i], k - i); }
-        else { star_section(t, s[i].side, s[i].area, s[i].has0, s[i].v0, s[i].has1, s[i].v1); }
+        else { star_section(t, &s[i], &s[i]); }
         i = k;
     }
 }

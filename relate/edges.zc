@@ -206,6 +206,15 @@ fn owns_point(e: Edges*, u: SegRef, p: Pt) -> bool {
     return !t.closed && u.i + 2 == t.first + t.n;
 }
 
+/// The section of segment u at its crossing with the segment from w0 to w1.
+fn crossing_section(e: Edges*, u: SegRef, at: Spot*, w0: Pt, w1: Pt, seq: int) -> Sec {
+    let t = &e.strs[u.str];
+    return Sec {
+        p: at.p, v0: e.pts[u.i], v1: e.pts[u.i + 1], cross: true, w0: w0, w1: w1, e: at.e, id: t.id, ring: t.ring, poly: t.poly,
+        side: t.side, seq: seq, area: t.area, at_vertex: false, has0: true, has1: true
+    };
+}
+
 fn make_section(e: Edges*, u: SegRef, p: Pt, seq: int) -> Sec {
     let t = &e.strs[u.str];
     let last = t.first + t.n - 1;
@@ -214,7 +223,7 @@ fn make_section(e: Edges*, u: SegRef, p: Pt, seq: int) -> Sec {
     let on_a = pt_eq(a, p);
     let on_b = pt_eq(b, p);
     let s = Sec {
-        p: p, v0: a, v1: b, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: seq, area: t.area,
+        p: p, v0: a, v1: b, cross: false, w0: p, w1: p, e: Pt { x: 0.0, y: 0.0 }, id: t.id, ring: t.ring, poly: t.poly, side: t.side, seq: seq, area: t.area,
         at_vertex: on_a || on_b, has0: true, has1: true
     };
     if (on_a) {

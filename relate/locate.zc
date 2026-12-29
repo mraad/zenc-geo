@@ -237,7 +237,7 @@ fn locate_in_polygon(g: Geom*, e: Elem*, q: Pt, marks: u8*) -> int {
             let ys = g.ys + ring.first;
             if (!g.finite || !isfinite(q.x) || !isfinite(q.y)) {
                 loc = locate_in_ring(q, xs, ys, ring.n);
-            } else if (ring.n > RAY_LONG) {
+            } else if (ring.n > RAY_LONG && g.tame && is_tame(q.x) && is_tame(q.y)) {
                 let c = ray_count(q, xs, ys, xs + 1, ys + 1, ring.n - 1);
                 loc = c < 0 ? LOC_BOUNDARY : (c % 2 == 1 ? LOC_INTERIOR : LOC_EXTERIOR);
             } else {
@@ -289,7 +289,7 @@ fn push_ring(a: Pt**, n: usize*, cap: usize*, g: Geom*, r: int, area: bool, shel
 
 /// Location of a point on the edges of several polygons: interior if their union leaves no
 /// gap around the point, or else boundary.
-fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
+fn locate_on_shared_edges(s: Side*, q: Spot*) -> int {
     let t = s.tmp;
     let n: usize = 0;
     for i in 0..s.g.nelems {
@@ -297,22 +297,22 @@ fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
         if (e.kind != G_POLYGON || e.empty) { continue; }
         for r in e.ring0..e.ring0 + e.nrings {
             // A ring with its box away from q gives no section, but it can give an error.
-            if (s.g.finite && !box_has(s.g.rings[r].box, q.x, q.y)) { continue; }
+            if (s.g.finite && !spot_near(q, s.g.rings[r].box)) { continue; }
             t.nring = 0;
             push_ring(&t.ring, &t.nring, &t.cring, s.g, r, true, r == e.ring0);
             let last = t.nring - 1;
             for k in 0..last {
                 let a = t.ring[k];
                 let b = t.ring[k + 1];
-                if (pt_eq(q, b)) { continue; }
-                if (pt_eq(q, a)) { a = t.ring[k > 0 ? k - 1 : last - 1]; }
-                else if (!on_segment(q, a, b)) { continue; }
+                if (!q.cross && pt_eq(q.p, b)) { continue; }
+                if (!q.cross && pt_eq(q.p, a)) { a = t.ring[k > 0 ? k - 1 : last - 1]; }
+                else if (!spot_on(q, a, b)) { continue; }
                 if (n == t.csecs) {
                     t.csecs = t.csecs == 0 ? 16 : 2 * t.csecs;
                     t.secs = (Sec*)geom_grow(t.secs, t.csecs * sizeof(Sec));
                 }
                 t.secs[n] = Sec {
-                    p: q, v0: a, v1: b, id: 1, ring: 0, poly: -1, side: 0, seq: 0, area: true,
+                    p: q.p, v0: a, v1: b, cross: q.cross, w0: a, w1: b, e: q.e, id: 1, ring: 0, poly: -1, side: 0, seq: 0, area: true,
                     at_vertex: false, has0: true, has1: true
                 };
                 n += 1;
@@ -327,6 +327,45 @@ fn locate_on_shared_edges(s: Side*, q: Pt) -> int {
         if (t.star.dirs[i].loc[0] == LOC_EXTERIOR || t.star.dirs[i].loc[2] == LOC_EXTERIOR) { return LOC_BOUNDARY; }
     }
     return LOC_INTERIOR;
+}
+
+/// Whether the point can be in the box.
+fn spot_near(q: Spot*, b: Rect) -> bool {
+    if (!q.cross) { return box_has(b, q.p.x, q.p.y); }
+    return !(q.p.x + q.e.x < b.x0 || q.p.x - q.e.x > b.x1 || q.p.y + q.e.y < b.y0 || q.p.y - q.e.y > b.y1);
+}
+
+/// locate_on_polygons for a crossing.
+fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
+    let on_edge = 0;
+    for i in 0..s.g.nelems {
+        let top = &s.g.elems[i];
+        if (top.empty || !is_polygonal(s.g, i)) { continue; }
+        let at: int = i == own ? LOC_BOUNDARY : LOC_EXTERIOR;
+        for k in i..top.end {
+            let e = &s.g.elems[k];
+            if (at != LOC_EXTERIOR) { break; }
+            if (e.kind != G_POLYGON || e.empty || !spot_near(q, e.box)) { continue; }
+            at = LOC_INTERIOR;
+            for r in e.ring0..e.ring0 + e.nrings {
+                let ring = s.g.rings[r];
+                let odd = 0;
+                if (spot_near(q, ring.box)) {
+                    for j in ring.first + 1..ring.first + ring.n {
+                        let c = spot_ray(q, geom_pt(s.g, j - 1), geom_pt(s.g, j));
+                        if (c < 0) { odd = -1; break; }
+                        odd = odd ^ c;
+                    }
+                }
+                if (odd < 0) { at = LOC_BOUNDARY; break; }
+                if ((odd == 1) == (r > e.ring0)) { at = LOC_EXTERIOR; break; }
+            }
+        }
+        if (at == LOC_INTERIOR) { return LOC_INTERIOR; }
+        if (at == LOC_BOUNDARY) { on_edge += 1; }
+    }
+    if (on_edge == 0) { return LOC_EXTERIOR; }
+    return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s, q);
 }
 
 /// Location in the union of the polygons. `own` is the polygonal element that has a node at
@@ -344,7 +383,9 @@ fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
     if (marks != NULL) { clear_marks(s); }
     if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
-    return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s, q);
+    if (on_edge == 1) { return LOC_BOUNDARY; }
+    let at = spot_of(q);
+    return locate_on_shared_edges(s, &at);
 }
 
 fn on_line(g: Geom*, e: Elem*, q: Pt) -> bool {
@@ -380,6 +421,35 @@ fn side_locate(s: Side*, q: Pt, node: bool, own: int) -> Place {
         if (is_point(s, q)) { return Place { loc: LOC_INTERIOR, dim: 0 }; }
     }
     return Place { loc: LOC_EXTERIOR, dim: s.dim };
+}
+
+/// The place of a node of this geometry that can be a crossing. No vertex of an edge that meets the other geometry is there:
+/// such a vertex is a node of its own, and then `q` is that vertex.
+fn side_locate_node(s: Side*, q: Spot*, own: int) -> Place {
+    if (!q.cross) { return side_locate(s, q.p, true, own); }
+    let top = s.g.elems[0].kind;
+    if (top == G_POLYGON || top == G_MULTIPOLYGON) { return Place { loc: LOC_BOUNDARY, dim: 2 }; }
+    if (s.npoly > 0) {
+        let loc = locate_crossing(s, q, own);
+        if (loc != LOC_EXTERIOR) { return Place { loc: loc, dim: 2 }; }
+    }
+    return Place { loc: LOC_INTERIOR, dim: 1 };
+}
+
+/// The location of a crossing in this geometry if it takes no search, or else -1.
+fn quick_locate(s: Side*, q: Spot*) -> int {
+    let top = s.g.elems[0].kind;
+    if (top == G_POLYGON || top == G_MULTIPOLYGON) { return LOC_BOUNDARY; }
+    if (s.npoly > 0 || !(q.e.x < (f64)INFINITY)) { return -1; }
+    // Inside a line, if none of the ends is near.
+    side_ends(s);
+    let lo: usize = 0;
+    let hi = s.nends;
+    while (lo < hi) {
+        let mid = (lo + hi) / 2;
+        if (s.ends[mid].x < q.p.x - q.e.x) { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo < s.nends && s.ends[lo].x <= q.p.x + q.e.x ? -1 : LOC_INTERIOR;
 }
 
 /// The place of an end of one of the lines: in an area, or else on a line.
