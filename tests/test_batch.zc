@@ -116,10 +116,10 @@ fn find_boxes(t: Tree*, k: usize, box: Rect, hits: u8*) {
 }
 
 test "a_search_tree_finds_each_box_once" {
-    let sizes: usize[6] = [1, 11, 1999, 2000, 2001, 25000];
+    let sizes: usize[8] = [1, 11, 1999, 2000, 2001, 25000, 140000, 70000];
     let same = true;
     let found: usize = 0;
-    for k in 0..6 {
+    for k in 0..8 {
         let n = sizes[k];
         let boxes = (Rect*)malloc(n * sizeof(Rect));
         let hits = (u8*)malloc(n);
@@ -129,6 +129,8 @@ test "a_search_tree_finds_each_box_once" {
             let x: f64 = (f64)(i * 7919 % 2111) - 1055.0;
             let y: f64 = (f64)(i * 104729 % 1999) / 3.0 - 333.0;
             let size: f64 = (f64)(i % 4);
+            // In the last list, almost all boxes have the same x, so one slice has them all.
+            if (k == 7) { x = 3.0; size = 0.0; }
             if (i % 97 == 5) { x += 1e300; }
             if (i % 97 == 6) { x = (f64)INFINITY; }
             if (i % 97 == 7) { y = -(f64)INFINITY; }

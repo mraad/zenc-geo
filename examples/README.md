@@ -272,7 +272,7 @@ These times are from before the faster index. All 5,000,000 points, on the DGX S
 
 | | 1 thread | 10 threads | 20 threads |
 |---|--:|--:|--:|
-| zenc-geo, `rel_join` | 770 | 190 | 170 to 180 |
+| zenc-geo, `rel_join` | 724 | 165 | 149 |
 | zenc-geo, one zone at a time, `rel_prepared_batch` | 792 | 664 | 693 |
 | zenc-geo 0.3.0, with the index of GEOS | 1,638 | 1,144 | 1,166 |
 | GEOS, the method of `rel_join`, coordinates | 1,162 | 725 | 721 |
