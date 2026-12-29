@@ -393,7 +393,8 @@ fn spot_crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Spot {
     let pw: f64 = fabs(a.x * b.y) + fabs(b.x * a.y);
     let qw: f64 = fabs(c.x * d.y) + fabs(d.x * c.y);
     let k: f64 = 1e-28 / w;
-    let tiny: f64 = 1e-280 * (1.0 + fabs(px) + fabs(py) + fabs(qx) + fabs(qy)) / w;     // underflow
+    // Underflow. 1e-320: the smallest numbers are 5e-324 apart, so there the other terms can become zero.
+    let tiny: f64 = 1e-280 * (1.0 + fabs(px) + fabs(py) + fabs(qx) + fabs(qy)) / w + 1e-320;
     let ex: f64 = k * (fabs(py) * qw + fabs(qy) * pw + fabs(s.p.x) * sum) + 3e-16 * fabs(s.p.x) + tiny;
     let ey: f64 = k * (fabs(qx) * pw + fabs(px) * qw + fabs(s.p.y) * sum) + 3e-16 * fabs(s.p.y) + tiny;
     if (ex < 1e200 && ey < 1e200) { s.e = Pt { x: ex, y: ey }; }

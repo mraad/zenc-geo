@@ -20,7 +20,7 @@ A program imports only the modules that it needs. The native modules do not use 
 | `relate/` | Two geometries of any 2D type | Ten predicates and the DE-9IM matrix | No |
 | `geos.zc` | GEOS geometries | All functions of the GEOS C API | Yes |
 
-`relate/` gives the exact answer. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
+`relate/` gives the exact answer for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
 
 ## 2. Project layout
 

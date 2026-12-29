@@ -260,7 +260,7 @@ The times are in sections [5.12](benchmarks.md#512-spatial-predicates-the-algori
 
 ### Decisions
 
-1. **GEOS errors (changed on 2026-12-29).** `relate/` gives the exact answer, also where GEOS 3.15.1 is wrong. `run.sh --exact` is the judge. Before that date it gave the wrong answers of GEOS too ([#1594](https://github.com/libgeos/geos/issues/1594), [#1596](https://github.com/libgeos/geos/issues/1596), [#1627](https://github.com/libgeos/geos/issues/1627)), so that the parity is exact. Where GEOS stops the process, `relate/` returns an error.
+1. **GEOS errors (changed on 2026-12-29).** For valid shapes with finite coordinates, `relate/` gives the exact answer, also where GEOS 3.15.1 is wrong or stops the process. `run.sh --exact` is the judge. Before that date it gave the wrong answers of GEOS too ([#1594](https://github.com/libgeos/geos/issues/1594), [#1596](https://github.com/libgeos/geos/issues/1596), [#1627](https://github.com/libgeos/geos/issues/1627)), so that the parity is exact. Invalid shapes, NaN and infinity have no exact answer, and must not stop the process.
 2. **License.** The code follows the JTS source under the EDL. [`relate/LICENSE-JTS.txt`](../relate/LICENSE-JTS.txt) has the notice.
 3. **Reference.** Where prepared and unprepared GEOS give different results, the unprepared result is the reference.
 

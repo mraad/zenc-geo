@@ -289,13 +289,19 @@ test "exact_answers" {
     let b = shape(G_LINE, 2, &flat[0]);
     assert(matrix_is(a, b, "0F1FF0102", s), "the lines cross very near an end");
     // Products of these coordinates underflow, and in the last pair the range is too wide to scale.
-    let up: f64[6] = [0.0, 0.0, 3e-170, 3e-170, 1e160, 0.0];
+    let up: f64[6] = [0.0, 0.0, 3e-170, 3e-170, 1e200, 0.0];
     let down: f64[4] = [0.0, 2e-170, 2e-170, 0.0];
     let c = shape(G_LINE, 2, &up[0]);
     let d = shape(G_LINE, 2, &down[0]);
     let e = shape(G_LINE, 3, &up[0]);
     assert(matrix_is(c, d, "0F1FF0102", s), "tiny lines cross");
     assert(matrix_is(e, d, "0F1FF0102", s), "tiny and huge coordinates");
+    let p = Pt { x: 1.1019260524083996, y: 5e-324 };
+    let q = Pt { x: -1.9855411470877776e+60, y: 1.16339335379484e-301 };
+    let u = Pt { x: -4.592294162863363e-61, y: -2.3029632509167185e+60 };
+    let v = Pt { x: -25.158746738476793, y: 8.91043941204013e-302 };
+    let at = spot_crossing(p, q, u, v);
+    assert(at.p.y < 1e-300 && at.e.y > 0.0, "a crossing at the smallest numbers has an error");
     let all: Geom*[5] = [a, b, c, d, e];
     for i in 0..5 { geom_free(all[i]); }
     rel_scratch_free(s);

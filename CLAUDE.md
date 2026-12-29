@@ -32,13 +32,13 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 - `join.sh` and `dist.sh` do not build `join-zenc`; build it first (`docs/setup.md`, section 6).
 - Docker gives the toolchain of the published Linux numbers: `docker build -t zenc-geo docker`, then `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/zenc-geo" zenc-geo ./tests.sh`.
 
-**`--fuzz` and `--suite` against GEOS show mismatches that are not bugs here**: about 1 to 2 % of the results, mostly pairs with extreme coordinates and invalid shapes, because GEOS rounds (`tests/parity/known.md`). They exit non-zero. Use them to look at differences, and `--exact` to decide who is right. `HOSTS="..." tests/parity/farm.sh N SEED` runs the comparison on remote Linux machines.
+**`--fuzz` and `--suite` against GEOS show mismatches that are not bugs here**: about 1 to 2 % of the results, mostly pairs with extreme coordinates and invalid shapes, because GEOS rounds (`tests/parity/known.md`). They exit non-zero. Use them to look at differences. For valid shapes with finite coordinates, `--exact` decides who is right. Invalid shapes, NaN and infinity have no exact answer: compare them with the version before the change. `HOSTS="..." tests/parity/farm.sh N SEED` runs the comparison on remote Linux machines.
 
 ## Compiler updates
 
 `../zenc` is a clone of `zenc-lang-ce/zenc`, on the branch `local/fix-685-686` (`main` plus the correction that `docker/zenc-685-686.patch` holds). Follow its `main`, never `next/0.6`. `Zuhaitz-dev/zenc-lang` is the older compiler: do not build with it.
 
-- To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --suite` pass with the new compiler.
+- To get an update or change the version, use `docs/setup.md`, section 12. Do not change the pinned commit before `tests.sh` and `run.sh --exact-suite` pass with the new compiler.
 - To check for updates: `git -C ../zenc fetch origin && git -C ../zenc log --oneline 071746b2..origin/main`, and `gh pr view N -R zenc-lang-ce/zenc --json state,mergedAt` for N = 700, 697 and 699.
 - Keep the patch and the branch `local/fix-685-686` until 700, 697 and 699 are all `MERGED` and in `origin/main`, and the tests pass on `main` without the patch. `CLOSED` is not merged.
 - Correct compiler problems in `../zenc`, on a branch from `main`, not here. Pull requests go to `zenc-lang-ce/zenc`, from the fork `mraad/zenc-lang`.

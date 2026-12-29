@@ -68,7 +68,7 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
         let l: f64 = (a.x - c.x) * (b.y - c.y);
         let r: f64 = (a.y - c.y) * (b.x - c.x);
         if (!(fabs(l - r) >= fabs(l + r) * 3.3306690621773724e-16)) { near += 1; }
-        let ok = o == w;
+        let sign_ok = o == w;
 
         g_rel_fail = false;
         let h = seg_hit(a, b, c, d);
@@ -76,7 +76,10 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
         let y = 0.0;
         let k: int = GEOSSegmentIntersection_r(ctx, a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, &x, &y);
         let mine = g_rel_fail ? 0 : (h.n == 0 ? -1 : 1);
-        ok = ok && mine == k && (k != 1 || (same_bits(h.a.x, x) && same_bits(h.a.y, y)));
+        let hit_ok = mine == k && (k != 1 || (same_bits(h.a.x, x) && same_bits(h.a.y, y)));
+        // A wrong sign makes a crossing of an end point, or the reverse. It can't move a crossing that both find.
+        let at = Pt { x: x, y: y };
+        let moved = !hit_ok && mine == 1 && k == 1 && h.proper && !pt_eq(at, a) && !pt_eq(at, b) && !pt_eq(at, c) && !pt_eq(at, d);
         if (k == 1) { hits += 1; }
         if (h.proper) { proper += 1; }
 
@@ -98,14 +101,14 @@ fn primitives(n: usize, seed: u64, from: u64, show: int) -> int {
         GEOSCoordSeq_destroy_r(ctx, cs);
         g_rel_fail = false;
         let ccw = ring_ccw(&xs[0], &ys[0], (usize)(m + 1));
-        ok = ok && (got_ok == 0) == g_rel_fail && (g_rel_fail || ccw == (want == (char)1));
+        let ring_ok = (got_ok == 0) == g_rel_fail && (g_rel_fail || ccw == (want == (char)1));
 
-        if (!ok) {
-            let p: Pt[8] = [c, d, a, b, c, d, a, b];
+        if (!sign_ok || !hit_ok || !ring_ok) {
+            // Each difference needs a wrong sign of GEOS for its own points.
+            let p: Pt[8] = [a, b, c, d, a, b, c, d];
+            let explained = !moved && (sign_ok || geos_rounds(ctx, &p[0], 3)) && (hit_ok || geos_rounds(ctx, &p[0], 4));
             for v in 0..m { p[v] = Pt { x: xs[v], y: ys[v] }; }
-            let n = m;
-            if (m == 3) { p[3] = d; n = 4; }
-            if (geos_rounds(ctx, &p[0], n)) { rounded += 1; continue; }
+            if (explained && (ring_ok || geos_rounds(ctx, &p[0], m))) { rounded += 1; continue; }
             bad += 1;
             if (bad <= (usize)show) {
                 printf("MISMATCH primitives --seed %lu --from %lu: orientation %d GEOS %d, segments %d GEOS %d\n"
