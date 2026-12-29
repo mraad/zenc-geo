@@ -1,0 +1,922 @@
+// Makes a valid geometry from an invalid one. Nothing else in relate/ calls this.
+//
+// The rules are those of GeometryFixer in JTS (relate/LICENSE-JTS.txt), the "structure" method of GEOSMakeValid: a ring
+// covers what it winds around, holes are taken out of their shell, a hole outside its shell becomes a polygon, and the
+// parts of a multipolygon are joined. Parts without area are left out.
+//
+// JTS builds the areas with buffer and overlay. Here all rings are cut where they meet, and a walk over the faces between
+// the edges keeps the winding number of each ring. The results are those of blood-geo, bit for bit.
+
+import "geom.zc"
+import "robust.zc"
+import "node.zc"
+import "locate.zc"
+import "index.zc"
+import "relate.zc"
+import "valid.zc"
+
+def REPAIR_OK: int = 0;
+def REPAIR_OUT_OF_RANGE: int = 1;    // a finite coordinate, other than 0, is below 1e-50 or above 1e50 without its sign
+def REPAIR_UNSETTLED: int = 2;       // the edges cross again each time they are cut, or the result is not valid
+
+/// The memory of one repair. All blocks are freed together at the end.
+struct Pool {
+    blocks: void**;
+    n: usize;
+    cap: usize;
+}
+
+fn pool_get(m: Pool*, bytes: usize) -> void* {
+    m.blocks = (void**)grow_to(m.blocks, m.n, &m.cap, sizeof(void*));
+    let p: void* = calloc(1, bytes + 1);
+    if (p == NULL) { abort(); }
+    m.blocks[m.n] = p;
+    m.n += 1;
+    return p;
+}
+
+/// Room for item n of a list that starts as NULL.
+fn pool_room(m: Pool*, a: void*, n: usize, cap: usize*, size: usize) -> void* {
+    if (n < *cap) { return a; }
+    let more: usize = *cap == 0 ? 8 : 2 * *cap;
+    let b = pool_get(m, more * size);
+    if (n > 0) { memcpy(b, a, n * size); }
+    *cap = more;
+    return b;
+}
+
+fn pool_free(m: Pool*) {
+    for i in 0..m.n { free(m.blocks[i]); }
+    free(m.blocks);
+}
+
+struct Pts {
+    a: Pt*;
+    n: usize;
+    cap: usize;
+}
+
+fn pts_push(m: Pool*, s: Pts*, p: Pt) {
+    s.a = (Pt*)pool_room(m, s.a, s.n, &s.cap, sizeof(Pt));
+    s.a[s.n] = p;
+    s.n += 1;
+}
+
+struct PtsList {
+    a: Pts*;
+    n: usize;
+    cap: usize;
+}
+
+fn list_push(m: Pool*, s: PtsList*, p: Pts) {
+    s.a = (Pts*)pool_room(m, s.a, s.n, &s.cap, sizeof(Pts));
+    s.a[s.n] = p;
+    s.n += 1;
+}
+
+fn geom_copy(g: Geom*) -> Geom* {
+    let c = geom_new();
+    *c = *g;
+    c.xs = (f64*)copy_of(g.xs, g.npts * sizeof(f64));
+    c.ys = (f64*)copy_of(g.ys, g.npts * sizeof(f64));
+    c.cpts = g.npts;
+    c.rings = (Ring*)copy_of(g.rings, (usize)g.nrings * sizeof(Ring));
+    c.crings = g.nrings;
+    c.elems = (Elem*)copy_of(g.elems, (usize)g.nelems * sizeof(Elem));
+    c.celems = g.nelems;
+    return c;
+}
+
+fn copy_of(p: void*, bytes: usize) -> void* {
+    if (bytes == 0) { return NULL; }
+    let q = geom_grow(NULL, bytes);
+    memcpy(q, p, bytes);
+    return q;
+}
+
+/// A valid geometry with the area, the lines and the points of `g`, or NULL if it can't be repaired. A valid geometry comes
+/// back as it is. `why` gets a REPAIR code. Free the result with geom_free.
+fn rel_repair(g: Geom*, why: int*) -> Geom* {
+    *why = REPAIR_OK;
+    let valid = rel_is_valid(g);
+    if (valid == REL_TRUE) { return geom_copy(g); }
+    for i in 0..g.npts {
+        if ((isfinite(g.xs[i]) && !is_tame(g.xs[i])) || (isfinite(g.ys[i]) && !is_tame(g.ys[i]))) {
+            *why = REPAIR_OUT_OF_RANGE;
+            return NULL;
+        }
+    }
+    let m = Pool { blocks: NULL, n: 0, cap: 0 };
+    let to = geom_new();
+    if (valid == REL_FALSE) { add_repaired(&m, g, 0, to); }
+    pool_free(&m);
+    // An error of a step inside: then rounding left something that cannot be right.
+    if (valid != REL_FALSE || g_rel_fail || !geom_done(to) || rel_is_valid(to) != REL_TRUE) {
+        geom_free(to);
+        *why = REPAIR_UNSETTLED;
+        return NULL;
+    }
+    return to;
+}
+
+fn add_repaired(m: Pool*, g: Geom*, i: int, to: Geom*) {
+    let e = &g.elems[i];
+    let kind = e.kind;
+    if (g_rel_fail) { return; }
+    if (kind == G_COLLECTION) {
+        geom_begin(to, kind);
+        let k = i + 1;
+        while (k < e.end) {
+            add_repaired(m, g, k, to);
+            k = g.elems[k].end;
+        }
+        geom_end(to);
+    } else if (kind == G_MULTIPOINT || kind == G_MULTILINE) {
+        let runs = PtsList { a: NULL, n: 0, cap: 0 };
+        let least: usize = kind == G_MULTIPOINT ? 1 : 2;
+        for k in i + 1..e.end {
+            let p = clean_ring(m, g, g.elems[k].ring0);
+            if (p.n >= least) { list_push(m, &runs, p); }
+        }
+        // As in GEOS, a line that is alone needs no container, but a point keeps it.
+        let alone = kind == G_MULTILINE && runs.n == 1;
+        if (!alone) { geom_begin(to, kind); }
+        for k in 0..runs.n { add_run(to, kind == G_MULTIPOINT ? G_POINT : G_LINE, runs.a[k]); }
+        if (!alone) { geom_end(to); }
+    } else if (kind == G_POLYGON || kind == G_MULTIPOLYGON) {
+        let rings = rings_in(m, g, i);
+        let area = area_of(m, rings.a, rings.n);
+        if (area.n != 1 && (area.n != 0 || kind != G_POLYGON)) { geom_begin(to, G_MULTIPOLYGON); }
+        add_area(to, &area);
+        if (area.n == 0 && kind == G_POLYGON) { geom_begin(to, G_POLYGON); }
+        if (area.n != 1) { geom_end(to); }
+    } else {
+        let p = clean_ring(m, g, e.ring0);
+        let as_kind = kind;
+        if (kind == G_LINE && p.n == 1) { p.n = 0; }
+        if (kind == G_LINEARRING) {
+            // Too short for a ring. Else a ring that is not simple, or that lost its end, stays as a line.
+            if (p.n <= 3) { p.n = 0; }
+            else {
+                let closed = pt_eq(p.a[0], p.a[p.n - 1]);
+                let valid = REL_FALSE;
+                if (closed) {
+                    let one = geom_new();
+                    add_run(one, kind, p);
+                    valid = rel_is_valid(one);
+                    geom_free(one);
+                }
+                if (valid != REL_TRUE) { as_kind = G_LINE; }
+            }
+        }
+        add_run(to, as_kind, p);
+    }
+}
+
+/// The points of a ring without repeats, and without the points that are not finite.
+fn clean_ring(m: Pool*, g: Geom*, r: int) -> Pts {
+    let out = Pts { a: NULL, n: 0, cap: 0 };
+    let ring = g.rings[r];
+    for v in ring.first..ring.first + ring.n {
+        let q = geom_pt(g, v);
+        if (!isfinite(q.x) || !isfinite(q.y) || (out.n > 0 && pt_eq(q, out.a[out.n - 1]))) { continue; }
+        pts_push(m, &out, q);
+    }
+    return out;
+}
+
+fn add_ring_of(to: Geom*, p: Pts) {
+    geom_ring(to);
+    for k in 0..p.n { geom_xy(to, p.a[k].x, p.a[k].y); }
+}
+
+fn add_run(to: Geom*, kind: int, p: Pts) {
+    geom_begin(to, kind);
+    if (p.n > 0) { add_ring_of(to, p); }
+    geom_end(to);
+}
+
+def ROLE_SHELL: int = 0;
+def ROLE_HOLE: int = 1;
+def ROLE_EXTRA: int = 2;    // a hole that does not meet its shell
+
+/// A ring, and what it does with the area that it winds around, in polygon `of`.
+struct Outline {
+    p: Pts;
+    role: int;
+    of: usize;
+    box: Rect;
+}
+
+struct Outlines {
+    a: Outline*;
+    n: usize;
+    cap: usize;
+}
+
+/// The rings of a polygon or multipolygon.
+fn rings_in(m: Pool*, g: Geom*, i: int) -> Outlines {
+    let out = Outlines { a: NULL, n: 0, cap: 0 };
+    let of: usize = 0;
+    for k in i..g.elems[i].end {
+        let e = &g.elems[k];
+        if (e.kind != G_POLYGON || e.empty) { continue; }
+        let shell = out.n;
+        for r in e.ring0..e.ring0 + e.nrings {
+            let p = clean_ring(m, g, r);
+            // As in GEOS, a ring that lost its first point, and so its end, covers nothing.
+            if (p.n == 0 || !pt_eq(p.a[0], p.a[p.n - 1])) {
+                if (r == e.ring0) { break; }
+                continue;
+            }
+            out.a = (Outline*)pool_room(m, out.a, out.n, &out.cap, sizeof(Outline));
+            out.a[out.n] = Outline { p: p, role: r == e.ring0 ? ROLE_SHELL : ROLE_HOLE, of: of, box: g.rings[r].box };
+            out.n += 1;
+        }
+        of += 1;
+        if (out.n <= shell + 1) { continue; }
+        let whole = geom_of_outline(m, out.a[shell]);
+        // Without an area in its shell, a polygon has none.
+        if (g_rel_fail || whole.elems[0].empty) {
+            out.n = shell;
+            geom_free(whole);
+            if (g_rel_fail) { return out; }
+            continue;
+        }
+        let s = rel_scratch();
+        let area = rel_prepare(whole);
+        // A spike thinner than the rounding can get lost here, and then a hole that touches the shell only there is outside it.
+        for h in shell + 1..out.n {
+            let hole = geom_of_outline(m, out.a[h]);
+            // The next call clears an earlier error, so stop at the first one.
+            let met = g_rel_fail ? REL_ERROR : rel_prepared_op(REL_INTERSECTS, area, hole, NULL, s);
+            geom_free(hole);
+            if (met == REL_ERROR) { g_rel_fail = true; break; }
+            if (met == REL_FALSE) { out.a[h].role = ROLE_EXTRA; }
+        }
+        rel_prepared_free(area);
+        rel_scratch_free(s);
+        geom_free(whole);
+        if (g_rel_fail) { return out; }
+    }
+    return out;
+}
+
+/// The area that one ring winds around.
+fn geom_of_outline(m: Pool*, o: Outline) -> Geom* {
+    let to = geom_new();
+    o.role = ROLE_SHELL;
+    o.of = 0;
+    let area = area_of(m, &o, 1);
+    geom_begin(to, G_MULTIPOLYGON);
+    add_area(to, &area);
+    geom_end(to);
+    if (!geom_done(to)) { g_rel_fail = true; }
+    return to;
+}
+
+/// How many times the ring goes around q, counter-clockwise.
+fn winding(q: Pt, r: Pts) -> int {
+    let n = 0;
+    for i in 1..r.n {
+        let a = r.a[i - 1];
+        let b = r.a[i];
+        if (a.y <= q.y) {
+            if (b.y > q.y && orient_sign(a, b, q) > 0) { n += 1; }
+        } else if (b.y <= q.y && orient_sign(a, b, q) < 0) { n -= 1; }
+    }
+    return n;
+}
+
+/// A part of a ring. The ring goes `count` times from a to b, which is the greater point, and a negative count is the way back.
+struct Piece {
+    a: Pt;
+    b: Pt;
+    ring: usize;
+    count: int;
+    seq: usize;      // its place before a sort, so that equal pieces keep their order
+}
+
+struct Pieces {
+    a: Piece*;
+    n: usize;
+    cap: usize;
+}
+
+fn piece_push(m: Pool*, s: Pieces*, a: Pt, b: Pt, ring: usize, count: int) {
+    s.a = (Piece*)pool_room(m, s.a, s.n, &s.cap, sizeof(Piece));
+    let back = pt_cmp(a, b) > 0;
+    s.a[s.n] = Piece { a: back ? b : a, b: back ? a : b, ring: ring, count: back ? -count : count, seq: s.n };
+    s.n += 1;
+}
+
+/// The order of the two ends and the ring.
+fn piece_cmp(p: Piece*, q: Piece*) -> int {
+    let c = pt_cmp(p.a, q.a);
+    if (c != 0) { return c; }
+    c = pt_cmp(p.b, q.b);
+    if (c != 0) { return c; }
+    return p.ring < q.ring ? -1 : (p.ring > q.ring ? 1 : 0);
+}
+
+fn piece_cmp_c(x: const void*, y: const void*) -> int {
+    let p = (Piece*)x;
+    let q = (Piece*)y;
+    let c = piece_cmp(p, q);
+    if (c != 0) { return c; }
+    return p.seq < q.seq ? -1 : 1;
+}
+
+fn same_edge(p: Piece*, q: Piece*) -> bool {
+    return pt_eq(p.a, q.a) && pt_eq(p.b, q.b);
+}
+
+/// Sorts the pieces, and joins equal ones of the same ring.
+fn merge_pieces(s: Pieces*) {
+    if (s.n == 0) { return; }
+    qsort(s.a, s.n, sizeof(Piece), piece_cmp_c);
+    let n: usize = 0;
+    for i in 0..s.n {
+        if (n > 0 && piece_cmp(&s.a[n - 1], &s.a[i]) == 0) {
+            s.a[n - 1].count += s.a[i].count;
+            continue;
+        }
+        s.a[n] = s.a[i];
+        n += 1;
+    }
+    s.n = n;
+}
+
+/// The first piece of each edge, and then the number of pieces.
+fn edge_starts(m: Pool*, s: Pieces*, count: usize*) -> usize* {
+    let first = (usize*)pool_get(m, (s.n + 1) * sizeof(usize));
+    let n: usize = 0;
+    for i in 0..s.n {
+        if (i == 0 || !same_edge(&s.a[i - 1], &s.a[i])) { first[n] = i; n += 1; }
+    }
+    first[n] = s.n;
+    *count = n;
+    return first;
+}
+
+/// A point where an edge has to be cut.
+struct Cut {
+    edge: usize;
+    p: Pt;
+    along: f64;
+    seq: usize;
+}
+
+struct Cuts {
+    a: Cut*;
+    n: usize;
+    cap: usize;
+}
+
+/// How far p lies along the edge, times the length of the edge.
+fn along_edge(e: Piece*, p: Pt) -> f64 {
+    return (p.x - e.a.x) * (e.b.x - e.a.x) + (p.y - e.a.y) * (e.b.y - e.a.y);
+}
+
+fn cut_push(m: Pool*, s: Cuts*, e: Piece*, edge: usize, p: Pt) {
+    s.a = (Cut*)pool_room(m, s.a, s.n, &s.cap, sizeof(Cut));
+    s.a[s.n] = Cut { edge: edge, p: p, along: along_edge(e, p), seq: s.n };
+    s.n += 1;
+}
+
+/// Along the edge: a rounded cut lies beside it, so the order of the points is not enough.
+fn cut_cmp_c(x: const void*, y: const void*) -> int {
+    let p = (Cut*)x;
+    let q = (Cut*)y;
+    if (p.edge != q.edge) { return p.edge < q.edge ? -1 : 1; }
+    if (p.along < q.along) { return -1; }
+    if (p.along > q.along) { return 1; }
+    let c = pt_cmp(p.p, q.p);
+    if (c != 0) { return c; }
+    return p.seq < q.seq ? -1 : 1;
+}
+
+/// How often the edges are cut. Rounding moves a cut, so that an edge can then cross another one.
+def MAX_ROUNDS: int = 8;
+
+/// The pieces of the rings, which meet only at their ends.
+fn cut_rings(m: Pool*, rings: Outline*, n: usize) -> Pieces {
+    let s = pieces_of(m, rings, n, 0.0);
+    if (cut_all(m, &s, 0.0) || g_rel_fail) { return s; }
+    let most: f64 = 0.0;
+    for r in 0..n {
+        for i in 0..rings[r].p.n {
+            let p = rings[r].p.a[i];
+            most = max_of(most, max_of(fabs(p.x), fabs(p.y)));
+        }
+    }
+    // A power of 2, so that the points of the grid are exact.
+    let top: f64 = 1.0;
+    while (top < most) { top *= 2.0; }
+    while (top / 2.0 >= most) { top /= 2.0; }
+    // Edges that cross again and again are almost parallel. On the first grid, of 2^40 steps, a point moves by less than one
+    // part in 1e12. The second one has 2^36 steps.
+    let steps: f64[2] = [1099511627776.0, 68719476736.0];
+    for k in 0..2 {
+        let grid: f64 = top / steps[k];
+        s = pieces_of(m, rings, n, grid);
+        if (cut_all(m, &s, grid) || g_rel_fail) { return s; }
+    }
+    g_rel_fail = true;
+    return s;
+}
+
+/// The point of the grid next to p. The grid 0 has all points.
+fn snap(p: Pt, grid: f64) -> Pt {
+    if (grid == 0.0) { return p; }
+    return Pt { x: round(p.x / grid) * grid, y: round(p.y / grid) * grid };
+}
+
+fn pieces_of(m: Pool*, rings: Outline*, n: usize, grid: f64) -> Pieces {
+    let out = Pieces { a: NULL, n: 0, cap: 0 };
+    for r in 0..n {
+        for i in 1..rings[r].p.n {
+            let a = snap(rings[r].p.a[i - 1], grid);
+            let b = snap(rings[r].p.a[i], grid);
+            if (!pt_eq(a, b)) { piece_push(m, &out, a, b, r, 1); }
+        }
+    }
+    return out;
+}
+
+/// Cuts the pieces until they meet only at their ends. False if that takes too many rounds.
+fn cut_all(m: Pool*, s: Pieces*, grid: f64) -> bool {
+    for round_no in 0..MAX_ROUNDS {
+        merge_pieces(s);
+        let n: usize = 0;
+        let first = edge_starts(m, s, &n);
+        let edges = (Piece*)pool_get(m, n * sizeof(Piece));
+        let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
+        for e in 0..n {
+            edges[e] = s.a[first[e]];
+            let a = edges[e].a;
+            let b = edges[e].b;
+            tree_push(&t, Rect {
+                x0: min_of(a.x, b.x) - grid, y0: min_of(a.y, b.y) - grid,
+                x1: max_of(a.x, b.x) + grid, y1: max_of(a.y, b.y) + grid
+            }, e, 0);
+        }
+        tree_build(&t);
+        let cuts = Cuts { a: NULL, n: 0, cap: 0 };
+        for k in 0..t.leaves { find_cuts(m, edges, &t, k, t.n - 1, grid, &cuts); }
+        tree_free(&t);
+        if (g_rel_fail) { return false; }
+        if (cuts.n == 0) { return true; }
+        qsort(cuts.a, cuts.n, sizeof(Cut), cut_cmp_c);
+        let next = Pieces { a: NULL, n: 0, cap: 0 };
+        let c: usize = 0;
+        for e in 0..n {
+            let from = c;
+            while (c < cuts.n && cuts.a[c].edge == e) { c += 1; }
+            for i in first[e]..first[e + 1] {
+                let p = s.a[i];
+                let a = p.a;
+                for x in from..c {
+                    let q = cuts.a[x].p;
+                    if (!pt_eq(a, q)) { piece_push(m, &next, a, q, p.ring, p.count); }
+                    a = q;
+                }
+                if (!pt_eq(a, p.b)) { piece_push(m, &next, a, p.b, p.ring, p.count); }
+            }
+        }
+        *s = next;
+    }
+    return false;
+}
+
+/// The cuts that leaf k and the later leaves below node n make in each other.
+fn find_cuts(m: Pool*, edges: Piece*, t: Tree*, k: usize, n: usize, grid: f64, cuts: Cuts*) {
+    if (n <= k || !box_meets(t.nodes[n].box, t.nodes[k].box)) { return; }
+    if (t.nodes[n].end != 0) {
+        for c in t.nodes[n].first..t.nodes[n].end { find_cuts(m, edges, t, k, c, grid, cuts); }
+        return;
+    }
+    let id: usize[2] = [t.nodes[k].first, t.nodes[n].first];
+    let u = &edges[id[0]];
+    let v = &edges[id[1]];
+    if (grid > 0.0) {
+        let before = cuts.n;
+        if (beside(v.a, u, grid)) { cut_push(m, cuts, u, id[0], v.a); }
+        if (beside(v.b, u, grid)) { cut_push(m, cuts, u, id[0], v.b); }
+        if (beside(u.a, v, grid)) { cut_push(m, cuts, v, id[1], u.a); }
+        if (beside(u.b, v, grid)) { cut_push(m, cuts, v, id[1], u.b); }
+        // A crossing next to an end would else move along the edge by one step in each round.
+        if (cuts.n > before) { return; }
+    }
+    let h = seg_hit(u.a, u.b, v.a, v.b);
+    for c in 0..h.n {
+        let q = snap(c == 0 ? h.a : h.b, grid);
+        if (grid > 0.0) { q = held_in(held_in(q, u), v); }
+        for w in 0..2 {
+            let e = &edges[id[w]];
+            if (!pt_eq(q, e.a) && !pt_eq(q, e.b)) { cut_push(m, cuts, e, id[w], q); }
+        }
+    }
+}
+
+/// q, or the end of the edge that it lies beyond. Else the same cut would come back in each round.
+fn held_in(q: Pt, e: Piece*) -> Pt {
+    let along: f64 = along_edge(e, q);
+    if (along <= 0.0) { return e.a; }
+    return along >= along_edge(e, e.b) ? e.b : q;
+}
+
+/// True if q, which is not an end of the edge, is at most half a step of the grid away from it.
+fn beside(q: Pt, e: Piece*, grid: f64) -> bool {
+    if (pt_eq(q, e.a) || pt_eq(q, e.b)) { return false; }
+    let dx: f64 = e.b.x - e.a.x;
+    let dy: f64 = e.b.y - e.a.y;
+    let x: f64 = q.x - e.a.x;
+    let y: f64 = q.y - e.a.y;
+    let size: f64 = dx * dx + dy * dy;
+    let along: f64 = x * dx + y * dy;
+    if (along <= 0.0 || along >= size) { return false; }
+    let off: f64 = x * dy - y * dx;
+    return off * off <= size * grid * grid / 4.0;
+}
+
+/// The edges as a graph. Edge e gives the half edge 2 e from its a to its b, and 2 e + 1 for the way back.
+struct Graph {
+    s: Pieces;
+    first: usize*;    // the pieces of edge e are first[e] to first[e + 1]
+    pts: Pt*;
+    npts: usize;
+    from: usize*;     // the point where each half edge starts
+    n: usize;         // the number of half edges
+    out: usize*;      // the half edges from point p, counter-clockwise, are out[start[p]] to out[start[p + 1]]
+    start: usize*;
+    place: usize*;    // the place of each half edge in `out`
+}
+
+struct SeqPt {
+    p: Pt;
+    seq: usize;
+}
+
+fn seq_pt_cmp_c(x: const void*, y: const void*) -> int {
+    let a = (SeqPt*)x;
+    let b = (SeqPt*)y;
+    let c = pt_cmp(a.p, b.p);
+    if (c != 0) { return c; }
+    return a.seq < b.seq ? -1 : 1;
+}
+
+fn index_of_pt(a: Pt*, n: usize, q: Pt) -> usize {
+    let lo: usize = 0;
+    let hi = n;
+    while (hi - lo > 1) {
+        let mid = (lo + hi) / 2;
+        if (pt_cmp(a[mid], q) > 0) { hi = mid; } else { lo = mid; }
+    }
+    return lo;
+}
+
+fn half_end(g: Graph*, h: usize) -> Pt {
+    return g.pts[g.from[h ^ 1]];
+}
+
+fn graph_make(m: Pool*, g: Graph*, s: Pieces) {
+    let edges: usize = 0;
+    g.s = s;
+    g.first = edge_starts(m, &s, &edges);
+    g.n = 2 * edges;
+    let all = (SeqPt*)pool_get(m, g.n * sizeof(SeqPt));
+    for h in 0..g.n {
+        let p = &s.a[g.first[h / 2]];
+        all[h] = SeqPt { p: h % 2 == 0 ? p.a : p.b, seq: h };
+    }
+    qsort(all, g.n, sizeof(SeqPt), seq_pt_cmp_c);
+    g.pts = (Pt*)pool_get(m, g.n * sizeof(Pt));
+    g.npts = 0;
+    for h in 0..g.n {
+        if (g.npts > 0 && pt_eq(all[h].p, g.pts[g.npts - 1])) { continue; }
+        g.pts[g.npts] = all[h].p;
+        g.npts += 1;
+    }
+    g.from = (usize*)pool_get(m, g.n * sizeof(usize));
+    g.start = (usize*)pool_get(m, (g.npts + 1) * sizeof(usize));
+    for h in 0..g.n {
+        let e = &s.a[g.first[h / 2]];
+        let p = index_of_pt(g.pts, g.npts, h % 2 == 0 ? e.a : e.b);
+        g.from[h] = p;
+        g.start[p + 1] += 1;
+    }
+    for p in 0..g.npts { g.start[p + 1] += g.start[p]; }
+    let next = (usize*)pool_get(m, g.npts * sizeof(usize));
+    memcpy(next, g.start, g.npts * sizeof(usize));
+    g.out = (usize*)pool_get(m, g.n * sizeof(usize));
+    for h in 0..g.n {
+        g.out[next[g.from[h]]] = h;
+        next[g.from[h]] += 1;
+    }
+    // An insertion sort: few edges meet in most points.
+    // shortcut: this takes long if thousands of edges meet in one point.
+    for p in 0..g.npts {
+        for i in g.start[p] + 1..g.start[p + 1] {
+            let k = i;
+            while (k > g.start[p] && angle_cmp(g.pts[p], half_end(g, g.out[k - 1]), half_end(g, g.out[k])) > 0) {
+                let h = g.out[k];
+                g.out[k] = g.out[k - 1];
+                g.out[k - 1] = h;
+                k -= 1;
+            }
+        }
+    }
+    g.place = (usize*)pool_get(m, g.n * sizeof(usize));
+    for k in 0..g.n { g.place[g.out[k]] = k; }
+}
+
+/// The next half edge clockwise around the same point.
+fn clockwise(g: Graph*, h: usize) -> usize {
+    let p = g.from[h];
+    let k = g.place[h];
+    return g.out[k == g.start[p] ? g.start[p + 1] - 1 : k - 1];
+}
+
+/// Where the walk over the faces is: the winding numbers, and what follows from them.
+struct Walk {
+    windings: int*;
+    in_shell: bool*;   // for each polygon, if its shell winds around the place
+    holes: usize*;     // and how many of its holes do
+    covers: usize;     // the number of polygons and extra shells that cover the place
+}
+
+fn wind(w: Walk*, o: Outline*, ring: usize, by: int) {
+    let was = w.windings[ring] != 0;
+    w.windings[ring] += by;
+    let now = w.windings[ring] != 0;
+    if (was == now) { return; }
+    if (o.role == ROLE_EXTRA) {
+        if (now) { w.covers += 1; } else { w.covers -= 1; }
+        return;
+    }
+    let covered = w.in_shell[o.of] && w.holes[o.of] == 0;
+    if (o.role == ROLE_SHELL) { w.in_shell[o.of] = now; }
+    else if (now) { w.holes[o.of] += 1; }
+    else { w.holes[o.of] -= 1; }
+    let covered_now = w.in_shell[o.of] && w.holes[o.of] == 0;
+    if (covered_now && !covered) { w.covers += 1; }
+    if (covered && !covered_now) { w.covers -= 1; }
+}
+
+/// Moves the walk from the left of half edge h to its right.
+fn step_over(w: Walk*, g: Graph*, rings: Outline*, h: usize) {
+    for i in g.first[h / 2]..g.first[h / 2 + 1] {
+        // The place on the left of a ring has one turn more than that on its right.
+        let p = &g.s.a[i];
+        wind(w, &rings[p.ring], p.ring, h % 2 == 0 ? -p.count : p.count);
+    }
+}
+
+struct Around {
+    ring: usize;
+    turns: int;
+}
+
+/// For each half edge, if the area is on its left.
+fn sides_of(m: Pool*, g: Graph*, rings: Outline*, n: usize) -> bool* {
+    let inside = (bool*)pool_get(m, g.n * sizeof(bool));
+    let done = (bool*)pool_get(m, g.n * sizeof(bool));
+    let polygons: usize = 0;
+    for r in 0..n { if (rings[r].of >= polygons) { polygons = rings[r].of + 1; } }
+    let w = Walk {
+        windings: (int*)pool_get(m, n * sizeof(int)), in_shell: (bool*)pool_get(m, polygons * sizeof(bool)),
+        holes: (usize*)pool_get(m, polygons * sizeof(usize)), covers: 0
+    };
+    let seen = (bool*)pool_get(m, g.npts * sizeof(bool));
+    let has_ring = (bool*)pool_get(m, n * sizeof(bool));
+    let part = (usize*)pool_get(m, g.npts * sizeof(usize));
+    let own = (usize*)pool_get(m, n * sizeof(usize));
+    let around = (Around*)pool_get(m, n * sizeof(Around));
+    let stack = (Step*)pool_get(m, (g.n + 1) * sizeof(Step));
+    for p in 0..g.npts {
+        if (seen[p]) { continue; }
+        // The points are in order, so this is the leftmost point of a new connected part.
+        part[0] = p;
+        let nparts: usize = 1;
+        let at: usize = 0;
+        let nown: usize = 0;
+        seen[p] = true;
+        while (at < nparts) {
+            for k in g.start[part[at]]..g.start[part[at] + 1] {
+                let h = g.out[k];
+                for i in g.first[h / 2]..g.first[h / 2 + 1] {
+                    let r = g.s.a[i].ring;
+                    if (!has_ring[r]) { has_ring[r] = true; own[nown] = r; nown += 1; }
+                }
+                let q = g.from[h ^ 1];
+                if (!seen[q]) { seen[q] = true; part[nparts] = q; nparts += 1; }
+            }
+            at += 1;
+        }
+        // The other rings do not meet this part, so it lies on one side of each.
+        let naround: usize = 0;
+        for r in 0..n {
+            if (has_ring[r] || !box_has(rings[r].box, g.pts[p].x, g.pts[p].y)) { continue; }
+            let turns = winding(g.pts[p], rings[r].p);
+            if (turns != 0) { around[naround] = Around { ring: r, turns: turns }; naround += 1; }
+        }
+        for k in 0..nown { has_ring[own[k]] = false; }
+        for k in 0..naround { wind(&w, &rings[around[k].ring], around[k].ring, around[k].turns); }
+        walk_part(&w, g, rings, outer_edge(g, p), inside, done, stack);
+        for k in 0..naround { wind(&w, &rings[around[k].ring], around[k].ring, -around[k].turns); }
+    }
+    return inside;
+}
+
+/// The half edge from p, the leftmost point of its part, that has the outside on its left.
+fn outer_edge(g: Graph*, p: usize) -> usize {
+    // All edges go to the right. The last one that goes up or level, or else the last one, has nothing above it.
+    let last = g.out[g.start[p + 1] - 1];
+    for k in g.start[p]..g.start[p + 1] {
+        if (half_end(g, g.out[k]).y >= g.pts[p].y) { last = g.out[k]; }
+    }
+    return last;
+}
+
+/// A half edge of a face on the way, and the one by which the walk came in.
+struct Step {
+    at: usize;
+    came: usize;
+}
+
+/// Visits all faces of a part, from the one on the left of h. The walk is there before and after.
+fn walk_part(w: Walk*, g: Graph*, rings: Outline*, h: usize, inside: bool*, done: bool*, stack: Step*) {
+    let n: usize = 1;
+    stack[0] = Step { at: h, came: h };
+    mark_face(w, g, h, inside, done);
+    while (n > 0) {
+        let at = stack[n - 1].at;
+        let came = stack[n - 1].came;
+        if (!done[at ^ 1]) {
+            step_over(w, g, rings, at);
+            mark_face(w, g, at ^ 1, inside, done);
+            stack[n] = Step { at: at ^ 1, came: at ^ 1 };
+            n += 1;
+            continue;
+        }
+        let next = clockwise(g, at ^ 1);
+        stack[n - 1].at = next;
+        if (next != came) { continue; }
+        n -= 1;
+        if (n > 0) { step_over(w, g, rings, came); }
+    }
+}
+
+fn mark_face(w: Walk*, g: Graph*, from: usize, inside: bool*, done: bool*) {
+    let h = from;
+    while (true) {
+        inside[h] = w.covers > 0;
+        done[h] = true;
+        h = clockwise(g, h ^ 1);
+        if (h == from) { return; }
+    }
+}
+
+/// Twice the area of a closed ring, positive if it turns counter-clockwise.
+fn turned_area(r: Pts) -> f64 {
+    let sum: f64 = 0.0;
+    let o = r.a[0];
+    for i in 1..r.n {
+        let a = r.a[i - 1];
+        let b = r.a[i];
+        sum += (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y);
+    }
+    return sum;
+}
+
+fn pts_box(r: Pts) -> Rect {
+    let b = Rect { x0: r.a[0].x, y0: r.a[0].y, x1: r.a[0].x, y1: r.a[0].y };
+    for i in 1..r.n { box_join(&b, Rect { x0: r.a[i].x, y0: r.a[i].y, x1: r.a[i].x, y1: r.a[i].y }); }
+    return b;
+}
+
+/// The coordinates of a ring in two arrays: xs, and ys = xs + r.n.
+fn split_xy(m: Pool*, r: Pts) -> f64* {
+    let xs = (f64*)pool_get(m, 2 * r.n * sizeof(f64));
+    for i in 0..r.n { xs[i] = r.a[i].x; xs[r.n + i] = r.a[i].y; }
+    return xs;
+}
+
+/// A polygon: its shell first, then its holes.
+struct Loop {
+    rings: PtsList;
+    xs: f64*;
+    box: Rect;
+    size: f64;
+}
+
+struct Loops {
+    a: Loop*;
+    n: usize;
+    cap: usize;
+}
+
+fn add_area(to: Geom*, area: Loops*) {
+    for i in 0..area.n {
+        geom_begin(to, G_POLYGON);
+        for k in 0..area.a[i].rings.n { add_ring_of(to, area.a[i].rings.a[k]); }
+        geom_end(to);
+    }
+}
+
+/// The polygons that the rings cover.
+fn area_of(m: Pool*, rings: Outline*, n: usize) -> Loops {
+    let out = Loops { a: NULL, n: 0, cap: 0 };
+    let s = cut_rings(m, rings, n);
+    if (g_rel_fail || s.n == 0) { return out; }
+    let g: Graph;
+    memset(&g, 0, sizeof(Graph));
+    graph_make(m, &g, s);
+    if (g_rel_fail) { return out; }
+    let inside = sides_of(m, &g, rings, n);
+    if (g_rel_fail) { return out; }
+    // Holes that do not touch the shell around them.
+    let loose = PtsList { a: NULL, n: 0, cap: 0 };
+    let used = (bool*)pool_get(m, g.n * sizeof(bool));
+    // The place of each point in the way so far, plus 1.
+    let seen = (usize*)pool_get(m, g.npts * sizeof(usize));
+    let way = (usize*)pool_get(m, (g.npts + 1) * sizeof(usize));
+    for from in 0..g.n {
+        if (used[from] || !inside[from] || inside[from ^ 1]) { continue; }
+        // Around the area, with the area on the left. The way can pass a point again: each such loop is a ring of its own.
+        let nway: usize = 1;
+        way[0] = g.from[from];
+        seen[way[0]] = 1;
+        let found = PtsList { a: NULL, n: 0, cap: 0 };
+        let h = from;
+        while (true) {
+            used[h] = true;
+            let to = g.from[h ^ 1];
+            if (seen[to] > 0) {
+                let first = seen[to] - 1;
+                let ring = Pts { a: NULL, n: 0, cap: 0 };
+                for k in first..nway { pts_push(m, &ring, g.pts[way[k]]); }
+                pts_push(m, &ring, g.pts[to]);
+                list_push(m, &found, ring);
+                for k in first + 1..nway { seen[way[k]] = 0; }
+                nway = first + 1;
+            } else {
+                way[nway] = to;
+                nway += 1;
+                seen[to] = nway;
+            }
+            h = clockwise(&g, h ^ 1);
+            while (inside[h ^ 1] || !inside[h]) { h = clockwise(&g, h); }
+            if (h == from) { break; }
+        }
+        for k in 0..nway { seen[way[k]] = 0; }
+        let shell = found.n;
+        for i in 0..found.n {
+            let xy = split_xy(m, found.a[i]);
+            if (ring_ccw(xy, xy + found.a[i].n, found.a[i].n)) { shell = i; }
+        }
+        if (shell == found.n) {
+            for i in 0..found.n { list_push(m, &loose, found.a[i]); }
+            continue;
+        }
+        let one = found.a[shell];
+        let loop_ = Loop { rings: PtsList { a: NULL, n: 0, cap: 0 }, xs: split_xy(m, one), box: pts_box(one), size: turned_area(one) };
+        list_push(m, &loop_.rings, one);
+        for i in 0..found.n { if (i != shell) { list_push(m, &loop_.rings, found.a[i]); } }
+        out.a = (Loop*)pool_room(m, out.a, out.n, &out.cap, sizeof(Loop));
+        out.a[out.n] = loop_;
+        out.n += 1;
+    }
+    if (loose.n == 0) { return out; }
+    if (out.n == 0) { g_rel_fail = true; return out; }
+    let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
+    for i in 0..out.n { tree_push(&t, out.a[i].box, i, 0); }
+    tree_build(&t);
+    let near = Found { a: NULL, n: 0, cap: 0 };
+    for i in 0..loose.n {
+        near.n = 0;
+        find_covering(&t, t.n - 1, pts_box(loose.a[i]), &near);
+        let best = out.n;
+        for k in 0..near.n {
+            let c = near.a[k];
+            if (best < out.n && out.a[best].size <= out.a[c].size) { continue; }
+            if (outline_in(loose.a[i], &out.a[c])) { best = c; }
+        }
+        if (best == out.n) { g_rel_fail = true; break; }
+        list_push(m, &out.a[best].rings, loose.a[i]);
+    }
+    tree_free(&t);
+    free(near.a);
+    return out;
+}
+
+/// True if a ring lies in the shell of a polygon. Their edges do not cross, and they are not equal.
+fn outline_in(r: Pts, o: Loop*) -> bool {
+    let n = o.rings.a[0].n;
+    for i in 0..r.n {
+        let l = locate_ring(r.a[i], o.xs, o.xs + n, n);
+        if (l != LOC_BOUNDARY) { return l == LOC_INTERIOR; }
+    }
+    return false;
+}

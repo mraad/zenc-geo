@@ -38,6 +38,7 @@ path: 1F20F1102 crosses
 plot: FF2F11212 touches
 plot: next to the park
 open ring: a ring is not closed
+bow tie: valid 0, repaired: valid 1, 2 polygons
 == examples/pip/pip.zc
 zones 3, points 7
 in a zone 5, outside 2, in more than one zone 1

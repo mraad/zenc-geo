@@ -144,6 +144,28 @@ fn turn(a: Pt, b: Pt) -> int {
     return b.y >= a.y ? 1 : 2;
 }
 
+/// Adds the chains of the last points, from `first` on, that meet the box. They belong to the line or ring e.strs[e.nstrs].
+fn add_chains(e: Edges*, first: usize, box: Rect) {
+    let n = e.npts - first;
+    let from = first;
+    // A line or ring with one distinct point has no segment, but it is a leaf too.
+    for k in (n == 1 ? first : first + 1)..first + n {
+        if (k + 1 < first + n && turn(e.pts[k - 1], e.pts[k]) == turn(e.pts[k], e.pts[k + 1])) { continue; }
+        let a = e.pts[from];
+        let b = e.pts[k];
+        let c = Rect {
+            x0: a.x < b.x ? a.x : b.x, y0: a.y < b.y ? a.y : b.y,
+            x1: a.x < b.x ? b.x : a.x, y1: a.y < b.y ? b.y : a.y
+        };
+        if (box_meets(box, c)) {
+            e.chains = (Chain*)grow_to(e.chains, e.nchains, &e.cchains, sizeof(Chain));
+            e.chains[e.nchains] = Chain { str: (int)e.nstrs, first: from, last: k, box: c };
+            e.nchains += 1;
+        }
+        from = k;
+    }
+}
+
 /// Adds the lines and rings of one geometry that meet the box.
 fn edges_add(e: Edges*, s: Side*, side: int, box: Rect) {
     let g = s.g;
@@ -170,23 +192,7 @@ fn edges_add(e: Edges*, s: Side*, side: int, box: Rect) {
                 poly: poly, closed: pt_eq(e.pts[first], e.pts[first + n - 1]),
                 src: r, rev: rev
             };
-            let from = first;
-            // A line or ring with one distinct point has no segment, but it is a leaf too.
-            for k in (n == 1 ? first : first + 1)..first + n {
-                if (k + 1 < first + n && turn(e.pts[k - 1], e.pts[k]) == turn(e.pts[k], e.pts[k + 1])) { continue; }
-                let a = e.pts[from];
-                let b = e.pts[k];
-                let c = Rect {
-                    x0: a.x < b.x ? a.x : b.x, y0: a.y < b.y ? a.y : b.y,
-                    x1: a.x < b.x ? b.x : a.x, y1: a.y < b.y ? b.y : a.y
-                };
-                if (box_meets(box, c)) {
-                    e.chains = (Chain*)grow_to(e.chains, e.nchains, &e.cchains, sizeof(Chain));
-                    e.chains[e.nchains] = Chain { str: (int)e.nstrs, first: from, last: k, box: c };
-                    e.nchains += 1;
-                }
-                from = k;
-            }
+            add_chains(e, first, box);
             e.nstrs += 1;
         }
     }

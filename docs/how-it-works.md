@@ -30,10 +30,11 @@ A program imports only the modules that it needs. The native modules do not use 
 | `native.zc` | Native Zen C port: WKB read, area, centroid, convex hull, point in polygon. |
 | `overlay.zc` | Native intersection and relation of two simple polygons (section [5](#5-intersection-and-relation)). |
 | `buffer.zc` | Native buffer of a simple polygon by a positive or negative distance (section [6](#6-buffer)). |
-| `relate/` | The spatial predicates (section [7](#7-spatial-predicates)). `relate/wkb.zc` reads WKB of all 2D types. |
+| `relate/` | The spatial predicates (section [7](#7-spatial-predicates)). `relate/wkb.zc` reads WKB of all 2D types. `relate/valid.zc` checks a geometry and `relate/repair.zc` repairs it. |
 | `tests/test_wkb.zc` | Tests for the WKB reader: GEOS gives the same geometry, and bad bytes give an error. |
 | `tests/test_relate.zc`, `tests/test_robust.zc`, `tests/test_batch.zc` | Tests for the spatial predicates, their arithmetic and the batch calls. |
-| `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, and `farm.sh` for more than one machine. |
+| `tests/test_repair.zc` | Tests for the range check, the validity and the repair. |
+| `tests/parity/` | Comparison of `relate/` with GEOS: test files, random pairs, `repair.sh` for validity and repair, and `farm.sh` for more than one machine. |
 | `join.zc` | Polygon and tile join: GEOS, native and raster methods, threads and shards (section [5.8 of benchmarks.md](benchmarks.md#58-the-join-an-index-and-threads-help-a-raster-filter-does-not)). |
 | `records.zc` | Reads the data file with `mmap`, and times the passes. Used by `bench.zc` and `join.zc`. |
 | `minmax.h` | Minimum and maximum: a comparison on x86, `fmin` and `fmax` on arm64. The orientation test, without fused multiply-add. |
@@ -205,6 +206,34 @@ The results are those of the unprepared C API of GEOS 3.15.1 on Linux, also its 
 The table is from the first complete version with prepared geometries. The changes after it have their own runs, also without a mismatch: 98,000,000 pairs for the vector instructions, 24,500,000 for the batch calls, 10,000,000 from a clean clone of the final code (seed 99), and 6,050,000 for the height-first step of the point-in-ring test. Each call runs with and without a prepared geometry. The random pairs ran on four Linux machines: `farm.sh 80000000 501`, `farm.sh 16000000 502 --nonfinite` and `farm.sh 2000000 503 --big`. In 1,028,338 of the pairs with NaN, GEOS refuses to build one of the two geometries, and so does `relate`.
 
 There is one planned difference, in 49,604 of the results: where GEOS 3.15.1 stops with a segmentation fault ([libgeos #1594](https://github.com/libgeos/geos/issues/1594)), `relate` returns an error. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
+
+### Check and repair
+
+No other call checks or repairs a geometry. Call these functions yourself, for example after you read the data:
+
+```zc
+import "relate/repair.zc"
+
+let degrees = Rect { x0: -180.0, y0: -90.0, x1: 180.0, y1: 90.0 };
+if (!geom_fits(g, degrees)) { /* a coordinate is outside the limits, NaN or infinite */ }
+let v = rel_is_valid(g);             // 1 valid, 0 not valid, 2 error: the result of GEOSisValid
+let why = 0;
+let good = rel_repair(g, &why);      // a new geometry for geom_free, or NULL
+```
+
+`rel_repair` uses the rules of GeometryFixer in JTS, which is the "structure" method of `GEOSMakeValid`:
+
+- A ring covers the area that it goes around. A ring in the shape of an 8 becomes two polygons.
+- A hole is removed from its shell. A hole outside its shell becomes a polygon.
+- The parts of a multipolygon are joined.
+- Points with a NaN or an infinity, and parts of an area without a width, are removed.
+- A valid geometry does not change.
+
+The result is NULL in two cases. `REPAIR_OUT_OF_RANGE`: the geometry is not valid, and a coordinate other than 0 is below 1e-50 or above 1e50 without its sign. `REPAIR_UNSETTLED`: because of rounding, the edges cross again after each cut. This is very rare.
+
+The function cuts all edges where they meet, and sorts the edges around each point. Then it goes over the faces between the edges, and counts how many times each ring goes around a face. This count shows which faces are in the area.
+
+`tests/parity/repair.sh 600000 302` compares both functions with GEOS on random shapes. Seed 302 gave 1,174,132 equal validity results and 209,327 repairs, with 0 mismatches. A repair must be valid for GEOS and cover the same area, within 1e-11 of the largest coordinate. [`known.md`](../tests/parity/known.md#repair) has the known differences.
 
 The method is RelateNG by Martin Davis, from the JTS Topology Suite ([`relate/LICENSE-JTS.txt`](../relate/LICENSE-JTS.txt)).
 

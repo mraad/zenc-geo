@@ -1,0 +1,382 @@
+// Whether a geometry is valid by the OGC rules, with the results of GEOSisValid. The rules are
+// those of IsValidOp and PolygonTopologyAnalyzer in JTS (relate/LICENSE-JTS.txt).
+//
+// An error in the arithmetic sets g_rel_fail. Each step then stops, and rel_is_valid returns REL_ERROR.
+
+import "geom.zc"
+import "robust.zc"
+import "node.zc"
+import "locate.zc"
+import "edges.zc"
+import "index.zc"
+import "matrix.zc"
+
+/// True if all coordinates are finite and in `limits`, for example those of a spatial reference.
+/// An empty geometry fits.
+fn geom_fits(g: Geom*, limits: Rect) -> bool {
+    return g.finite && (g.elems[0].empty || box_covers(limits, g.elems[0].box));
+}
+
+/// A ring that meets another ring of its polygon in a point.
+struct Touch {
+    id: int;
+    p: Pt;
+    str: int;
+}
+
+/// The touches, two for each contact.
+///
+/// With `exact` the search has the steps of GEOS, because an error in a later step can replace the answer.
+/// A wrong contact, or two rings that touch in two points, makes GEOS done: from there it takes only the
+/// first pair of each chain.
+struct Touches {
+    a: Touch*;
+    n: usize;
+    cap: usize;
+    exact: bool;
+    done: bool;
+    wrong: bool;
+}
+
+/// 1 if the geometry is valid, 0 if not, 2 for an error. An empty geometry is valid, and one with a NaN or
+/// an infinity is not.
+fn rel_is_valid(g: Geom*) -> int {
+    g_rel_fail = false;
+    // One member after the other, as in GEOS: an error in one comes before the answer of the next.
+    for i in 0..g.nelems {
+        let e = &g.elems[i];
+        let kind = e.kind;
+        if (e.empty || !(kind == G_POINT || is_line(kind) || is_polygonal(g, i))) { continue; }
+        for k in i..e.end {
+            let m = &g.elems[k];
+            for r in m.ring0..m.ring0 + m.nrings {
+                let ring = g.rings[r];
+                if (ring.n == 0) { continue; }
+                if (!g.finite) {
+                    for v in ring.first..ring.first + ring.n {
+                        if (!isfinite(g.xs[v]) || !isfinite(g.ys[v])) { return REL_FALSE; }
+                    }
+                }
+                if (!has_distinct(g, r, kind == G_POINT ? 1 : (kind == G_LINE ? 2 : 4))) { return REL_FALSE; }
+            }
+        }
+        if (kind == G_POINT || kind == G_LINE) { continue; }
+        let t = Touches { a: NULL, n: 0, cap: 0, exact: !g.tame, done: false, wrong: false };
+        let ok = rings_apart(g, i, &t);
+        if (ok && kind != G_LINEARRING) {
+            for k in i..e.end {
+                if (ok && g.elems[k].kind == G_POLYGON) { ok = holes_in_shell(g, k); }
+            }
+            for k in i..e.end {
+                if (ok && g.elems[k].kind == G_POLYGON) { ok = !holes_nested(g, k) && !g_rel_fail; }
+            }
+            ok = ok && !shells_nested(g, i) && interior_whole(&t);
+        }
+        free(t.a);
+        if (g_rel_fail) { return REL_ERROR; }
+        if (!ok) { return REL_FALSE; }
+    }
+    return REL_TRUE;
+}
+
+/// True if the ring or line has `n` vertices, where equal neighbours count once.
+fn has_distinct(g: Geom*, r: int, n: int) -> bool {
+    let ring = g.rings[r];
+    let found = 1;
+    for i in ring.first + 1..ring.first + ring.n {
+        if (found >= n) { return true; }
+        if (!pt_eq(geom_pt(g, i), geom_pt(g, i - 1))) { found += 1; }
+    }
+    return found >= n;
+}
+
+/// False if two rings of element i cross or share a line, or if a ring touches itself. `t` gets the
+/// points where rings of one polygon meet.
+fn rings_apart(g: Geom*, i: int, t: Touches*) -> bool {
+    let e = (Edges*)calloc(1, sizeof(Edges));
+    if (e == NULL) { abort(); }
+    let top = &g.elems[i];
+    for k in i..top.end {
+        let m = &g.elems[k];
+        for r in m.ring0..m.ring0 + m.nrings {
+            if (g.rings[r].n == 0) { continue; }
+            let first = e.npts;
+            push_ring(&e.pts, &e.npts, &e.cpts, g, r, false, false);
+            e.strs = (Str*)grow_to(e.strs, e.nstrs, &e.cstrs, sizeof(Str));
+            e.strs[e.nstrs] = Str {
+                first: first, n: e.npts - first, side: 0, area: true, id: k, ring: r - m.ring0,
+                poly: i, closed: true, src: r, rev: false
+            };
+            add_chains(e, first, top.box);
+            e.nstrs += 1;
+        }
+    }
+    // The order of the tree of GEOS: with extreme coordinates, a wrong contact or an error can come first.
+    let tree = edges_tree(e);
+    let ok = true;
+    for k in 0..tree.leaves {
+        if (ok && !g_rel_fail && !chain_right(e, k, tree.n - 1, t) && !t.exact) { ok = false; }
+    }
+    ok = ok && !t.wrong && !g_rel_fail;
+    edges_free(e);
+    free(e);
+    return ok;
+}
+
+/// The chain of leaf c with those of the later leaves below node n. False stops the search for this chain.
+fn chain_right(e: Edges*, c: usize, n: usize, t: Touches*) -> bool {
+    let node = e.tree.nodes[n];
+    let u = &e.chains[e.tree.nodes[c].first];
+    if (!box_meets(node.box, u.box)) { return true; }
+    if (node.end != 0) {
+        for k in node.first..node.end { if (!chain_right(e, c, k, t)) { return false; } }
+        return true;
+    }
+    if (n <= c) { return true; }
+    let v = &e.chains[node.first];
+    return chains_right(e, u.str, u.first, u.last, v.str, v.first, v.last, t) && !t.done;
+}
+
+fn chains_right(e: Edges*, u: int, a0: usize, a1: usize, v: int, b0: usize, b1: usize, t: Touches*) -> bool {
+    if (a1 - a0 == 1 && b1 - b0 == 1) {
+        let right = contact_right(e, SegRef { str: u, i: a0 }, SegRef { str: v, i: b0 }, t);
+        if (right || !t.exact || g_rel_fail) { return right; }
+        t.wrong = true;
+        t.done = true;
+        return true;
+    }
+    if (!boxes_meet(e.pts[a0], e.pts[a1], e.pts[b0], e.pts[b1])) { return true; }
+    let am = (a0 + a1) / 2;
+    let bm = (b0 + b1) / 2;
+    if (a0 < am && b0 < bm && !chains_right(e, u, a0, am, v, b0, bm, t)) { return false; }
+    if (a0 < am && bm < b1 && !chains_right(e, u, a0, am, v, bm, b1, t)) { return false; }
+    if (am < a1 && b0 < bm && !chains_right(e, u, am, a1, v, b0, bm, t)) { return false; }
+    if (am < a1 && bm < b1 && !chains_right(e, u, am, a1, v, bm, b1, t)) { return false; }
+    return true;
+}
+
+/// True if two segments may meet as they do. A touch of two rings of one polygon is kept.
+fn contact_right(e: Edges*, u: SegRef, v: SegRef, t: Touches*) -> bool {
+    let h = seg_hit(e.pts[u.i], e.pts[u.i + 1], e.pts[v.i], e.pts[v.i + 1]);
+    if (g_rel_fail) { return false; }
+    if (h.n == 0) { return true; }
+    if (h.proper || h.n > 1) { return false; }
+    if (u.str == v.str) {
+        let apart = u.i > v.i ? u.i - v.i : v.i - u.i;
+        return apart <= 1 || apart + 2 >= e.strs[u.str].n;
+    }
+    let q = h.a;
+    // The next segment has a contact at its start.
+    if (pt_eq(q, e.pts[u.i + 1]) || pt_eq(q, e.pts[v.i + 1])) { return true; }
+    let a = make_section(e, u, q, 0);
+    let b = make_section(e, v, q, 0);
+    let cross = paths_cross(q, a.v0, a.v1, b.v0, b.v1);
+    if (cross || g_rel_fail) { return false; }
+    if (e.strs[u.str].id == e.strs[v.str].id) {
+        if (t.exact) { t.done = t.done || double_touch(t, u.str, v.str, q); }
+        push_touch(t, Touch { id: e.strs[u.str].id, p: q, str: u.str });
+        push_touch(t, Touch { id: e.strs[u.str].id, p: q, str: v.str });
+    }
+    return true;
+}
+
+/// True if the rings u and v also touch in another point than q.
+fn double_touch(t: Touches*, u: int, v: int, q: Pt) -> bool {
+    for k in 0..t.n / 2 {
+        let a = t.a[2 * k];
+        let b = t.a[2 * k + 1].str;
+        if (((a.str == u && b == v) || (a.str == v && b == u)) && !pt_eq(a.p, q)) { return true; }
+    }
+    return false;
+}
+
+fn push_touch(t: Touches*, x: Touch) {
+    t.a = (Touch*)grow_to(t.a, t.n, &t.cap, sizeof(Touch));
+    t.a[t.n] = x;
+    t.n += 1;
+}
+
+fn touch_cmp_c(x: const void*, y: const void*) -> int {
+    let a = (Touch*)x;
+    let b = (Touch*)y;
+    if (a.id != b.id) { return a.id < b.id ? -1 : 1; }
+    let c = pt_cmp(a.p, b.p);
+    if (c != 0) { return c; }
+    return a.str < b.str ? -1 : (a.str > b.str ? 1 : 0);
+}
+
+/// Rings and the points where they touch are the nodes of a graph. A cycle in it encloses a part of the interior.
+fn interior_whole(t: Touches*) -> bool {
+    if (t.n == 0) { return true; }
+    qsort(t.a, t.n, sizeof(Touch), touch_cmp_c);
+    let past: usize = 0;
+    for i in 0..t.n { if ((usize)t.a[i].str >= past) { past = (usize)t.a[i].str + 1; } }
+    // The parent of each ring in its tree, then of each point.
+    let up = (usize*)geom_grow(NULL, (past + t.n) * sizeof(usize));
+    for i in 0..past { up[i] = i; }
+    let n = past;
+    let ok = true;
+    for i in 0..t.n {
+        let x = t.a[i];
+        if (i == 0 || t.a[i - 1].id != x.id || !pt_eq(t.a[i - 1].p, x.p)) {
+            up[n] = n;
+            n += 1;
+        } else if (t.a[i - 1].str == x.str) { continue; }
+        let a = root_of(up, (usize)x.str);
+        let b = root_of(up, n - 1);
+        if (a == b) { ok = false; break; }
+        up[a] = b;
+    }
+    free(up);
+    return ok;
+}
+
+fn root_of(up: usize*, from: usize) -> usize {
+    let i = from;
+    while (up[i] != i) {
+        up[i] = up[up[i]];
+        i = up[i];
+    }
+    return i;
+}
+
+/// Indexes that a search in a tree finds.
+struct Found {
+    a: usize*;
+    n: usize;
+    cap: usize;
+}
+
+/// The items below node n with a box that covers b.
+fn find_covering(t: Tree*, n: usize, b: Rect, out: Found*) {
+    let node = t.nodes[n];
+    if (!box_covers(node.box, b)) { return; }
+    if (node.end == 0) {
+        out.a = (usize*)grow_to(out.a, out.n, &out.cap, sizeof(usize));
+        out.a[out.n] = node.first;
+        out.n += 1;
+        return;
+    }
+    for k in node.first..node.end { find_covering(t, k, b, out); }
+}
+
+/// True if the holes of polygon i are in its shell. Their edges do not cross.
+fn holes_in_shell(g: Geom*, i: int) -> bool {
+    let e = &g.elems[i];
+    if (e.empty) { return true; }
+    for r in e.ring0 + 1..e.ring0 + e.nrings {
+        if (g.rings[r].n == 0) { continue; }
+        if (!box_covers(g.rings[e.ring0].box, g.rings[r].box) || !ring_in(g, r, e.ring0)) { return false; }
+    }
+    return true;
+}
+
+/// True if a hole of polygon i is in another one, or for an error. Their edges do not cross.
+fn holes_nested(g: Geom*, i: int) -> bool {
+    let e = &g.elems[i];
+    if (e.empty || e.nrings < 3) { return false; }
+    let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
+    let near = Found { a: NULL, n: 0, cap: 0 };
+    let nested = false;
+    for r in e.ring0 + 1..e.ring0 + e.nrings {
+        if (g.rings[r].n > 0) { tree_push(&t, g.rings[r].box, (usize)r, 0); }
+    }
+    if (t.n > 1) {
+        tree_build(&t);
+        for r in e.ring0 + 1..e.ring0 + e.nrings {
+            if (nested) { break; }
+            if (g.rings[r].n == 0) { continue; }
+            near.n = 0;
+            find_covering(&t, t.n - 1, g.rings[r].box, &near);
+            for k in 0..near.n {
+                if (!nested && near.a[k] != (usize)r) { nested = ring_in(g, r, (int)near.a[k]) || g_rel_fail; }
+            }
+        }
+    }
+    tree_free(&t);
+    free(near.a);
+    return nested;
+}
+
+/// True if a member of multipolygon i lies in another one. A member in a hole does not.
+fn shells_nested(g: Geom*, i: int) -> bool {
+    let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
+    let near = Found { a: NULL, n: 0, cap: 0 };
+    let nested = false;
+    let end = g.elems[i].end;
+    for k in i + 1..end { if (!g.elems[k].empty) { tree_push(&t, g.elems[k].box, (usize)k, 0); } }
+    if (t.n > 1) {
+        tree_build(&t);
+        for k in i + 1..end {
+            if (nested) { break; }
+            if (g.elems[k].empty) { continue; }
+            near.n = 0;
+            find_covering(&t, t.n - 1, g.elems[k].box, &near);
+            for m in 0..near.n {
+                if (!nested && near.a[m] != (usize)k) { nested = shell_in(g, k, (int)near.a[m]) || g_rel_fail; }
+            }
+        }
+    }
+    tree_free(&t);
+    free(near.a);
+    return nested;
+}
+
+fn shell_in(g: Geom*, inner: int, outer: int) -> bool {
+    let shell = g.elems[inner].ring0;
+    let first = g.rings[shell].first;
+    let o = &g.elems[outer];
+    for v in first..first + 2 {
+        let l = locate_in_polygon(g, o, geom_pt(g, v), NULL);
+        if (l != LOC_BOUNDARY) { return l == LOC_INTERIOR; }
+    }
+    // Both vertices are on the boundary, so the edges there decide.
+    if (!ring_in(g, shell, o.ring0)) { return false; }
+    for r in o.ring0 + 1..o.ring0 + o.nrings {
+        if (box_covers(g.rings[r].box, g.rings[shell].box) && ring_in(g, shell, r)) { return false; }
+    }
+    return true;
+}
+
+/// Location in a ring with finite coordinates.
+fn locate_ring(q: Pt, xs: f64*, ys: f64*, n: usize) -> int {
+    if (n <= RAY_LONG) { return locate_in_ring_finite(q, xs, ys, n); }
+    let c = ray_count(q, xs, ys, xs + 1, ys + 1, n - 1);
+    return c < 0 ? LOC_BOUNDARY : (c % 2 == 1 ? LOC_INTERIOR : LOC_EXTERIOR);
+}
+
+/// True if ring r lies inside ring o. Their edges do not cross.
+// shortcut: it walks over all of `o`, so many holes in a very long shell take long. An index per ring would help.
+fn ring_in(g: Geom*, r: int, o: int) -> bool {
+    if (g_rel_fail) { return false; }
+    let ring = g.rings[r];
+    let outer = g.rings[o];
+    let q = geom_pt(g, ring.first);
+    let l = locate_ring(q, g.xs + outer.first, g.ys + outer.first, outer.n);
+    if (l != LOC_BOUNDARY) { return l == LOC_INTERIOR; }
+    let next = ring.first + 1;
+    while (pt_eq(geom_pt(g, next), q) && next + 1 < ring.first + ring.n) { next += 1; }
+    // The edges of `o` at q.
+    let n = outer.n - 1;
+    let k: usize = 0;
+    while (k < n && !on_segment(q, geom_pt(g, outer.first + k), geom_pt(g, outer.first + k + 1))) { k += 1; }
+    if (k == n) { g_rel_fail = true; return false; }
+    if (pt_eq(q, geom_pt(g, outer.first + k + 1))) { k += 1; }
+    let i = k;
+    while (pt_eq(geom_pt(g, outer.first + i), q)) { i = i == 0 ? n - 1 : i - 1; }
+    let j = (k + 1) % n;
+    while (pt_eq(geom_pt(g, outer.first + j), q)) { j = (j + 1) % n; }
+    let left = ring_ccw(g.xs + outer.first, g.ys + outer.first, outer.n);
+    let before = geom_pt(g, outer.first + (left ? j : i));
+    let after = geom_pt(g, outer.first + (left ? i : j));
+    return inside_corner(q, before, after, geom_pt(g, next)) && !g_rel_fail;
+}
+
+/// True if o->p goes into the corner a, o, b, which has the interior on its right.
+fn inside_corner(o: Pt, a: Pt, b: Pt, p: Pt) -> bool {
+    let swap = angle_cmp(o, a, b) > 0;
+    let lo: Pt = swap ? b : a;
+    let hi: Pt = swap ? a : b;
+    let inside = angle_cmp(o, p, lo) > 0 && angle_cmp(o, p, hi) <= 0;
+    return inside != swap;
+}

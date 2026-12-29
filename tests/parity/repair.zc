@@ -1,0 +1,85 @@
+// Validity and repair against GEOS (docs/how-it-works.md, section 7).
+//
+//     repair N SEED FROM KIND CASES ANSWERS
+//
+// Makes N random pairs from pair FROM on, compares rel_is_valid with GEOSisValid, and writes the shapes and the results of
+// rel_repair. blood-geo/parity/repair.c describes both files, and compares the repairs with those of GEOS.
+// KIND is plain, nonfinite or big. The exit code is 1 if a validity differs.
+
+import "oracle.zc"
+import "fuzz.zc"
+import "../../relate/repair.zc"
+
+fn put(f: FILE*, v: u64) {
+    fwrite(&v, 8, 1, f);
+}
+
+/// One element: its type, the number of members or rings, and then these.
+fn put_elem(f: FILE*, g: Geom*, i: int) {
+    let e = &g.elems[i];
+    put(f, (u64)e.kind);
+    if (e.kind > G_POLYGON) {
+        let n: u64 = 0;
+        let k = i + 1;
+        while (k < e.end) { n += 1; k = g.elems[k].end; }
+        put(f, n);
+        k = i + 1;
+        while (k < e.end) { put_elem(f, g, k); k = g.elems[k].end; }
+        return;
+    }
+    let rings = e.empty ? 0 : e.nrings;
+    put(f, (u64)rings);
+    for r in e.ring0..e.ring0 + rings {
+        let ring = g.rings[r];
+        put(f, (u64)ring.n);
+        for v in ring.first..ring.first + ring.n {
+            fwrite(&g.xs[v], 8, 1, f);
+            fwrite(&g.ys[v], 8, 1, f);
+        }
+    }
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc != 7) { return 3; }
+    let n = strtoul(argv[1], NULL, 10);
+    let seed = strtoul(argv[2], NULL, 10);
+    let from = strtoul(argv[3], NULL, 10);
+    let cases = fopen(argv[5], "wb");
+    let answers = fopen(argv[6], "wb");
+    if (cases == NULL || answers == NULL) { return 3; }
+    let ctx = GEOS_init_r();
+    let bad: u64 = 0;
+    let same: u64 = 0;
+    for i in 0..n {
+        let g: Geom*[2] = [NULL, NULL];
+        fuzz_pair((u64)seed, (u64)(from + i), strcmp(argv[4], "nonfinite") == 0, strcmp(argv[4], "big") == 0, &g[0], &g[1]);
+        // The judge can't read a shape that breaks a construction rule.
+        if (geom_done(g[0]) && geom_done(g[1])) {
+            put(cases, (u64)i);
+            for k in 0..2 {
+                put_elem(cases, g[k], 0);
+                let h = geos_from_geom(ctx, g[k]);
+                let want = (int)GEOSisValid_r(ctx, h);
+                GEOSGeom_destroy_r(ctx, h);
+                let got = rel_is_valid(g[k]);
+                if (got == want) { same += 1; }
+                else {
+                    bad += 1;
+                    if (bad < 6) { printf("pair %lu: GEOS %d, ours %d: ", (c_ulong)(from + i), want, got); wkt_elem(stdout, g[k], 0, true); printf("\n"); }
+                }
+                let why = 0;
+                let f = rel_repair(g[k], &why);
+                put(answers, (u64)why);
+                if (f != NULL) { put_elem(answers, f, 0); }
+                geom_free(f);
+            }
+        }
+        geom_free(g[0]);
+        geom_free(g[1]);
+    }
+    let written = fclose(cases) == 0 && fclose(answers) == 0;
+    GEOS_finish_r(ctx);
+    printf("valid %lu match, %lu mismatch\n", (c_ulong)same, (c_ulong)bad);
+    if (!written) { return 3; }
+    return bad > 0 ? 1 : 0;
+}
