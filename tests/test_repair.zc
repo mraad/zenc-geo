@@ -1,0 +1,139 @@
+// geom_fits, rel_is_valid and rel_repair: small known answers.
+// tests/parity/repair.sh compares random shapes with GEOS.
+
+import "../relate/repair.zc"
+
+/// A point, line, ring or polygon. `n` has the number of points of each ring.
+fn make(kind: int, xy: f64*, n: int*, rings: int) -> Geom* {
+    let g = geom_new();
+    let at = 0;
+    geom_begin(g, kind);
+    for r in 0..rings {
+        geom_ring(g);
+        for i in 0..n[r] { geom_xy(g, xy[2 * at], xy[2 * at + 1]); at += 1; }
+    }
+    geom_end(g);
+    assert(geom_done(g), "the geometry is valid input");
+    return g;
+}
+
+fn add_box(g: Geom*, x0: f64, y0: f64, x1: f64, y1: f64) {
+    geom_ring(g);
+    geom_xy(g, x0, y0); geom_xy(g, x1, y0); geom_xy(g, x1, y1); geom_xy(g, x0, y1); geom_xy(g, x0, y0);
+}
+
+/// A polygon with a square shell, and a hole if it has a size.
+fn boxes(size: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> Geom* {
+    let g = geom_new();
+    geom_begin(g, G_POLYGON);
+    add_box(g, 0.0, 0.0, size, size);
+    if (x1 > x0) { add_box(g, x0, y0, x1, y1); }
+    geom_end(g);
+    assert(geom_done(g), "the geometry is valid input");
+    return g;
+}
+
+fn has(g: Geom*, x: f64, y: f64) -> bool {
+    let p = geom_new();
+    let s = rel_scratch();
+    geom_begin(p, G_POINT); geom_ring(p); geom_xy(p, x, y); geom_end(p);
+    let r = rel_intersects(g, p, s) == REL_TRUE;
+    geom_free(p);
+    rel_scratch_free(s);
+    return r;
+}
+
+fn fixed(g: Geom*) -> Geom* {
+    let why = 0;
+    let f = rel_repair(g, &why);
+    assert(f != NULL && why == REPAIR_OK, "the repair gives a geometry");
+    assert(rel_is_valid(f) == REL_TRUE, "the repair is valid");
+    geom_free(g);
+    return f;
+}
+
+let g_five: int[1] = [5];
+let g_bow_tie: f64[10] = [0.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+
+test "limits" {
+    let degrees = Rect { x0: -180.0, y0: -90.0, x1: 180.0, y1: 90.0 };
+    let one: int[1] = [1];
+    let two: int[1] = [2];
+    let a: f64[4] = [180.0, -90.0, 181.0, 0.0];
+    let b: f64[4] = [0.0, 0.0, (f64)NAN, 1.0];
+    let g = make(G_POINT, &a[0], &one[0], 1);
+    let h = make(G_POINT, &a[2], &one[0], 1);
+    let l = make(G_LINE, &b[0], &two[0], 1);
+    assert(geom_fits(g, degrees), "a corner of the limits fits");
+    assert(!geom_fits(h, degrees), "181 degrees does not fit");
+    assert(!geom_fits(l, degrees), "a NaN does not fit");
+    geom_free(g); geom_free(h); geom_free(l);
+}
+
+test "valid_polygons" {
+    let good = boxes(9.0, 3.0, 3.0, 6.0, 6.0);
+    let away = boxes(9.0, 10.0, 0.0, 11.0, 1.0);
+    let bow = make(G_POLYGON, &g_bow_tie[0], &g_five[0], 1);
+    assert(rel_is_valid(good) == REL_TRUE, "a hole in the shell");
+    assert(rel_is_valid(away) == REL_FALSE, "a hole outside the shell");
+    assert(rel_is_valid(bow) == REL_FALSE, "a ring that crosses itself");
+    // A hole can touch the shell once. Two touches cut the interior.
+    let n: int[2] = [5, 4];
+    let m: int[2] = [5, 5];
+    let once: f64[18] = [0.0, 0.0, 9.0, 0.0, 9.0, 9.0, 0.0, 9.0, 0.0, 0.0, 0.0, 4.0, 4.0, 2.0, 4.0, 6.0, 0.0, 4.0];
+    let twice: f64[20] = [0.0, 0.0, 9.0, 0.0, 9.0, 9.0, 0.0, 9.0, 0.0, 0.0, 0.0, 4.0, 4.0, 2.0, 9.0, 4.0, 4.0, 6.0, 0.0, 4.0];
+    let a = make(G_POLYGON, &once[0], &n[0], 2);
+    let b = make(G_POLYGON, &twice[0], &m[0], 2);
+    assert(rel_is_valid(a) == REL_TRUE, "one touch");
+    assert(rel_is_valid(b) == REL_FALSE, "two touches");
+    geom_free(good); geom_free(away); geom_free(bow); geom_free(a); geom_free(b);
+}
+
+test "repairs" {
+    let same = fixed(boxes(9.0, 3.0, 3.0, 6.0, 6.0));
+    assert(same.npts == 10 && same.nrings == 2 && same.nelems == 1, "a valid geometry comes back as it is");
+    let bow = fixed(make(G_POLYGON, &g_bow_tie[0], &g_five[0], 1));
+    assert(bow.elems[0].kind == G_MULTIPOLYGON && bow.nelems == 3, "a bow tie becomes two triangles");
+    assert(has(bow, 0.2, 1.0) && !has(bow, 1.0, 0.5), "they are at the left and right");
+    let bitten = fixed(boxes(4.0, 2.0, 2.0, 6.0, 6.0));
+    assert(!has(bitten, 3.0, 3.0) && has(bitten, 1.0, 3.0), "a hole over the edge is taken out");
+    let two = fixed(boxes(4.0, 6.0, 6.0, 8.0, 8.0));
+    assert(two.elems[0].kind == G_MULTIPOLYGON && has(two, 7.0, 7.0), "a hole outside becomes a polygon");
+    // The rings meet in (2, 2), where neither has a width: the hole is outside the shell, as in GEOS.
+    let xy: f64[24] = [2.0, 2.0, 2.0, 3.0, 1.0, 1.0, 2.0, 3.0, 3.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 0.0, 1.0, 0.0, 3.0, 2.0, 1.0, 2.0, 2.0];
+    let n: int[2] = [6, 6];
+    let spikes = fixed(make(G_POLYGON, &xy[0], &n[0], 2));
+    assert(has(spikes, 0.5, 1.5), "a hole at the end of a spike is outside");
+    let flat_xy: f64[8] = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 0.0, 0.0];
+    let four: int[1] = [4];
+    let flat = fixed(make(G_POLYGON, &flat_xy[0], &four[0], 1));
+    assert(flat.elems[0].kind == G_POLYGON && flat.elems[0].empty, "a flat polygon becomes empty");
+    let line_xy: f64[6] = [0.0, 0.0, (f64)NAN, 1.0, 2.0, 2.0];
+    let three: int[1] = [3];
+    let line = fixed(make(G_LINE, &line_xy[0], &three[0], 1));
+    assert(line.npts == 2 && line.finite, "a point with a NaN is left out");
+    let ring = fixed(make(G_LINEARRING, &g_bow_tie[0], &g_five[0], 1));
+    assert(ring.elems[0].kind == G_LINE, "a ring that crosses itself becomes a line");
+    geom_free(same); geom_free(bow); geom_free(bitten); geom_free(two); geom_free(spikes);
+    geom_free(flat); geom_free(line); geom_free(ring);
+}
+
+test "joined_parts" {
+    let m = geom_new();
+    geom_begin(m, G_MULTIPOLYGON);
+    geom_begin(m, G_POLYGON); add_box(m, 0.0, 0.0, 2.0, 2.0); geom_end(m);
+    geom_begin(m, G_POLYGON); add_box(m, 1.0, 0.0, 3.0, 2.0); geom_end(m);
+    geom_end(m);
+    assert(geom_done(m), "the geometry is valid input");
+    let g = fixed(m);
+    assert(g.elems[0].kind == G_POLYGON && g.elems[0].box.x1 == 3.0 && has(g, 1.5, 1.0), "two parts that overlap become one");
+    geom_free(g);
+}
+
+test "extreme_numbers" {
+    let xy: f64[10] = [0.0, 0.0, 1e155, 1e155, 1e155, 0.0, 0.0, 1e155, 0.0, 0.0];
+    let g = make(G_POLYGON, &xy[0], &g_five[0], 1);
+    let why = 0;
+    assert(rel_repair(g, &why) == NULL && why == REPAIR_OUT_OF_RANGE, "1e155 is refused");
+    geom_free(g);
+}

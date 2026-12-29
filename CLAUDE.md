@@ -20,6 +20,7 @@ tests/test_join.sh                      # geos, native and raster joins agree
 tests/parity/run.sh --suite             # relate/ against GEOS: GEOS and JTS files, cases/*.txt
 tests/parity/run.sh --fuzz 1000000 --seed 5    # random pairs; also --nonfinite, --big
 tests/parity/run.sh --primitives 1000000       # robust arithmetic, bit for bit
+tests/parity/repair.sh 60000 5          # validity and repair against GEOS; needs ../blood-geo
 tests/parity/run.sh --self-test         # after a change to the harness itself
 
 ./run.sh 1 3 1000                       # quick benchmark; must end with "all checksums agree"
@@ -45,7 +46,7 @@ tests/parity/run.sh --self-test         # after a change to the harness itself
 Two independent native stacks, plus the binding. Only `geos.zc` may depend on GEOS; the test `tests/test_examples.sh` builds the native examples without it.
 
 - **Overlay stack:** `native.zc` (WKB, area, centroid, hull, point in polygon) → `overlay.zc` (intersection) → `buffer.zc`. Simple polygons without holes, interleaved x, y. The fast `orient` in `minmax.h` is not robust, so degenerate contacts return `Err`, never a wrong area. Keep that contract.
-- **`relate/`:** a port of JTS RelateNG for all 2D types, also invalid, empty and non-finite. `geom.zc` holds an immutable `Geom` with flat arrays. `relate.zc` is the engine: cheap cases first (dimension, envelope, `rectangle.zc`, `locate.zc`), then `edges.zc` finds contacts as flat node records, `node.zc` evaluates each point, and `matrix.zc` raises DE-9IM cells until the predicate is decided. `batch.zc` adds threads. Predicates return 0, 1 or 2 (error).
+- **`relate/`:** a port of JTS RelateNG for all 2D types, also invalid, empty and non-finite. `geom.zc` holds an immutable `Geom` with flat arrays. `relate.zc` is the engine: cheap cases first (dimension, envelope, `rectangle.zc`, `locate.zc`), then `edges.zc` finds contacts as flat node records, `node.zc` evaluates each point, and `matrix.zc` raises DE-9IM cells until the predicate is decided. `batch.zc` adds threads. Predicates return 0, 1 or 2 (error). `valid.zc` (range and validity) and `repair.zc` use these modules, and no other module calls them.
 - `join.zc` (threads, shards, raster filter) uses the overlay stack. `records.zc` reads the data files and times the passes for all benchmarks.
 - `tests/parity/`: `oracle.zc` wraps GEOS (also used by the `bench-relate` and `bench-batch` programs), `fuzz.zc` makes the pairs, `parity.zc` runs GEOS in a separate process because some inputs crash it.
 

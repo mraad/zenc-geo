@@ -38,6 +38,16 @@ The harness counts these as `geos-self`. They need no decision: we match each ca
 - `relateng/RelateNGRobustnessTest` case 20: the matrix of (B, A) is not the transpose of the matrix of (A, B).
 - Invalid polygons: a named predicate can disagree with the matrix, because the two do different steps.
 
+## Repair
+
+`rel_repair` has the rules of the "structure" method of `GEOSMakeValid`, but not its wrong results. If the areas are different, `../blood-geo/parity/repair.c` counts how many times each ring goes around a point in the difference. Decision: these are not mismatches. `repair.sh` counts them.
+
+- "areas where GEOS is wrong": GEOS loses a part of an invalid area, or adds one.
+- "holes on a spike": a hole meets its shell only where one of them has no width, or less than the rounding. The rounding decides if the hole is outside its shell, and then it becomes a polygon. GEOS and `rel_repair` round differently.
+- "with a line": in a collection, GEOS sometimes leaves a line in an area that has a part without a width.
+- "without an answer of GEOS": GEOS gives an error.
+- "OutOfRange": `rel_repair` refuses invalid geometries with extreme coordinates.
+
 ## Inputs left out
 
 - Seven test files in the GEOS and JTS suites have more than 250,000 characters of WKT. They test overlay speed. `xml2cases.py` prints their names.

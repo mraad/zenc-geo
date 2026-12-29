@@ -4,6 +4,7 @@
 
 import "std/io.zc"
 import "../relate/relate.zc"
+import "../relate/repair.zc"
 
 /// Adds one ring. In a polygon, the last point must be the first point again. The direction of
 /// the ring has no effect.
@@ -87,6 +88,14 @@ fn main() -> int {
     // A geometry that breaks a rule: geom_done is false, and err has the cause.
     let open = shape(G_POLYGON, &edge[0], 4);
     if (!geom_done(open)) { println(f"open ring: {open.err}"); }
+
+    // A ring that crosses itself: the predicates accept it. Repair it only if you want to: no other call does.
+    let bow_xy: f64[10] = [0.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+    let bow = shape(G_POLYGON, &bow_xy[0], 5);
+    let why = 0;
+    let fixed = rel_repair(bow, &why);
+    if (fixed != NULL) { println(f"bow tie: valid {rel_is_valid(bow)}, repaired: valid {rel_is_valid(fixed)}, {fixed.nelems - 1} polygons"); }
+    geom_free(bow); geom_free(fixed);
 
     geom_free(park); geom_free(tree); geom_free(duck); geom_free(shore);
     geom_free(path); geom_free(plot); geom_free(open);

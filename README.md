@@ -41,6 +41,8 @@ Zen C is a systems programming language. Its compiler, `zc`, writes C code and t
 | Make a buffer, outward or inward | `buffer.zc` | Simple polygon without holes |
 | Find how two geometries relate | `relate/` | All 2D types, also empty and invalid geometries |
 | Compare many pairs on threads | `relate/batch.zc` | All 2D types |
+| Check the range of the coordinates, or the OGC rules | `relate/valid.zc` | All 2D types |
+| Make a valid geometry from an invalid one. No other module does this | `relate/repair.zc` | All 2D types |
 | Call all other GEOS functions | `geos.zc` | All GEOS types |
 
 ## Results
