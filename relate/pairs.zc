@@ -1,0 +1,225 @@
+// The pairs of two lists for which an operation is true, on several threads.
+//
+//     let r = rel_join(REL_INTERSECTS, zones, nz, points, np, 8);
+//     for i in 0..r.n { ... zones[r.pairs[i].a] and points[r.pairs[i].b] ... }
+//     pairs_free(r);
+//
+// An index of the boxes of B leaves out the pairs that cannot meet. The threads take the geometries of A one by one, and each
+// pair of a geometry with many candidates is again divided over all threads.
+
+import "relate.zc"
+
+struct JoinPair {
+    a: usize;
+    b: usize;
+}
+
+/// The pairs in the order of a. The order of b is not sorted, but it is the same for each number of threads.
+struct Pairs {
+    pairs: JoinPair*;
+    n: usize;
+    errors: usize;   // pairs without an answer: a comparison needs NaN or infinity
+}
+
+fn pairs_free(r: Pairs) { free(r.pairs); }
+
+/// Candidates for one step. A geometry of A with more is divided.
+def JOIN_STEP: usize = 4096;
+
+/// The pairs that one step has found, in the list of its thread.
+struct JoinFound {
+    thread: usize;
+    first: usize;
+    n: usize;
+}
+
+/// A geometry of A with many candidates.
+struct JoinWide {
+    a: usize;
+    prep: Prepared*;
+    near: usize*;
+    n: usize;
+}
+
+struct JoinWideStep {
+    wide: usize;
+    from: usize;
+}
+
+struct JoinThread {
+    s: Scratch*;
+    near: usize*;
+    cnear: usize;
+    out: JoinPair*;
+    nout: usize;
+    cout: usize;
+    errors: usize;
+    pad: u8[64];     // no two threads write to one cache line
+}
+
+struct Join {
+    op: int;
+    as: Geom**;
+    bs: Geom**;
+    leaves: Node*;
+    nb: usize;
+    tree: Tree;
+    threads: JoinThread*;
+    found: JoinFound*;    // for each a, then for each step of the wide ones
+    wides: JoinWide*;      // for each a; prep is NULL if it is not wide
+    steps: JoinWideStep*;
+    na: usize;
+    out: JoinPair*;
+    start: usize*;     // of the pairs of found[i] in out
+    order: usize*;     // of found, by a
+}
+
+fn join_leaves(data: void*, p: usize, k: usize) {
+    let j = (Join*)data;
+    let end = (p + 1) * JOIN_STEP < j.nb ? (p + 1) * JOIN_STEP : j.nb;
+    for i in p * JOIN_STEP..end {
+        if (i + 16 < end) { __builtin_prefetch((void*)j.bs[i + 16]); }
+        if (i + 8 < end) { __builtin_prefetch((void*)j.bs[i + 8].elems); }
+        j.leaves[i] = Node { box: j.bs[i].elems[0].box, first: (usize)i, end: 0 };
+    }
+}
+
+fn join_near(t: Tree*, i: usize, box: Rect, me: JoinThread*, n: usize) -> usize {
+    let node = &t.nodes[i];
+    if (!box_meets(node.box, box)) { return n; }
+    if (node.end == 0) {
+        if (n == me.cnear) {
+            me.cnear = me.cnear == 0 ? 1024 : 2 * me.cnear;
+            me.near = (usize*)geom_grow(me.near, me.cnear * sizeof(usize));
+        }
+        me.near[n] = node.first;
+        return n + 1;
+    }
+    for c in node.first..node.end { n = join_near(t, c, box, me, n); }
+    return n;
+}
+
+/// Compares geometry a with the candidates near[0..n].
+fn join_test(j: Join*, me: JoinThread*, a: usize, prep: Prepared*, near: usize*, n: usize) {
+    for i in 0..n {
+        // The geometries can lie anywhere in memory. First ask for one, and later for its parts.
+        if (i + 16 < n) { __builtin_prefetch((void*)j.bs[near[i + 16]]); }
+        if (i + 8 < n) {
+            let g = j.bs[near[i + 8]];
+            __builtin_prefetch((void*)g.elems);
+            __builtin_prefetch((void*)g.xs);
+            __builtin_prefetch((void*)g.ys);
+        }
+        let b = j.bs[near[i]];
+        let r = rel_prepared_op(j.op, prep, b, NULL, me.s);
+        if (r == REL_ERROR) { me.errors += 1; }
+        if (r != REL_TRUE) { continue; }
+        if (me.nout == me.cout) {
+            me.cout = me.cout == 0 ? 1024 : 2 * me.cout;
+            me.out = (JoinPair*)geom_grow(me.out, me.cout * sizeof(JoinPair));
+        }
+        me.out[me.nout] = JoinPair { a: a, b: near[i] };
+        me.nout += 1;
+    }
+}
+
+fn join_a(data: void*, a: usize, k: usize) {
+    let j = (Join*)data;
+    let me = &j.threads[k];
+    let first = me.nout;
+    let n = join_near(&j.tree, j.tree.n - 1, j.as[a].elems[0].box, me, 0);
+    if (n > JOIN_STEP) {
+        j.wides[a] = JoinWide { a: a, prep: rel_prepare(j.as[a]), near: me.near, n: n };
+        me.near = NULL;
+        me.cnear = 0;
+    } else if (n > 0) {
+        let prep = rel_prepare(j.as[a]);
+        join_test(j, me, a, prep, me.near, n);
+        rel_prepared_free(prep);
+    }
+    j.found[a] = JoinFound { thread: k, first: first, n: me.nout - first };
+}
+
+fn join_wide(data: void*, i: usize, k: usize) {
+    let j = (Join*)data;
+    let me = &j.threads[k];
+    let first = me.nout;
+    let from = j.steps[i].from;
+    let w = &j.wides[j.steps[i].wide];
+    join_test(j, me, w.a, w.prep, w.near + from, from + JOIN_STEP < w.n ? JOIN_STEP : w.n - from);
+    j.found[j.na + i] = JoinFound { thread: k, first: first, n: me.nout - first };
+}
+
+fn join_copy(data: void*, i: usize, k: usize) {
+    let j = (Join*)data;
+    let f = j.found[j.order[i]];
+    if (f.n > 0) { memcpy(j.out + j.start[i], j.threads[f.thread].out + f.first, f.n * sizeof(JoinPair)); }
+}
+
+/// The pairs of as and bs for which op is true. Pairs whose boxes do not meet are never in the result, so REL_DISJOINT has no
+/// use here, and REL_EQUALS does not give pairs of empty geometries. op is not REL_RELATE and not REL_PATTERN.
+fn rel_join(op: int, as: Geom**, na: usize, bs: Geom**, nb: usize, threads: usize) -> Pairs {
+    let r = Pairs { pairs: NULL, n: 0, errors: 0 };
+    if (na == 0 || nb == 0) { return r; }
+    if (threads < 1) { threads = 1; }
+    let j: Join;
+    memset(&j, 0, sizeof(Join));
+    j.op = op; j.as = as; j.bs = bs; j.na = na; j.nb = nb;
+    j.tree.nodes = (Node*)geom_grow(NULL, nb * sizeof(Node));
+    j.tree.n = nb;
+    j.tree.cap = nb;
+    j.leaves = j.tree.nodes;
+    par_for(threads, (nb + JOIN_STEP - 1) / JOIN_STEP, join_leaves, (void*)&j);
+    tree_build_search(&j.tree, threads);
+
+    j.threads = (JoinThread*)calloc(threads, sizeof(JoinThread));
+    j.wides = (JoinWide*)calloc(na, sizeof(JoinWide));
+    if (j.threads == NULL || j.wides == NULL) { abort(); }
+    for k in 0..threads { j.threads[k].s = rel_scratch(); }
+    j.found = (JoinFound*)geom_grow(NULL, na * sizeof(JoinFound));
+    par_for(threads, na, join_a, (void*)&j);
+
+    let nsteps: usize = 0;
+    for a in 0..na { nsteps += (j.wides[a].n + JOIN_STEP - 1) / JOIN_STEP; }
+    let all = na + nsteps;
+    j.found = (JoinFound*)geom_grow(j.found, all * sizeof(JoinFound));
+    j.steps = (JoinWideStep*)geom_grow(NULL, (nsteps + 1) * sizeof(JoinWideStep));
+    j.order = (usize*)geom_grow(NULL, all * sizeof(usize));
+    j.start = (usize*)geom_grow(NULL, all * sizeof(usize));
+    let step: usize = 0;
+    let at: usize = 0;
+    for a in 0..na {
+        j.order[at] = (usize)a;
+        at += 1;
+        let from: usize = 0;
+        while (from < j.wides[a].n) {
+            j.steps[step] = JoinWideStep { wide: (usize)a, from: from };
+            j.order[at] = na + step;
+            at += 1;
+            step += 1;
+            from += JOIN_STEP;
+        }
+    }
+    if (nsteps > 0) { par_for(threads, nsteps, join_wide, (void*)&j); }
+    for i in 0..all {
+        j.start[i] = r.n;
+        r.n += j.found[j.order[i]].n;
+    }
+    j.out = (JoinPair*)geom_grow(NULL, (r.n + 1) * sizeof(JoinPair));
+    r.pairs = j.out;
+    par_for(threads, all, join_copy, (void*)&j);
+
+    for a in 0..na {
+        if (j.wides[a].prep != NULL) { rel_prepared_free(j.wides[a].prep); }
+        free(j.wides[a].near);
+    }
+    for k in 0..threads {
+        r.errors += j.threads[k].errors;
+        rel_scratch_free(j.threads[k].s);
+        free(j.threads[k].near);
+        free(j.threads[k].out);
+    }
+    tree_free(&j.tree);
+    free(j.threads); free(j.wides); free(j.found); free(j.steps); free(j.order); free(j.start);
+    return r;
+}

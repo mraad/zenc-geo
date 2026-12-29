@@ -8,7 +8,7 @@
 
 import "std/io.zc"
 import "std/time.zc"
-import "../../relate/batch.zc"
+import "../../relate/pairs.zc"
 import "../../relate/wkb.zc"
 import "../../geos.zc"
 
@@ -94,46 +94,20 @@ fn add_zone(f: Found*, zone: usize) {
     f.hash = f.hash * 1000003 + (u64)zone + 1;
 }
 
-/// Puts the numbers of the points in the box into out, from tree node k down. Returns the new count.
-fn points_in_box(t: Tree*, k: usize, box: Rect, out: usize*, n: usize) -> usize {
-    let node = &t.nodes[k];
-    if (!box_meets(node.box, box)) { return n; }
-    if (node.end == 0) {
-        out[n] = node.first;
-        return n + 1;
-    }
-    for c in node.first..node.end { n = points_in_box(t, c, box, out, n); }
-    return n;
-}
-
 /// The zones of all points, with zenc-geo.
 fn find_zones(zones: Table, points: Table) -> Found* {
+    let zs = alloc_n<Geom*>(zones.n);
+    let ps = alloc_n<Geom*>(points.n);
+    for i in 0..zones.n { zs[i] = zones.rows[i].g; }
+    for i in 0..points.n { ps[i] = points.rows[i].g; }
+    // Intersects includes the boundary. Contains does not.
+    let r = rel_join(REL_INTERSECTS, zs, zones.n, ps, points.n, 8);
+    if (r.errors > 0) { die("zenc-geo", "a comparison failed"); }
     let found = (Found*)calloc(points.n + 1, sizeof(Found));
-    let near = alloc_n<Geom*>(points.n + 1);
-    let index = alloc_n<usize>(points.n + 1);
-    let out = alloc_n<u8>(points.n + 1);
-    // Most points are far from a zone. An index of the points gives those in its box.
-    let t = (Tree*)calloc(1, sizeof(Tree));
-    for i in 0..points.n { tree_push(t, points.rows[i].g.elems[0].box, (usize)i, 0); }
-    tree_build_search(t);
-    for z in 0..zones.n {
-        let n: usize = t.n == 0 ? 0 : points_in_box(t, t.n - 1, zones.rows[z].g.elems[0].box, index, 0);
-        if (n == 0) { continue; }
-        for k in 0..n { near[k] = points.rows[index[k]].g; }
-        // Intersects includes the boundary. Contains does not.
-        let zone = rel_prepare(zones.rows[z].g);
-        rel_prepared_batch(REL_INTERSECTS, zone, near, n, NULL, out, NULL, 8);
-        rel_prepared_free(zone);
-        for k in 0..n {
-            if (out[k] == (u8)REL_ERROR) { die(zones.rows[z].id, "the comparison failed"); }
-            if (out[k] == (u8)REL_TRUE) { add_zone(&found[index[k]], z); }
-        }
-    }
-    tree_free(t);
-    free(t);
-    dealloc<Geom*>(near);
-    dealloc<usize>(index);
-    dealloc<u8>(out);
+    for i in 0..r.n { add_zone(&found[r.pairs[i].b], r.pairs[i].a); }
+    pairs_free(r);
+    dealloc<Geom*>(zs);
+    dealloc<Geom*>(ps);
     return found;
 }
 

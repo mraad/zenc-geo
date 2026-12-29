@@ -1,4 +1,5 @@
 import "../relate/batch.zc"
+import "../relate/pairs.zc"
 import "parity/fuzz.zc"
 
 include <stdio.h>
@@ -124,17 +125,18 @@ test "a_search_tree_finds_each_box_once" {
         let hits = (u8*)malloc(n);
         let t = (Tree*)calloc(1, sizeof(Tree));
         for i in 0..n {
-            // Negative and equal numbers, points and boxes, and some that are empty, infinite or very far away.
+            // Negative and equal numbers, points and boxes, and some that are empty, infinite, very far away, or NaN in y only.
             let x: f64 = (f64)(i * 7919 % 2111) - 1055.0;
             let y: f64 = (f64)(i * 104729 % 1999) / 3.0 - 333.0;
             let size: f64 = (f64)(i % 4);
             if (i % 97 == 5) { x += 1e300; }
             if (i % 97 == 6) { x = (f64)INFINITY; }
             if (i % 97 == 7) { y = -(f64)INFINITY; }
+            if (i % 97 == 9) { y = (f64)NAN; }
             boxes[i] = i % 97 == 8 ? box_empty() : Rect { x0: x, y0: y, x1: x + size, y1: y + size };
             tree_push(t, boxes[i], (usize)i, 0);
         }
-        tree_build_search(t);
+        tree_build_search(t, (usize)k + 1);
         for q in 0..100 {
             let x: f64 = (f64)(q * 37 % 100) * 22.0 - 1100.0;
             let y: f64 = (f64)(q * 53 % 100) * 7.0 - 350.0;
@@ -155,4 +157,81 @@ test "a_search_tree_finds_each_box_once" {
     }
     assert(same, "the search finds the boxes that a test of every box finds");
     assert(found > 1000, "the test has boxes to find");
+}
+
+test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
+    let n: usize = 30;
+    let m: usize = 6000;
+    let as = (Geom**)malloc(n * sizeof(Geom*));
+    let bs = (Geom**)malloc(m * sizeof(Geom*));
+    let na: usize = 0;
+    let nb: usize = 0;
+    // The first one has more than JOIN_STEP candidates, so its pairs are divided.
+    as[0] = geom_new();
+    geom_begin(as[0], G_POLYGON);
+    geom_ring(as[0]);
+    let big: f64[10] = [-900.0, -900.0, 900.0, -900.0, 0.0, 900.0, -500.0, 700.0, -900.0, -900.0];
+    for i in 0..5 { geom_xy(as[0], big[2 * i], big[2 * i + 1]); }
+    geom_end(as[0]);
+    assert(geom_done(as[0]), "the geometry is valid input");
+    na = 1;
+    for i in 0..m {
+        // Some have NaN or infinity: they give errors.
+        let a: Geom* = NULL;
+        let b: Geom* = NULL;
+        fuzz_pair(17, (u64)i, i % 50 == 0, false, &a, &b);
+        if (geom_done(a) && na < n) { as[na] = a; na += 1; } else { geom_free(a); }
+        if (geom_done(b)) { bs[nb] = b; nb += 1; } else { geom_free(b); }
+    }
+    let ops: int[4] = [REL_INTERSECTS, REL_CONTAINS, REL_WITHIN, REL_TOUCHES];
+    let counts: usize[4] = [1, 2, 7, 32];
+    let s = rel_scratch();
+    let want = (u8*)malloc(na * nb);
+    let same = true;
+    let order = true;
+    let wide: usize = 0;
+    let errors: usize = 0;
+    for k in 0..4 {
+        let true_pairs: usize = 0;
+        let bad: usize = 0;
+        for a in 0..na {
+            let near: usize = 0;
+            for b in 0..nb {
+                let meets = box_meets(as[a].elems[0].box, bs[b].elems[0].box);
+                let r = meets ? rel_op(ops[k], as[a], bs[b], NULL, s) : REL_FALSE;
+                want[a * nb + b] = (u8)r;
+                near += meets ? (usize)1 : (usize)0;
+                true_pairs += r == REL_TRUE ? (usize)1 : (usize)0;
+                bad += r == REL_ERROR ? (usize)1 : (usize)0;
+            }
+            if (near > JOIN_STEP) { wide += 1; }
+        }
+        errors += bad;
+        let first = Pairs { pairs: NULL, n: 0, errors: 0 };
+        for t in 0..4 {
+            let r = rel_join(ops[k], as, na, bs, nb, counts[t]);
+            same = same && r.n == true_pairs && r.errors == bad;
+            for i in 0..r.n {
+                // Each pair is true, and is there once: it is false after the first time.
+                let at = r.pairs[i].a * nb + r.pairs[i].b;
+                same = same && (int)want[at] == REL_TRUE;
+                want[at] = (u8)9;
+                order = order && (i == 0 || r.pairs[i - 1].a <= r.pairs[i].a);
+            }
+            for i in 0..r.n { want[r.pairs[i].a * nb + r.pairs[i].b] = (u8)REL_TRUE; }
+            if (t == 0) { first = r; continue; }
+            order = order && r.n == first.n && memcmp(r.pairs, first.pairs, r.n * sizeof(JoinPair)) == 0;
+            pairs_free(r);
+        }
+        pairs_free(first);
+    }
+    assert(same, "the join has each true pair once, and counts the errors");
+    assert(order, "the pairs are in the order of a, and are the same for each number of threads");
+    assert(wide > 0 && errors > 0, "the lists have a divided geometry, and errors");
+    let none = rel_join(REL_INTERSECTS, as, 0, bs, nb, 8);
+    assert(none.n == 0 && none.pairs == NULL, "an empty list has no pairs");
+    for i in 0..na { geom_free(as[i]); }
+    for i in 0..nb { geom_free(bs[i]); }
+    free(as); free(bs); free(want);
+    rel_scratch_free(s);
 }
