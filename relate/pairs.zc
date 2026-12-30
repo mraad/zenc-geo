@@ -18,7 +18,8 @@ struct JoinPair {
 struct Pairs {
     pairs: JoinPair*;
     n: usize;
-    errors: usize;   // pairs without an answer: a comparison needs NaN or infinity
+    errors: usize;   // pairs without an answer: a comparison needs NaN or infinity, or rel_join does not have the operation
+    bad: JoinPair;   // if errors > 0: the first pair without an answer, by a and then by b
 }
 
 fn pairs_free(r: Pairs) { free(r.pairs); }
@@ -54,6 +55,7 @@ struct JoinThread {
     nout: usize;
     cout: usize;
     errors: usize;
+    bad: JoinPair;   // the first error of this thread
     pad: u8[64];     // no two threads write to one cache line
 }
 
@@ -99,6 +101,13 @@ fn join_near(t: Tree*, i: usize, box: Rect, me: JoinThread*, n: usize) -> usize 
     return n;
 }
 
+/// Counts n errors, and keeps the first pair by a and then by b.
+fn join_error(errors: usize*, bad: JoinPair*, n: usize, p: JoinPair) {
+    if (n == 0) { return; }
+    if (*errors == 0 || p.a < bad.a || (p.a == bad.a && p.b < bad.b)) { *bad = p; }
+    *errors += n;
+}
+
 /// Compares geometry a with the candidates near[0..n].
 fn join_test(j: Join*, me: JoinThread*, a: usize, prep: Prepared*, near: usize*, n: usize) {
     for i in 0..n {
@@ -112,7 +121,7 @@ fn join_test(j: Join*, me: JoinThread*, a: usize, prep: Prepared*, near: usize*,
         }
         let b = j.bs[near[i]];
         let r = rel_prepared_op(j.op, prep, b, NULL, me.s);
-        if (r == REL_ERROR) { me.errors += 1; }
+        if (r == REL_ERROR) { join_error(&me.errors, &me.bad, 1, JoinPair { a: a, b: near[i] }); }
         if (r != REL_TRUE) { continue; }
         if (me.nout == me.cout) {
             me.cout = me.cout == 0 ? 1024 : 2 * me.cout;
@@ -156,11 +165,15 @@ fn join_copy(data: void*, i: usize, k: usize) {
     if (f.n > 0) { memcpy(j.out + j.start[i], j.threads[f.thread].out + f.first, f.n * sizeof(JoinPair)); }
 }
 
-/// The pairs of as and bs for which op is true. Pairs whose boxes do not meet are never in the result, so REL_DISJOINT has no
-/// use here, and REL_EQUALS does not give pairs of empty geometries. op is not REL_RELATE and not REL_PATTERN.
+/// The pairs of as and bs for which op is true. Pairs whose boxes do not meet are never in the result, so REL_EQUALS
+/// does not give pairs of empty geometries. With REL_DISJOINT, REL_RELATE or REL_PATTERN, each pair is an error.
 fn rel_join(op: int, as: Geom**, na: usize, bs: Geom**, nb: usize, threads: usize) -> Pairs {
-    let r = Pairs { pairs: NULL, n: 0, errors: 0 };
+    let r = Pairs { pairs: NULL, n: 0, errors: 0, bad: JoinPair { a: 0, b: 0 } };
     if (na == 0 || nb == 0) { return r; }
+    if (op < REL_INTERSECTS || op == REL_DISJOINT || op > REL_COVEREDBY) {
+        r.errors = na * nb;
+        return r;
+    }
     if (threads < 1) { threads = 1; }
     let j: Join;
     memset(&j, 0, sizeof(Join));
@@ -214,7 +227,7 @@ fn rel_join(op: int, as: Geom**, na: usize, bs: Geom**, nb: usize, threads: usiz
         free(j.wides[a].near);
     }
     for k in 0..threads {
-        r.errors += j.threads[k].errors;
+        join_error(&r.errors, &r.bad, j.threads[k].errors, j.threads[k].bad);
         rel_scratch_free(j.threads[k].s);
         free(j.threads[k].near);
         free(j.threads[k].out);

@@ -192,9 +192,12 @@ rel_prepared_batch(REL_CONTAINS, p, bs, n, NULL, out, NULL, 8);
 
 The batch asks the processor for the next geometries before it needs them (prefetch). If the geometries lie in no order in memory, this makes one point against a prepared polygon more than two times as fast.
 
-`relate/index.zc` has two ways to build its tree. `tree_build` has the node order of GEOS, which some results of the engine need. `tree_build_search` sorts parts of the boxes by x on threads, and then makes a small tree for each slice of x. For 5,000,000 points it takes 0.18 s on one thread and 0.05 s on 10, and `tree_build` takes 0.84 s. Use it for searches, where the order does not matter.
+`relate/index.zc` has two ways to build its tree:
 
-`rel_join` (`relate/pairs.zc`) compares two lists, and gives the pairs for which an operation is true, as in [`examples/pip/pip.zc`](../examples/pip/pip.zc). The index, the search and the comparisons all use the threads. The result is the same for each number of threads.
+- `tree_build` has the node order of GEOS. Some results of the engine need this order. For 5,000,000 points it takes 0.84 s.
+- `tree_build_search` is for searches, where the order does not matter. It uses threads. It sorts the boxes by x, and then makes a small tree for each slice of x. For the same points it takes 0.18 s on one thread and 0.05 s on 10.
+
+`rel_join` (`relate/pairs.zc`) compares two lists, and gives the pairs for which an operation is true, as in [`examples/pip/pip.zc`](../examples/pip/pip.zc). The index, the search and the comparisons all use the threads. The result is the same for each number of threads. Pairs without an answer are counted, and the result has the first one. `REL_DISJOINT`, `REL_RELATE` and `REL_PATTERN` give an error for each pair.
 
 For valid shapes with finite coordinates, the results are exact. GEOS 3.15.1 rounds the point where two edges cross, so it can be wrong. `relate` does not round there:
 

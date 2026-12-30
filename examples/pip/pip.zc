@@ -102,7 +102,7 @@ fn find_zones(zones: Table, points: Table) -> Found* {
     for i in 0..points.n { ps[i] = points.rows[i].g; }
     // Intersects includes the boundary. Contains does not.
     let r = rel_join(REL_INTERSECTS, zs, zones.n, ps, points.n, 8);
-    if (r.errors > 0) { die("zenc-geo", "a comparison failed"); }
+    if (r.errors > 0) { die(zones.rows[r.bad.a].id, "the comparison failed"); }
     let found = (Found*)calloc(points.n + 1, sizeof(Found));
     for i in 0..r.n { add_zone(&found[r.pairs[i].b], r.pairs[i].a); }
     pairs_free(r);
