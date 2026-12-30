@@ -196,6 +196,7 @@ test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
     for k in 0..4 {
         let true_pairs: usize = 0;
         let bad: usize = 0;
+        let at_bad = JoinPair { a: 0, b: 0 };
         for a in 0..na {
             let near: usize = 0;
             for b in 0..nb {
@@ -204,15 +205,16 @@ test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
                 want[a * nb + b] = (u8)r;
                 near += meets ? (usize)1 : (usize)0;
                 true_pairs += r == REL_TRUE ? (usize)1 : (usize)0;
+                if (r == REL_ERROR && bad == 0) { at_bad = JoinPair { a: (usize)a, b: (usize)b }; }
                 bad += r == REL_ERROR ? (usize)1 : (usize)0;
             }
             if (near > JOIN_STEP) { wide += 1; }
         }
         errors += bad;
-        let first = Pairs { pairs: NULL, n: 0, errors: 0 };
+        let first = Pairs { pairs: NULL, n: 0, errors: 0, bad: at_bad };
         for t in 0..4 {
             let r = rel_join(ops[k], as, na, bs, nb, counts[t]);
-            same = same && r.n == true_pairs && r.errors == bad;
+            same = same && r.n == true_pairs && r.errors == bad && r.bad.a == at_bad.a && r.bad.b == at_bad.b;
             for i in 0..r.n {
                 // Each pair is true, and is there once: it is false after the first time.
                 let at = r.pairs[i].a * nb + r.pairs[i].b;
@@ -227,11 +229,16 @@ test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
         }
         pairs_free(first);
     }
-    assert(same, "the join has each true pair once, and counts the errors");
+    assert(same, "the join has each true pair once, and counts the errors, and has the first error");
     assert(order, "the pairs are in the order of a, and are the same for each number of threads");
     assert(wide > 0 && errors > 0, "the lists have a divided geometry, and errors");
     let none = rel_join(REL_INTERSECTS, as, 0, bs, nb, 8);
     assert(none.n == 0 && none.pairs == NULL, "an empty list has no pairs");
+    let refused: int[5] = [REL_DISJOINT, REL_RELATE, REL_PATTERN, -1, 12];
+    for k in 0..5 {
+        let r = rel_join(refused[k], as, na, bs, nb, 8);
+        assert(r.n == 0 && r.pairs == NULL && r.errors == na * nb, "each pair is an error if the join does not have the operation");
+    }
     for i in 0..na { geom_free(as[i]); }
     for i in 0..nb { geom_free(bs[i]); }
     free(as); free(bs); free(want);

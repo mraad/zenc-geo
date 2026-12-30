@@ -296,8 +296,8 @@ for i in 0..r.n { printf("zone %zu, point %zu\n", r.pairs[i].a, r.pairs[i].b); }
 pairs_free(r);
 ```
 
-- **The threads take the zones one by one.** The points of a very large zone are divided over all threads: here, one zone has more than a quarter of the points in a zone.
-- **`r.errors` is the number of pairs without an answer.** Only NaN or infinity in a geometry can cause this.
+- **The threads take the zones one by one.** The points of a very large zone are divided over all threads: here, more than a quarter of all pairs are from one zone.
+- **`r.errors` is the number of pairs without an answer.** NaN or infinity in a geometry can cause this. `r.bad` is the first of these pairs. `REL_DISJOINT`, `REL_RELATE` and `REL_PATTERN` are not possible here: each pair is an error.
 - **Use `REL_INTERSECTS` if a point on the boundary must count.** `REL_CONTAINS` does not count it. With `REL_CONTAINS`, the 20,000 vertices are in no zone.
 - **The coordinates are on a plane.** An edge is a straight line in degrees, as in GEOS. If a polygon crosses longitude 180, cut it there first. The time zone polygons are already cut.
 

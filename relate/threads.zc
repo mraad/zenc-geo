@@ -1,4 +1,5 @@
-// One loop on several threads.
+// One loop on several threads. Each thread takes the next free step. batch.zc has its own loop: there, each thread has fixed
+// blocks.
 
 include <pthread.h>
 
