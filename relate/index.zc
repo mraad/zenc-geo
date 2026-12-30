@@ -17,7 +17,7 @@ struct Node {
 }
 
 struct Tree {
-    nodes: Node*;    // the leaves, then each level above, and the root last
+    nodes: Node*;    // from tree_build: the leaves, then each level above. The root is always the last
     n: usize;
     cap: usize;
     leaves: usize;
@@ -161,98 +161,143 @@ fn radix_sort(a: Coded*, other: Coded*, n: usize) {
     }
 }
 
-/// The work of tree_build_search for its threads.
-struct Search {
-    leaves: Node*;   // in the order of the input
-    nodes: Node*;
-    n: usize;
-    order: Coded*;
-    other: Coded*;
-    part: usize;     // items in one part of the sort by x
-    range: Digits;   // of the codes of x
-    digit: int;      // of that sort
-    next: usize*;    // for each part, 256 counts, and then positions
-    size: usize;     // leaves in one slice
-    scratch: Coded*; // `size` for each thread
-    from: usize;     // the level below that of search_level
-    end: usize;
-}
-
-/// Nodes that one step of search_level makes.
-def LEVEL_STEP: usize = 1024;
-
 /// A box with NaN meets nothing. If only a part of it is NaN, box_join would keep that part, and hide the nodes beside it.
 fn search_leaf(leaf: Node*) {
     let b = leaf.box;
     if (isnan(b.x0) || isnan(b.y0) || isnan(b.y1)) { leaf.box = box_empty(); }
 }
 
-fn search_code(data: void*, p: usize, k: usize) {
+/// Leaves in one part of the sort by x. The part and its scratch are in the cache of one processor.
+def LEAF_PART: usize = 65536;
+
+/// The work of tree_build_search for its threads.
+struct Search {
+    leaves: Node*;   // each part is sorted by x
+    n: usize;
+    parts: usize;
+    lo: u64*;        // the smallest and the largest code of each part
+    hi: u64*;
+    range: Digits;   // of the codes of x
+    keys: u32*;      // the 4 digits of x for each leaf
+    slices: usize;
+    limits: u32*;    // slice i has the keys from limits[i - 1] to below limits[i]
+    cuts: usize*;    // for each slice, and one more, where it starts in each part
+    at: usize*;      // where the tree of each slice starts in nodes
+    nodes: Node*;
+}
+
+fn part_end(s: Search*, p: usize) -> usize {
+    return (p + 1) * LEAF_PART < s.n ? (p + 1) * LEAF_PART : s.n;
+}
+
+fn search_range(data: void*, p: usize, k: usize) {
     let s = (Search*)data;
-    let end = (p + 1) * s.part < s.n ? (p + 1) * s.part : s.n;
     let lo = ~(u64)0;
     let hi: u64 = 0;
-    for i in p * s.part..end {
+    for i in p * LEAF_PART..part_end(s, p) {
         search_leaf(&s.leaves[i]);
         let code = radix_code(s.leaves[i].box.x0 + s.leaves[i].box.x1);
         lo = code < lo ? code : lo;
         hi = code > hi ? code : hi;
-        s.order[i] = Coded { code: code, item: (usize)i };
     }
-    s.next[256 * p] = (usize)lo;
-    s.next[256 * p + 1] = (usize)hi;
+    s.lo[p] = lo;
+    s.hi[p] = hi;
 }
 
-fn search_count(data: void*, p: usize, k: usize) {
+fn search_part(data: void*, p: usize, k: usize) {
     let s = (Search*)data;
-    let count = s.next + 256 * p;
-    memset(count, 0, 256 * sizeof(usize));
-    let end = (p + 1) * s.part < s.n ? (p + 1) * s.part : s.n;
-    for i in p * s.part..end { count[digit(s.range, s.order[i].code, s.digit)] += 1; }
+    let leaves = s.leaves + p * LEAF_PART;
+    let keys = s.keys + p * LEAF_PART;
+    let n = part_end(s, p) - p * LEAF_PART;
+    let order = (Coded*)geom_grow(NULL, 2 * n * sizeof(Coded));
+    let sorted = (Node*)geom_grow(NULL, n * sizeof(Node));
+    for i in 0..n {
+        let code = radix_code(leaves[i].box.x0 + leaves[i].box.x1);
+        order[i] = Coded { code: ((code - s.range.lo) << s.range.up) >> 32, item: (usize)i };
+    }
+    radix_sort(order, order + n, n);
+    for i in 0..n {
+        keys[i] = (u32)order[i].code;
+        sorted[i] = leaves[order[i].item];
+    }
+    memcpy(leaves, sorted, n * sizeof(Node));
+    free(order);
+    free(sorted);
 }
 
-fn search_move(data: void*, p: usize, k: usize) {
+/// Finds where slice i starts in each part.
+fn search_cut(data: void*, i: usize, k: usize) {
     let s = (Search*)data;
-    let next = s.next + 256 * p;
-    let end = (p + 1) * s.part < s.n ? (p + 1) * s.part : s.n;
-    for i in p * s.part..end {
-        let c = digit(s.range, s.order[i].code, s.digit);
-        s.other[next[c]] = s.order[i];
-        next[c] += 1;
+    for p in 0..s.parts {
+        let from = p * LEAF_PART;
+        let end = part_end(s, p);
+        if (i == s.slices) { from = end; }
+        while (i > 0 && from < end) {
+            let mid = from + (end - from) / 2;
+            if (s.keys[mid] < s.limits[i - 1]) { from = mid + 1; } else { end = mid; }
+        }
+        s.cuts[i * s.parts + p] = from;
     }
 }
 
-/// Sorts one slice by y, and puts its leaves in their place.
-fn search_slice(data: void*, p: usize, k: usize) {
-    let s = (Search*)data;
-    let from = p * s.size;
-    let end = from + s.size < s.n ? from + s.size : s.n;
-    for i in from..end {
-        let box = s.leaves[s.order[i].item].box;
-        let code = radix_code(box.y0 + box.y1);
-        s.order[i].code = p % 2 == 0 ? code : ~code;
+/// Adds the levels above the nodes from..end, and returns the end of the last level, which is the root.
+fn tree_levels(nodes: Node*, from: usize, end: usize) -> usize {
+    while (end - from > 1) {
+        let out = end;
+        let i = from;
+        while (i < end) {
+            let last = i + NODE_SIZE < end ? i + NODE_SIZE : end;
+            let box = nodes[i].box;
+            for c in i + 1..last { box_join(&box, nodes[c].box); }
+            nodes[out] = Node { box: box, first: i, end: last };
+            out += 1;
+            i = last;
+        }
+        from = end;
+        end = out;
     }
-    radix_sort(s.order + from, s.scratch + k * s.size, end - from);
-    for i in from..end { s.nodes[i] = s.leaves[s.order[i].item]; }
+    return end;
 }
 
-fn search_level(data: void*, p: usize, k: usize) {
+/// The nodes of a tree with n leaves.
+fn tree_size(n: usize) -> usize {
+    let total = n;
+    while (n > 1) { n = (n + NODE_SIZE - 1) / NODE_SIZE; total += n; }
+    return total;
+}
+
+/// Makes the tree of slice i: its leaves from all parts, sorted by y.
+fn search_slice(data: void*, i: usize, k: usize) {
     let s = (Search*)data;
-    let first = s.from + p * LEVEL_STEP * NODE_SIZE;
-    let out = s.end + p * LEVEL_STEP;
-    for j in 0..LEVEL_STEP {
-        let i = first + j * NODE_SIZE;
-        if (i >= s.end) { return; }
-        let last = i + NODE_SIZE < s.end ? i + NODE_SIZE : s.end;
-        let box = s.nodes[i].box;
-        for c in i + 1..last { box_join(&box, s.nodes[c].box); }
-        s.nodes[out + j] = Node { box: box, first: i, end: last };
+    let cuts = s.cuts + i * s.parts;
+    let n: usize = 0;
+    for p in 0..s.parts { n += cuts[s.parts + p] - cuts[p]; }
+    if (n == 0) { return; }
+    let order = (Coded*)geom_grow(NULL, 2 * n * sizeof(Coded));
+    let j: usize = 0;
+    for p in 0..s.parts {
+        for c in cuts[p]..cuts[s.parts + p] {
+            let box = s.leaves[c].box;
+            order[j] = Coded { code: radix_code(box.y0 + box.y1), item: (usize)c };
+            j += 1;
+        }
     }
+    radix_sort(order, order + n, n);
+    let at = s.at[i];
+    for c in 0..n { s.nodes[at + c] = s.leaves[order[c].item]; }
+    tree_levels(s.nodes, at, at + n);
+    free(order);
+}
+
+fn less_key(a: const void*, b: const void*) -> int {
+    let x = *(u32*)a;
+    let y = *(u32*)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
 }
 
 /// tree_build for searches only, and much faster for many leaves: the order of the nodes is not that of GEOS, so nothing may
-/// depend on it. It is the same for each number of threads. The leaves are sorted by x, and each slice of them by y, up and
-/// down in turns, so that the last leaves of a slice are near the first ones of the next.
+/// depend on it. It is the same for each number of threads. The threads sort parts of the leaves by x. Then each slice of x
+/// gets a tree of its own, and the last levels join these trees.
 fn tree_build_search(t: Tree*, threads: usize) {
     let n = t.n;
     // For few leaves, the counts of the radix sort take longer than a plain sort.
@@ -261,58 +306,53 @@ fn tree_build_search(t: Tree*, threads: usize) {
         tree_build(t);
         return;
     }
-    if (threads < 1) { threads = 1; }
-    let s = Search { leaves: t.nodes, nodes: NULL, n: n, order: NULL, other: NULL, part: (n + threads - 1) / threads, range: digits_of(0, 0), digit: 0, next: NULL,
-        size: NODE_SIZE * (usize)ceil(sqrt((f64)n / (f64)NODE_SIZE)), scratch: NULL, from: 0, end: n };
-    let parts = (n + s.part - 1) / s.part;
-    s.order = (Coded*)geom_grow(NULL, n * sizeof(Coded));
-    s.other = (Coded*)geom_grow(NULL, n * sizeof(Coded));
-    s.next = (usize*)geom_grow(NULL, 256 * parts * sizeof(usize));
-    par_for(threads, parts, search_code, (void*)&s);
-    let lo = (u64)s.next[0];
-    let hi = (u64)s.next[1];
-    for p in 1..parts {
-        lo = (u64)s.next[256 * p] < lo ? (u64)s.next[256 * p] : lo;
-        hi = (u64)s.next[256 * p + 1] > hi ? (u64)s.next[256 * p + 1] : hi;
+    let s: Search;
+    memset(&s, 0, sizeof(Search));
+    s.leaves = t.nodes;
+    s.n = n;
+    s.parts = (n + LEAF_PART - 1) / LEAF_PART;
+    s.lo = (u64*)geom_grow(NULL, s.parts * sizeof(u64));
+    s.hi = (u64*)geom_grow(NULL, s.parts * sizeof(u64));
+    par_for(threads, s.parts, search_range, (void*)&s);
+    for p in 1..s.parts {
+        if (s.lo[p] < s.lo[0]) { s.lo[0] = s.lo[p]; }
+        if (s.hi[p] > s.hi[0]) { s.hi[0] = s.hi[p]; }
     }
-    s.range = digits_of(lo, hi);
-    for d in 0..4 {
-        s.digit = (int)d;
-        par_for(threads, parts, search_count, (void*)&s);
-        // Equal bytes keep their order: those of the first part go first.
-        let sum: usize = 0;
-        for c in 0..256 {
-            for p in 0..parts {
-                let count = s.next[256 * p + c];
-                s.next[256 * p + c] = sum;
-                sum += count;
-            }
-        }
-        par_for(threads, parts, search_move, (void*)&s);
-        let x = s.order;
-        s.order = s.other;
-        s.other = x;
+    s.range = digits_of(s.lo[0], s.hi[0]);
+    s.keys = (u32*)geom_grow(NULL, n * sizeof(u32));
+    par_for(threads, s.parts, search_part, (void*)&s);
+
+    // As in an STR tree, there are as many slices as nodes above the leaves in one of them. A sample gives slices of about equal size.
+    s.slices = (usize)ceil(sqrt((f64)n / (f64)NODE_SIZE));
+    let few = (n + 127) / 128;
+    s.limits = (u32*)geom_grow(NULL, (few + s.slices) * sizeof(u32));
+    let sample = s.limits + s.slices;
+    for i in 0..few { sample[i] = s.keys[128 * i]; }
+    qsort(sample, few, sizeof(u32), less_key);
+    for i in 1..s.slices { s.limits[i - 1] = sample[i * few / s.slices]; }
+    s.cuts = (usize*)geom_grow(NULL, (s.slices + 1) * s.parts * sizeof(usize));
+    par_for(threads, s.slices + 1, search_cut, (void*)&s);
+
+    // The trees of the slices, and then their roots again, side by side.
+    s.at = (usize*)geom_grow(NULL, (s.slices + 1) * sizeof(usize));
+    let total: usize = 0;
+    for i in 0..s.slices {
+        let size: usize = 0;
+        for p in 0..s.parts { size += s.cuts[(i + 1) * s.parts + p] - s.cuts[i * s.parts + p]; }
+        s.at[i] = total;
+        total += tree_size(size);
     }
-    free(s.other);
-    // Each level has a tenth of the nodes below it, rounded up.
-    let total = n;
-    let level = n;
-    while (level > 1) { level = (level + NODE_SIZE - 1) / NODE_SIZE; total += level; }
-    s.nodes = (Node*)geom_grow(NULL, total * sizeof(Node));
-    s.scratch = (Coded*)geom_grow(NULL, threads * s.size * sizeof(Coded));
-    par_for(threads, (n + s.size - 1) / s.size, search_slice, (void*)&s);
-    while (s.end - s.from > 1) {
-        let made = (s.end - s.from + NODE_SIZE - 1) / NODE_SIZE;
-        par_for(threads, (made + LEVEL_STEP - 1) / LEVEL_STEP, search_level, (void*)&s);
-        s.from = s.end;
-        s.end += made;
+    s.at[s.slices] = total;
+    s.nodes = (Node*)geom_grow(NULL, (total + tree_size(s.slices)) * sizeof(Node));
+    par_for(threads, s.slices, search_slice, (void*)&s);
+    let end = total;
+    for i in 0..s.slices {
+        if (s.at[i + 1] > s.at[i]) { s.nodes[end] = s.nodes[s.at[i + 1] - 1]; end += 1; }
     }
-    free(s.order);
-    free(s.next);
-    free(s.scratch);
+    t.n = tree_levels(s.nodes, total, end);
     free(t.nodes);
     t.nodes = s.nodes;
-    t.leaves = n;
-    t.n = total;
-    t.cap = total;
+    t.leaves = 0;    // they are not side by side
+    t.cap = t.n;
+    free(s.lo); free(s.hi); free(s.keys); free(s.limits); free(s.cuts); free(s.at);
 }
