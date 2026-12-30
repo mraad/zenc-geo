@@ -404,9 +404,21 @@ fn insert_nodes(s: OverlayScratch*, on_a: bool, vx: f64*, vy: f64*, n: usize, k:
                 ox: f64*, oy: f64*, oj: isize*) -> usize {
     for q in 0..k {
         s.ord[q] = q;
-        s.okey[q] = on_a ? (f64)s.cr[q].ea + s.cr[q].ta : (f64)s.cr[q].eb + s.cr[q].tb;
+        s.okey[q] = (f64)(on_a ? s.cr[q].ea : s.cr[q].eb);
     }
+    // By edge, then by position on it. The sum of the two rounds, and can mix the crossings of two edges.
     sort_keys(s.ord, s.okey, k);
+    let from: usize = 0;
+    while (from < k) {
+        let edge = s.okey[from];
+        let end = from;
+        while (end < k && s.okey[end] == edge) {
+            s.okey[end] = on_a ? s.cr[s.ord[end]].ta : s.cr[s.ord[end]].tb;
+            end += 1;
+        }
+        sort_keys(&s.ord[from], &s.okey[from], end - from);
+        from = end;
+    }
     let m: usize = 0;
     let q: usize = 0;
     for v in 0..n {

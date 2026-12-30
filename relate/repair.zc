@@ -205,7 +205,6 @@ struct Outline {
     p: Pts;
     role: int;
     of: usize;
-    box: Rect;
 }
 
 struct Outlines {
@@ -230,7 +229,7 @@ fn rings_in(m: Pool*, g: Geom*, i: int) -> Outlines {
                 continue;
             }
             out.a = (Outline*)pool_room(m, out.a, out.n, &out.cap, sizeof(Outline));
-            out.a[out.n] = Outline { p: p, role: r == e.ring0 ? ROLE_SHELL : ROLE_HOLE, of: of, box: g.rings[r].box };
+            out.a[out.n] = Outline { p: p, role: r == e.ring0 ? ROLE_SHELL : ROLE_HOLE, of: of };
             out.n += 1;
         }
         of += 1;
@@ -694,6 +693,10 @@ fn sides_of(m: Pool*, g: Graph*, rings: Outline*, n: usize) -> bool* {
     let own = (usize*)pool_get(m, n * sizeof(usize));
     let around = (Around*)pool_get(m, n * sizeof(Around));
     let stack = (Step*)pool_get(m, (g.n + 1) * sizeof(Step));
+    let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
+    for r in 0..n { tree_push(&t, pts_box(rings[r].p), r, 0); }
+    tree_build(&t);
+    let near = Found { a: NULL, n: 0, cap: 0 };
     for p in 0..g.npts {
         if (seen[p]) { continue; }
         // The points are in order, so this is the leftmost point of a new connected part.
@@ -716,9 +719,13 @@ fn sides_of(m: Pool*, g: Graph*, rings: Outline*, n: usize) -> bool* {
         }
         // The other rings do not meet this part, so it lies on one side of each.
         let naround: usize = 0;
-        for r in 0..n {
-            if (has_ring[r] || !box_has(rings[r].box, g.pts[p].x, g.pts[p].y)) { continue; }
-            let turns = winding(g.pts[p], rings[r].p);
+        let q = g.pts[p];
+        near.n = 0;
+        find_covering(&t, t.n - 1, Rect { x0: q.x, y0: q.y, x1: q.x, y1: q.y }, &near);
+        for k in 0..near.n {
+            let r = near.a[k];
+            if (has_ring[r]) { continue; }
+            let turns = winding(q, rings[r].p);
             if (turns != 0) { around[naround] = Around { ring: r, turns: turns }; naround += 1; }
         }
         for k in 0..nown { has_ring[own[k]] = false; }
@@ -726,6 +733,8 @@ fn sides_of(m: Pool*, g: Graph*, rings: Outline*, n: usize) -> bool* {
         walk_part(&w, g, rings, outer_edge(g, p), inside, done, stack);
         for k in 0..naround { wind(&w, &rings[around[k].ring], around[k].ring, -around[k].turns); }
     }
+    tree_free(&t);
+    free(near.a);
     return inside;
 }
 

@@ -563,9 +563,22 @@ fn buffer_polygon(g: Polygon, distance: f64, s: BufScratch*) -> Result<Buf> {
     for e in 0..ne {
         s.ev[e] = e;
         let k = e / 2;
-        s.evk[e] = (e % 2 == 0) ? (f64)s.xs[k].a + s.xs[k].ta : (f64)s.xs[k].b + s.xs[k].tb;
+        s.evk[e] = (f64)((e % 2 == 0) ? s.xs[k].a : s.xs[k].b);
     }
+    // By edge, then by position on it, as in insert_nodes of overlay.zc.
     heap_sort(s.ev, s.evk, ne);
+    let from: usize = 0;
+    while (from < ne) {
+        let edge = s.evk[from];
+        let end = from;
+        while (end < ne && s.evk[end] == edge) {
+            let k = s.ev[end] / 2;
+            s.evk[end] = (s.ev[end] % 2 == 0) ? s.xs[k].ta : s.xs[k].tb;
+            end += 1;
+        }
+        sort_keys(&s.ev[from], &s.evk[from], end - from);
+        from = end;
+    }
     // winding at the start of edge 0: walk from the leftmost vertex to the end of the curve
     let w = w_v;
     if (k0 > 0) {

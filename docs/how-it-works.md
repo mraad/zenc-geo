@@ -61,7 +61,6 @@ A program imports only the modules that it needs. The native modules do not use 
 | `docs/relate_table.py`, `docs/batch_table.py` | Print the tables of sections [5.12 of benchmarks.md](benchmarks.md#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language) and [5.13 of benchmarks.md](benchmarks.md#513-batch-calls-scale-over-threads). |
 | `docs/*.md`, `docs/images/` | This documentation. |
 | `docs/figures.py` | Draws the figures from the result files: `uv run docs/figures.py`. |
-| `docs/index.html` | One-page reference for the intersection, the buffer, the join and `dist.sh`. |
 | `docs/zc-findings/` | A small program that shows the open Zen C compiler problem of section [2 of zenc-notes.md](zenc-notes.md#2-open-the-generic-sort-cannot-sort-a-struct-685). |
 
 ## 3. How the binding works
@@ -113,7 +112,7 @@ Zen C does not know the C typedefs `GEOSGeometry` and `GEOSContextHandle_t`. It 
 
 1. If the envelopes do not meet, the polygons are disjoint.
 2. Only the edges inside the common envelope are tested. A sweep over the edges, sorted by minimum x, finds the crossings. With more than 256 vertices in the two polygons together, the sweep goes along the longer side of the common envelope.
-3. Each crossing is inserted into both rings and labeled entry or exit.
+3. Each crossing is inserted into both rings, in the order of the edge and then of the position on that edge, and labeled entry or exit.
 4. The result rings are traced from the entry nodes. The intersection of two simple polygons has no holes.
 5. Without crossings, a point-in-polygon test gives within, contains or disjoint. If the boundaries only meet, each edge is cut at its contacts. The side of each piece then gives touches, within or contains.
 6. If the boundaries meet and the interiors cross, the result is `Err`. The caller decides.

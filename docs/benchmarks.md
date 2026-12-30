@@ -26,7 +26,7 @@ The main results:
 7. **An indexed native join is 28× to 37× faster than a GEOS join, and threads scale it.** One thread joins 100,000 polygons with 800,800 tiles in 0.86 s to 2.4 s. On 48 vCPUs (xeon48), 1,000,000 polygons and 8,008,000 tiles take 0.65 s, 23× faster than one thread. A raster filter (APRIL) makes the one-thread join 16 % to 24 % slower on this data (section [5.8](#58-the-join-an-index-and-threads-help-a-raster-filter-does-not)).
 8. **Native buffer is 5× to 6× faster than GEOS, with the same result.** It takes 0.16× to 0.20× the GEOS time and 0.15× to 0.18× the Rust `geo` time. These times are for distance 0.1. In 35,643 test cases, with positive and negative distances, the area, the number of rings and the number of vertices agree with GEOS (section [5.10](#510-native-buffer-is-faster-with-the-geos-result)).
 9. **Zen C needs no binding layer.** One line, `include <geos_c.h>`, makes the full GEOS C API available. Hare needs one declaration for each function.
-10. **The ten OGC predicates and the DE-9IM matrix are native too, with the GEOS results.** 98,000,000 random pairs and the GEOS and JTS test files give 0 mismatches (section [7 of how-it-works.md](how-it-works.md#7-spatial-predicates)). The calls usually take 0.4× to 0.6× the GEOS time (section [5.12](#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language)), and they scale over threads (section [5.13](#513-batch-calls-scale-over-threads)).
+10. **The ten OGC predicates and the DE-9IM matrix are native too.** Since version 0.3.0 they give the exact answer for valid shapes with finite coordinates, with 0 wrong answers in the test against exact arithmetic (section [7 of how-it-works.md](how-it-works.md#7-spatial-predicates)). GEOS rounds, so about 1 to 2 % of the results of the random test are different from GEOS. Version 0.2.0 copied GEOS, with 0 mismatches in 98,000,000 random pairs. The calls usually take 0.4× to 0.6× the GEOS time (section [5.12](#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language)), and they scale over threads (section [5.13](#513-batch-calls-scale-over-threads)).
 11. **Zen C is not faster than C++ or Rust by itself.** The same function in the three languages takes the same time within 9 %. The gains come from the algorithm and the data layout (section [5.12](#512-spatial-predicates-the-algorithm-makes-the-difference-not-the-language)).
 12. **The compiler has one open problem for this project.** The port found five `zc` bugs and one documentation error. The active compiler repository, [`zenc-lang-ce/zenc`](https://github.com/zenc-lang-ce/zenc), has corrected all but one of them (section [zenc-notes.md](zenc-notes.md)). They change no result in this report.
 ## 1. Method
@@ -371,7 +371,15 @@ N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
   | spark, all cores | 20 | not measured | 763 | 12× |
 
   xeon48 has two vCPUs for each core, and e5 has 4 cores with 2 threads each. m4pro has 10 fast and 4 slow cores, and two system services used approximately one core. The spark value for 20 threads is the median of 3 separate runs. Thread scaling on m4pro comes from other runs than the table (`m4pro-scale` in `results-join.csv`). Each value is the median of 3 rounds, in ms: 1 thread 9,124, 2 threads 4,640, 4 threads 2,395, 8 threads 1,280, 10 threads 1,077, 12 threads 958, 14 threads 874.
-- **The raster filter is slower:** 1.16× to 1.24× the `native` time on one thread, and 1.13× to 1.19× with all threads. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower ([`index.html`](index.html), section 7.3).
+- **The raster filter is slower:** 1.16× to 1.24× the `native` time on one thread, and 1.13× to 1.19× with all threads. It is a two-class raster approximation (APRIL, Georgiadis and Mamoulis 2023). It decides "disjoint" and "tile inside polygon" without geometry. Here 94 % of the candidates cross a polygon boundary, so the filter cannot decide them, and one exact test of a tile and a 64-vertex polygon takes approximately 0.6 µs. The filter is for polygons with thousands of vertices, where the exact test is expensive. Finer raster cells were slower. On m4pro with N = 10,000 and one thread, the join without the filter takes 92 ms:
+
+  | Cell side | Pairs decided disjoint | Pairs decided within | Time (ms) |
+  |---|---:|---:|---:|
+  | 0.0625 | 1,091 | 4,936 | 165 |
+  | 0.125 | 41 | 4,936 | 130 |
+  | 0.25 | 0 | 4,936 | 111 |
+
+  The filter makes each raster during the join. APRIL stores the rasters before the join. That was not measured.
 - **Distributed.** `dist.sh` gives one shard of the polygons to each machine, in proportion to a calibration run. The table gives the wall time for N = 1,000,000: the median of 3 runs. The raw data is in `results-dist.csv`. Each run gives the same counts, and the same area to 12 digits.
 
   | Machines | Wall time (ms) | Slowest shard (ms) |
@@ -382,7 +390,15 @@ N = 100,000 polygons, 800,800 tiles, 1,600,000 candidate pairs, one thread.
   | m4pro, xeon48, e5, orin, spark | 900 | 227 |
 
   The join time decreases as expected, but the wall time decreases less: five machines are only 28 % faster than m4pro alone. Each machine opens the 1 GB file and builds its tiles, and xeon48 and e5 are behind a network with a round trip of approximately 100 ms.
-- **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64. With gcc 16.2 and N = 1,000,000, the comparison decreases the time of the one-thread join by 49 % on xeon48 (29,783 ms to 15,094 ms) and by 37 % on e5 (35,519 ms to 22,208 ms). On the arm64 machines, the join with a comparison takes 3 % to 10 % more time than with `fmin`. The inputs never contain NaN: `parse_polygon` rejects it.
+- **x86 minimum and maximum.** On x86, gcc compiles `fmin` and `fmax` to library calls, because of their NaN rules. `minmax.h` uses a comparison on x86, and `fmin` on arm64. With gcc 16.2 and N = 1,000,000, the comparison decreases the time of the one-thread join by 49 % on xeon48 (29,783 ms to 15,094 ms) and by 37 % on e5 (35,519 ms to 22,208 ms). On the arm64 machines, the join with a comparison takes 3 % to 10 % more time than with `fmin`. The inputs never contain NaN: `parse_polygon` rejects it. Each value is the median of three rounds, in ms, on one thread. The join used N = 1,000,000, and the pairwise intersection N = 100,000:
+
+  | Machine | Join, `fmin` | Join, comparison | Intersection, `fmin` | Intersection, comparison |
+  |---|---:|---:|---:|---:|
+  | xeon48 | 29,783 | 15,094 | 952 | 559 |
+  | e5 | 35,519 | 22,208 | 1,117 | 722 |
+  | m4pro | 9,005 | 9,251 | 345 | 394 |
+  | orin | 23,852 | 25,752 | 854 | 872 |
+  | spark | 9,274 | 10,178 | 376 | 395 |
 - **Compilers.** See section [5.9](#59-a-newer-c-compiler-helps-on-x86). In an older test with gcc 11.4 on e5, `-march=native` made the join 3 % to 4 % faster at N = 100,000.
 
 ### 5.9 A newer C compiler helps on x86
@@ -610,7 +626,7 @@ With the same compiler family, the three languages are within 3 % on xeon48, and
 - **Virtual machines.** xeon96, xeon48 and xeon192 are virtual machines. Their vCPUs share host hardware with other guests. No run was pinned to one CPU on any machine. On spark, the runs could use only the ten fast cores, except the join with 20 threads and the distributed join.
 - **No bounds checks.** `zenc-native` is not safe code in the Rust sense. An index error is not found at run time.
 - **Synthetic data.** Real data has holes, multipolygons and very different vertex counts.
-- **Not measured:** memory use of the benchmark in section [3](#3-times). The join at N = 1,000,000 used a maximum of 2.83 GB of memory on m4pro.
+- **Not measured:** memory use of the benchmark in section [3](#3-times). The join at N = 1,000,000 used a maximum of 2.83 GB of memory on m4pro. Also not measured: the GEOS join with one context for each thread, and the buffer time for negative distances.
 - **Native intersection and buffer.** They handle only simple polygons without holes. They have no robust predicates. The buffer makes only round joins. If boundaries meet at a vertex or along an edge, they can return an error.
 - **The intersection can be slow for some large polygons.** The sweep compares most edge pairs if most edges overlap along the longer side of the common box. Also, polygons that touch at thousands of separate points need a search of the whole ring for each point.
 - **`relate/` takes coordinates or little-endian WKB, not WKT.** Z, M and SRID are not supported. Longitude and latitude are plane coordinates: an edge is a straight line in degrees.

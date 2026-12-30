@@ -60,6 +60,8 @@ If you have Docker, go to section [8](#8-use-docker). Docker gives you the same 
 3. Make sure that each test file ends with `0 test(s) failed`.
 4. Make sure that the last two lines start with `examples: 7 programs give the expected output` and `join: geos, native and raster agree`. The join test needs `python3`.
 
+GitHub Actions runs the same tests in the Docker image for each pull request and each change of `main` (`.github/workflows/tests.yml`).
+
 ## 5. Run the benchmark
 
 1. Do a quick check with 1 round, 3 passes and 1,000 polygons:
@@ -100,6 +102,8 @@ If you have Docker, go to section [8](#8-use-docker). Docker gives you the same 
    ```
 
 5. Make sure that the exit status is 0. If two methods give a different total area, `join.sh` prints `CHECKSUM MISMATCH` and the exit status is 1. The relation counts and all error messages go to standard error.
+
+To run one method by itself, use `./join-zenc <geos|native|raster> <data_dir> <threads> <reps> [lo hi]`. `lo` and `hi` select a range of polygons.
 
 `join-zenc` compares the total area with the sum of the polygon areas. If they are different, it prints an error and the exit status is 1. This occurs if a polygon is outside the tiles: the tiles cover only the positions that the generator uses.
 
@@ -305,4 +309,4 @@ Do this only after the tests pass.
    - If all three pull requests are merged and the tests pass on `main` without the correction, remove the local branch (`git -C ../zenc branch -D local/fix-685-686`), the patch file, its lines in `docker/Dockerfile` and section [2](#2-get-the-code), and the text about it in `CLAUDE.md`, [`how-it-works.md`](how-it-works.md) and this section.
 3. Build the Docker image and run the tests in it (section [8](#8-use-docker)).
 4. Update the state in section [2 of zenc-notes.md](zenc-notes.md#2-open-the-generic-sort-cannot-sort-a-struct-685).
-5. Do not change the commit in `benchmarks.md` and `index.html` until you measure again. It is the version of the measurements.
+5. Do not change the commit in `benchmarks.md` until you measure again. It is the version of the measurements.
