@@ -193,6 +193,11 @@ fn rel_area(g: Geom*, out: f64*) -> int {
 
 fn measure_path(g: Geom*, all: bool, out: f64*) -> int {
     if (!g.finite) { return REL_ERROR; }
+    // Tame lengths cannot overflow even at the point limit. Otherwise
+    // sum the rounded hypot values in units of the smallest subnormal.
+    let top = g_work_used;
+    let total: Big* = g.tame ? NULL : measure_int(0);
+    let term: Big* = g.tame ? NULL : big_new();
     let sum = dd(0.0);
     for k in 0..g.nelems {
         let e = g.elems[k];
@@ -201,12 +206,15 @@ fn measure_path(g: Geom*, all: bool, out: f64*) -> int {
             let ring = g.rings[r];
             for i in ring.first + 1..ring.first + ring.n {
                 let d: f64 = hypot(g.xs[i] - g.xs[i-1], g.ys[i] - g.ys[i-1]);
-                if (!isfinite(sum.hi + d)) { *out = INFINITY; return REL_TRUE; }
-                sum = dd_add(sum, dd(d));
+                if (g.tame) { sum = dd_add(sum, dd(d)); continue; }
+                if (!isfinite(d)) { g_work_used = top; *out = INFINITY; return REL_TRUE; }
+                big_set(term, d, 1);
+                measure_add(total, term, false);
             }
         }
     }
-    *out = sum.hi + sum.lo;
+    *out = g.tame ? sum.hi + sum.lo : measure_round(total, measure_int(1), -1074);
+    g_work_used = top;
     return REL_TRUE;
 }
 

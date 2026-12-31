@@ -337,6 +337,12 @@ For a 10 by 10 square with a centered 2 by 2 hole, `rel_area(g, &v)` gives
 so it gives 48. `rel_centroid(g, &p)` gives (5,5). Units are Cartesian XY.
 Members contribute independently. No union or repair takes place.
 
+Length and perimeter use compensated addition for moderate coordinates.
+For coordinates outside that range they sum the binary64 segment lengths
+on an integer grid and round the total once. For example, with M equal
+to the largest finite binary64 value and u = 2⁹⁶⁹, lengths M, u, u round
+to positive infinity. Lengths M − 4u, 3u, 2u round to M.
+
 The exact path puts binary64 coordinates on a shared integer grid. It sums
 signed determinants and first moments, then rounds once to nearest with ties
 to even. Holes subtract regardless of winding. Without area, the centroid
