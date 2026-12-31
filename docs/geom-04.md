@@ -106,6 +106,7 @@ join comparison and 500 rational checks. The exact reference also confirmed
 all 96 areas and centroids on each machine. On the Mac, the CSV join of
 27,742 zones and 10,000 points reproduced the previous output byte for byte.
 
-The Mac differential run over 4,744 cases retained the 0.4.0 result hash
-`9075981ed8c688c6` and 744 mismatches. The harness classified 552 as
-explained and reported 24 skips and crashes in GEOS. Full parity remains open.
+The 4,744-case Mac differential run retained the 0.4.0 GEOS result hash
+`9075981ed8c688c6`. There were 744 mismatches across 153 input pairs,
+plus 552 separate short-pattern differences. See the
+[case analysis and reproduction steps](../tests/parity/known.md#the-042-suite).

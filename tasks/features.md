@@ -40,14 +40,12 @@ From the zenc-geo root, with the sibling Zen C compiler available, run
 ./tests/parity/run.sh --suite --show 10
 ```
 
-1. Triage the differential suite first. Expect a nonzero exit. The Mac
-   baseline across 4,744 cases had 744 mismatches, 552 marked explained,
-   24 skips and hash `9075981ed8c688c6`. Start with one of the 192
-   unclassified comparisons. Reduce it to a regression fixture and verify
-   the expected answer independently before changing Geom. Track GEOS
-   crashes separately.
-2. Benchmark nearest-first traversal with two large lines or polygons.
+The [0.4.2 differential investigation](../tests/parity/known.md#the-042-suite)
+covers all 744 mismatches. The 552 explained comparisons are counted separately.
+The GEOS suite still exits nonzero by design.
+
+1. Benchmark nearest-first traversal with two large lines or polygons.
    The 96-zone point queries bypass that tree. Keep the native baseline
    unchanged and check answers before comparing timings.
-3. Check the status of the base branch and PR #20 before publishing.
+2. Check the review and merge status of PR #21, which includes #20.
    For the next API addition, start with the point-on-surface cases above.
