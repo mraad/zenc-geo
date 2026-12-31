@@ -24,3 +24,30 @@ Compare with GEOS and keep an independent regression for each disagreement.
 
 - [ ] `simplify` — implement Douglas–Peucker with a bounded explicit stack. Preserve endpoints and test zero tolerance.
 - [ ] `simplify_preserve_topology` — check proposed removals against neighboring edges. Preserve valid shells, holes and component relationships.
+
+## Resume from 0.4.2
+
+The six changes on `geo-0.4.1-0.4.2` build on `a6ca66b`. See
+[the benchmark report](../docs/geom-04.md#042-follow-up) at `7b4cb0c`.
+Mac and Spark1 passed the smoke tests and rational checks. The large CSV
+replay ran on the Mac only. The Spark1 scratch directory was removed.
+
+From the zenc-geo root, with the sibling Zen C compiler available, run
+
+```sh
+./tests.sh
+./tests/parity/measure.sh
+./tests/parity/run.sh --suite --show 10
+```
+
+1. Triage the differential suite first. Expect a nonzero exit. The Mac
+   baseline across 4,744 cases had 744 mismatches, 552 marked explained,
+   24 skips and hash `9075981ed8c688c6`. Start with one of the 192
+   unclassified comparisons. Reduce it to a regression fixture and verify
+   the expected answer independently before changing Geom. Track GEOS
+   crashes separately.
+2. Benchmark nearest-first traversal with two large lines or polygons.
+   The 96-zone point queries bypass that tree. Keep the native baseline
+   unchanged and check answers before comparing timings.
+3. Check the status of the base branch and PR #20 before publishing.
+   For the next API addition, start with the point-on-surface cases above.
