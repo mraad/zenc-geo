@@ -58,3 +58,18 @@ test "hull includes tied extreme corners" {
     assert(geom_done(h) && h.npts == 4, "nonzero turn despite underflow");
     geom_free(h); geom_free(g);
 }
+
+import "../relate/proximity.zc"
+
+test "distance to hole edge" {
+    let s = rel_scratch();
+    let a = measure_shape("POINT(5 5)");
+    let b = measure_shape("POLYGON ((0 0,10 0,10 10,0 10,0 0),(4 4,6 4,6 6,4 6,4 4))");
+    let v = 0.0;
+    assert(rel_distance(a,b,&v,s) == REL_TRUE && v == 1.0, "inside hole");
+    geom_free(a); geom_free(b);
+    a = measure_shape("LINESTRING (0 0,10 10)");
+    b = measure_shape("LINESTRING (10 0,0 10)");
+    assert(rel_distance(a,b,&v,s) == REL_TRUE && v == 0.0, "intersect");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}

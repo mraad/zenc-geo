@@ -1,0 +1,120 @@
+// Minimum distance between disjoint geometries occurs at a vertex and
+// a point or segment. Store squared distances as fractions on one grid.
+import "measure.zc"
+
+struct Gap {
+    unit: int;
+    num: Big*;
+    den: Big*;
+    bound: f64;
+    vertex: Pt;
+    start: Pt;
+    end: Pt;
+    reversed: bool;
+}
+
+fn gap_dot(r: Big*, x: Big*, y: Big*, u: Big*, v: Big*) {
+    let top = g_work_used;
+    let a = big_new(); let b = big_new();
+    big_mul(a, x, u); big_mul(b, y, v);
+    big_sum(r, a, b, false);
+    g_work_used = top;
+}
+
+fn gap_value(s: Gap*) -> f64 {
+    if (s.num.n == 0) { return 0.0; }
+    let scale = (measure_bits(s.num) - measure_bits(s.den)) / 2;
+    let square = measure_round(s.num, s.den, -2 * scale);
+    return ldexp(sqrt(square), scale + s.unit - 1075);
+}
+
+fn gap_save(dst: Big*, src: Big*) {
+    dst.n = src.n; dst.neg = src.neg;
+    memcpy(&dst.d[0], &src.d[0], (usize)src.n * 4);
+}
+
+fn gap_consider(s: Gap*, p: Pt, a: Pt, b: Pt, rev: bool) {
+    let top = g_work_used;
+    let x = big_new(); let y = big_new();
+    let u = big_new(); let v = big_new();
+    let dot = big_new(); let den = big_new(); let num = big_new();
+    let t = big_new();
+    big_diff(x, p.x, a.x, s.unit); big_diff(y, p.y, a.y, s.unit);
+    big_diff(u, b.x, a.x, s.unit); big_diff(v, b.y, a.y, s.unit);
+    gap_dot(dot, x, y, u, v);
+    gap_dot(den, u, v, u, v);
+    if (big_sign(dot) > 0 && big_cmp_size(dot, den) < 0) {
+        big_det(t, x, v, y, u);
+        big_mul(num, t, t);
+    } else {
+        if (big_sign(dot) > 0) {
+            big_diff(x, p.x, b.x, s.unit); big_diff(y, p.y, b.y, s.unit);
+            a = b;
+        }
+        b = a;
+        gap_dot(num, x, y, x, y);
+        den.n = 1; den.d[0] = 1; den.neg = false;
+    }
+    if (s.den.n > 0) { big_det(t, num, s.den, s.num, den); }
+    if (s.den.n == 0 || big_sign(t) < 0) {
+        gap_save(s.num, num); gap_save(s.den, den);
+        s.vertex = p; s.start = a; s.end = b; s.reversed = rev;
+        // A power of two above the square root. No rounded projection prunes a candidate.
+        let bits = measure_bits(num) - measure_bits(den);
+        s.bound = ldexp(1.0, (bits + 2) / 2 + s.unit - 1075);
+    }
+    g_work_used = top;
+}
+
+fn gap_tree(g: Geom*) -> Tree {
+    let t: Tree;
+    memset(&t, 0, sizeof(Tree));
+    for r in 0..g.nrings {
+        let ring = g.rings[r];
+        if (ring.n == 1) { tree_push(&t, ring.box, 2 * ring.first, 0); }
+        for j in ring.first + 1..ring.first + ring.n {
+            let a = geom_pt(g, j - 1); let b = geom_pt(g, j);
+            let box = Rect { x0: min_of(a.x,b.x), y0: min_of(a.y,b.y), x1: max_of(a.x,b.x), y1: max_of(a.y,b.y) };
+            tree_push(&t, box, 2 * j - 1, 0);
+        }
+    }
+    tree_build(&t);
+    return t;
+}
+
+fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
+    let node = t.nodes[k];
+    let b = node.box;
+    if (b.x0 - p.x > s.bound || p.x - b.x1 > s.bound || b.y0 - p.y > s.bound || p.y - b.y1 > s.bound) { return; }
+    if (node.end == 0) {
+        let i = node.first / 2;
+        gap_consider(s, p, geom_pt(g, i), geom_pt(g, i + node.first % 2), rev);
+    } else {
+        for j in node.first..node.end { gap_search(s, p, g, t, j, rev); }
+    }
+}
+
+fn gap_scan(s: Gap*, a: Geom*, b: Geom*, rev: bool) {
+    let t = gap_tree(b);
+    for i in 0..a.npts { gap_search(s, geom_pt(a,i), b, &t, t.n - 1, rev); }
+    tree_free(&t);
+}
+
+fn rel_distance(a: Geom*, b: Geom*, out: f64*, scratch: Scratch*) -> int {
+    if (!a.finite || !b.finite) { return REL_ERROR; }
+    if (a.npts == 0 || b.npts == 0) { return REL_FALSE; }
+    let hit = rel_intersects(a, b, scratch);
+    if (hit == REL_ERROR) { return REL_ERROR; }
+    if (hit == REL_TRUE) { *out = 0.0; return REL_TRUE; }
+    let top = g_work_used;
+    let s: Gap;
+    let ua = measure_unit(a); let ub = measure_unit(b);
+    s.unit = ua < ub ? ua : ub;
+    s.num = measure_int(0); s.den = measure_int(0);
+    s.bound = INFINITY;
+    gap_scan(&s, a, b, false);
+    gap_scan(&s, b, a, true);
+    *out = gap_value(&s);
+    g_work_used = top;
+    return REL_TRUE;
+}

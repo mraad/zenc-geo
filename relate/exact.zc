@@ -8,13 +8,13 @@ import "robust.zc"
 include <string.h>
 include <stdint.h>
 
-/// A double needs 2,099 bits in the worst case. The comparison of two crossing points has products of five.
-def BIG_LIMBS: int = 352;
+/// A double needs 2,099 bits in the worst case. The comparison of two crossing points has products of five. Squared distance comparisons use six (under 12610 bits).
+def BIG_LIMBS: int = 400;
 
 struct Big {
     n: int;             // limbs in use, 0 for the value 0
     neg: bool;
-    d: u32[352];
+    d: u32[400];
 }
 
 /// The numbers of one calculation. A local Big would be cleared for each call, which takes longer than the calculation.

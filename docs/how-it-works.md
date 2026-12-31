@@ -349,3 +349,12 @@ one point give a point. Collinear points give a line between the extremes.
 Other inputs give a closed polygon. For at least 64 moderate vertices, four
 extremes remove interior candidates before sorting. Exact turns decide pruning
 and the two monotone chains.
+
+### Separation
+
+Use `rel_distance(a, b, &d, scratch)` with a per-thread `rel_scratch()`.
+Release it with `rel_scratch_free`. An empty input gives REL_FALSE.
+A point in the center of a square hole of side two is one unit from the polygon.
+Intersections give zero. Packed trees bound the search in both directions.
+Exact squared fractions decide which candidate wins. The final square root
+uses a scaled binary64 value. Do not compare this rounded distance to a threshold.
