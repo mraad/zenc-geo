@@ -74,6 +74,8 @@ test "limits" {
     assert(geom_fits(g, degrees), "a corner of the limits fits");
     assert(!geom_fits(h, degrees), "181 degrees does not fit");
     assert(!geom_fits(l, degrees), "a NaN does not fit");
+    let issue: ValidationIssue;
+    assert(rel_validation_issue(l,&issue) == REL_FALSE && issue.kind == ISSUE_NONFINITE && issue.first == 1, "nonfinite index");
     geom_free(g); geom_free(h); geom_free(l);
 }
 
@@ -93,6 +95,9 @@ test "valid_polygons" {
     let b = make(G_POLYGON, &twice[0], &m[0], 2);
     assert(rel_is_valid(a) == REL_TRUE, "one touch");
     assert(rel_is_valid(b) == REL_FALSE, "two touches");
+    let issue: ValidationIssue;
+    assert(rel_validation_issue(bow,&issue) == REL_FALSE && issue.kind == ISSUE_SELF_INTERSECTION, "self-crossing");
+    assert(rel_validation_issue(b,&issue) == REL_FALSE && issue.kind == ISSUE_DISCONNECTED, "disconnected interior");
     geom_free(good); geom_free(away); geom_free(bow); geom_free(a); geom_free(b);
 }
 

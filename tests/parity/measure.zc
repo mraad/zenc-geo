@@ -1,0 +1,35 @@
+// Binary pairs of WKB records from measure.py. Test only.
+import "../../relate/wkb.zc"
+import "../../relate/proximity.zc"
+
+include <stdio.h>
+
+fn measure_record() -> Geom* {
+    let n: u32 = 0;
+    if (fread(&n,4,1,stdin) != 1) { return NULL; }
+    if (n == 0 || n > 1048576) { exit(2); }
+    let b = (u8*)malloc(n);
+    if (b == NULL || fread(b,1,n,stdin) != n) { exit(2); }
+    let g = geom_from_wkb(b,n);
+    free(b);
+    if (!geom_done(g)) { exit(2); }
+    return g;
+}
+
+fn main() -> int {
+    let scratch = rel_scratch();
+    while (true) {
+        let a = measure_record();
+        if (a == NULL) { break; }
+        let b = measure_record();
+        let p: Pt; let q: Pt; let c: Pt;
+        let v = 0.0; let d = 0.0;
+        if (b == NULL || rel_area(a,&v) != REL_TRUE || rel_centroid(a,&c) != REL_TRUE ||
+            rel_nearest_points(a,b,&p,&q,scratch) != REL_TRUE || rel_distance(a,b,&d,scratch) != REL_TRUE) { return 2; }
+        printf("%.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %d\n",
+               v,c.x,c.y,p.x,p.y,q.x,q.y,d,rel_dwithin(a,b,d,scratch));
+        geom_free(a); geom_free(b);
+    }
+    rel_scratch_free(scratch);
+    return 0;
+}

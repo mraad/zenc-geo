@@ -1,0 +1,40 @@
+// A square park with a lake. Include the shore in the perimeter.
+import "../relate/proximity.zc"
+import "../relate/wkb.zc"
+import "../relate/valid.zc"
+
+include <stdio.h>
+
+fn square_ring(g: Geom*, a: f64, b: f64) {
+    geom_ring(g);
+    geom_xy(g,a,a); geom_xy(g,b,a); geom_xy(g,b,b); geom_xy(g,a,b); geom_xy(g,a,a);
+}
+
+fn main() -> int {
+    let g = geom_new();
+    geom_begin(g,G_POLYGON);
+    square_ring(g,0.0,10.0); square_ring(g,4.0,6.0);
+    geom_end(g);
+    let duck = geom_new();
+    geom_begin(duck,G_POINT); geom_ring(duck); geom_xy(duck,5.0,5.0); geom_end(duck);
+    let issue: ValidationIssue;
+    let s = rel_scratch();
+    let area_value = 0.0; let fence = 0.0; let distance = 0.0;
+    let center: Pt;
+    let ok = geom_done(g) && geom_done(duck) && rel_validation_issue(g,&issue) == REL_TRUE
+        && rel_area(g,&area_value) == REL_TRUE && rel_perimeter(g,&fence) == REL_TRUE
+        && rel_centroid(g,&center) == REL_TRUE && rel_distance(g,duck,&distance,s) == REL_TRUE
+        && rel_dwithin(g,duck,1.0,s) == REL_TRUE;
+    let n: usize = 0;
+    let data = geom_to_wkb_ordered(g,0,&n);
+    if (ok && data != NULL) {
+        let copy = geom_from_wkb_limited(data,n,WkbLimits {
+            max_bytes: 177, max_elements: 1, max_rings: 2, max_vertices: 10, max_depth: 1
+        });
+        ok = geom_done(copy) && rel_equals(g,copy,s) == REL_TRUE;
+        geom_free(copy);
+    } else { ok = false; }
+    if (ok) { printf("land %.0f, fence %.0f, center (%.0f,%.0f), shore %.0f\n",area_value,fence,center.x,center.y,distance); }
+    free(data); geom_free(g); geom_free(duck); rel_scratch_free(s);
+    return ok ? 0 : 1;
+}

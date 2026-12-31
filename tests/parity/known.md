@@ -68,3 +68,8 @@ The harness counts these as `geos-self`. They need no decision: we match each ca
 
 - Seven test files in the GEOS and JTS suites have more than 250,000 characters of WKT. They test overlay speed. `xml2cases.py` prints their names.
 - Curve types (`CIRCULARSTRING`, `CURVEPOLYGON` and others) are out of scope.
+
+A malformed DE-9IM pattern always returns REL_ERROR, even when the envelopes
+are disjoint. GEOS sometimes answers the short pattern `T*F` before it checks
+the length. The GEOS comparison counts only this specific boolean/error
+difference as explained. The exact judge requires the error.

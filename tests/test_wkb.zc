@@ -109,3 +109,24 @@ test "little collection with big-endian empty line" {
     assert(geom_done(g) && g.elems[1].kind == G_LINE, "mixed order");
     geom_free(g);
 }
+
+test "depth 64 multipolygon leaf exception" {
+    let g = geom_new();
+    for i in 0..63 { geom_begin(g,G_COLLECTION); }
+    geom_begin(g,G_MULTIPOLYGON); geom_begin(g,G_POLYGON);
+    for i in 0..65 { geom_end(g); }
+    assert(geom_done(g), "leaf is legal");
+    let n: usize = 0;
+    let b = geom_to_wkb(g,&n);
+    let restored = geom_from_wkb(b,n);
+    assert(geom_done(restored) && geom_same(g,restored), "round trip at limit");
+    let blocked = geom_from_wkb_limited(b,n,WkbLimits {
+        max_bytes: n, max_elements: 65, max_depth: 64, max_rings: 1, max_vertices: 0
+    });
+    assert(!geom_done(blocked), "count the leaf in the explicit budget");
+    geom_free(g); geom_free(restored); geom_free(blocked); free(b);
+    g = geom_new();
+    for i in 0..65 { geom_begin(g,G_COLLECTION); }
+    assert(!geom_done(g), "no arbitrary 65th level");
+    geom_free(g);
+}

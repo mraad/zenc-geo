@@ -127,7 +127,7 @@ test "a_search_tree_finds_each_box_once" {
         for i in 0..n {
             // Negative and equal numbers, points and boxes, and some that are empty, infinite, very far away, or NaN in y only.
             let x: f64 = (f64)(i * 7919 % 2111) - 1055.0;
-            let y: f64 = (f64)(i * 104729 % 1999) / 3.0 - 333.0;
+            let y: f64 = (f64)((usize)i * 104729 % 1999) / 3.0 - 333.0;
             let size: f64 = (f64)(i % 4);
             // In the last list, almost all boxes have the same x, so one slice has them all.
             if (k == 7) { x = 3.0; size = 0.0; }
