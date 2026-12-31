@@ -9,6 +9,15 @@ fn measure_shape(text: const char*) -> Geom* {
     return g;
 }
 
+test "one-coordinate ring has no edges to measure" {
+    let g = geom_new();
+    geom_begin(g, G_POLYGON); geom_ring(g);
+    geom_xy(g, 2.0, 3.0); geom_end(g);
+    let v = 1.0;
+    assert(rel_area(g, &v) == REL_TRUE && v == 0.0, "zero area");
+    geom_free(g);
+}
+
 test "shell minus hole and line precedence" {
     let g = measure_shape("GEOMETRYCOLLECTION (POLYGON ((0 0,10 0,10 10,0 10,0 0),(4 4,6 4,6 6,4 6,4 4)),LINESTRING(1 1,4 5))");
     let v = 0.0;
