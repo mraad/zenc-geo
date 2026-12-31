@@ -107,7 +107,7 @@ fn measure_expand(dst: Big*, s: MomentExpansion*, degree: int) {
 }
 
 fn measure_ring(g: Geom*, ring: Ring, part: Ratio, center: bool) -> bool {
-    if (ring.n == 0) { return true; }
+    if (ring.n < 2) { return true; }
 
     let w: MomentExpansion;
     memset(&w,0,sizeof(MomentExpansion));
