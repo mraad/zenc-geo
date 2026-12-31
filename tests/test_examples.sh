@@ -22,6 +22,7 @@ f=examples/pip/pip.zc p=target/examples/pip
 echo "== $f" >> "$out"
 "$p" examples/pip/sample "$p.csv" >> "$out" 2> "$p.err" || { cat "$p.err" "$out"; echo "FAIL: $f"; exit 1; }
 cat "$p.csv" >> "$out"
+python3 tests/pip_output.py "$p"
 # It must refuse a points file without points, and WKB text that is not valid.
 bad=target/examples/pip-bad
 mkdir -p "$bad" && cp examples/pip/sample/zones.csv "$bad/"

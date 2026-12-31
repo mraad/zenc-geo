@@ -10,7 +10,7 @@ Six small programs show how to use zenc-geo. The shapes are simple, so you can c
 | Know how two geometries relate | [`predicates.zc`](predicates.zc) | `relate/relate.zc` |
 | Compare one geometry with many | [`geofence.zc`](geofence.zc) | `relate/batch.zc` |
 | Use GEOS, for shapes that the native code does not accept | [`geos_wkt.zc`](geos_wkt.zc) | `geos.zc` |
-| Find the polygon of each point, for many polygons and points | [`pip/pip.zc`](pip/pip.zc) | `relate/pairs.zc`, `relate/wkb.zc` |
+| Find the polygon of each point, for many polygons and points | [`pip/pip.zc`](pip/pip.zc) | `relate/pairs.zc`, `relate/ingest.zc` |
 
 ## Run
 
@@ -287,7 +287,7 @@ All of them give the same zones. "Coordinates" is `GEOSPreparedIntersectsXY`, th
 
 ### How it works
 
-1. `geom_from_wkb` (`relate/wkb.zc`) makes a `Geom` from the bytes. `geom_done` is false if the bytes are not valid, and `g.err` tells why.
+1. `ingest_wkb` uses the [strict policy](../docs/how-it-works.md#geometry-ingestion). It checks the WKB budgets, finite coordinates and topology before the join. A self-intersecting zone fails the row without replacing an existing output file.
 2. `rel_join` (`relate/pairs.zc`) gives the pairs of a zone and a point in it. It makes an index of the points, and an index of the edges of each zone.
 
 ```zc
@@ -311,3 +311,27 @@ import "../zenc-geo/relate/relate.zc"
 
 - Make one scratch memory for each thread, and use it again for all calls.
 - One program can import `relate/`, `overlay.zc` and `buffer.zc`.
+
+### Stream a point file safely
+
+Run `target/pip data/pip target/checked.csv`. Omit the last argument for
+a comparison without a result file. Use the exact headers `id,name,wkb`
+and `id,label,wkb`. Each record occupies one line. The ID is unquoted,
+nonempty and at most 256 bytes. The middle field is copied as supplied.
+Input geometries must be finite. Zones are polygons or multipolygons.
+Points must contain one coordinate.
+
+The zone table stays in memory. It accepts up to one million rows and
+512 MiB of row text. Each zone has at most 16 MiB of binary WKB, 65,536
+elements, 65,536 rings, one million vertices and depth two. The zone
+line limit is 33,558,528 bytes. A point row has at most 4,096 bytes.
+Process up to 65,536 points per batch. Limit a join to 4,194,304 possible
+pairs by splitting the zones. Keep zone order across blocks.
+
+The result must be separate from both inputs. Hard links to inputs,
+symbolic links and special output files are refused. A temporary file
+in the destination directory replaces the result only after all batches
+agree with GEOS and the output closes successfully. A new file has mode
+0600. Replacement preserves the nine permission bits. An invalid row or
+failed comparison leaves an existing result unchanged. Label differences
+are reported separately. Atomic rename does not guarantee crash durability.

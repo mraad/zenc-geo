@@ -60,6 +60,7 @@ struct JoinThread {
 }
 
 struct Join {
+    base: usize;
     op: int;
     as: Geom**;
     bs: Geom**;
@@ -121,13 +122,13 @@ fn join_test(j: Join*, me: JoinThread*, a: usize, prep: Prepared*, near: usize*,
         }
         let b = j.bs[near[i]];
         let r = rel_prepared_op(j.op, prep, b, NULL, me.s);
-        if (r == REL_ERROR) { join_error(&me.errors, &me.bad, 1, JoinPair { a: a, b: near[i] }); }
+        if (r == REL_ERROR) { join_error(&me.errors, &me.bad, 1, JoinPair { a: j.base + a, b: near[i] }); }
         if (r != REL_TRUE) { continue; }
         if (me.nout == me.cout) {
             me.cout = me.cout == 0 ? 1024 : 2 * me.cout;
             me.out = (JoinPair*)geom_grow(me.out, me.cout * sizeof(JoinPair));
         }
-        me.out[me.nout] = JoinPair { a: a, b: near[i] };
+        me.out[me.nout] = JoinPair { a: j.base + a, b: near[i] };
         me.nout += 1;
     }
 }
@@ -185,54 +186,63 @@ fn rel_join(op: int, as: Geom**, na: usize, bs: Geom**, nb: usize, threads: usiz
     par_for(threads, (nb + JOIN_STEP - 1) / JOIN_STEP, join_leaves, (void*)&j);
     tree_build_search(&j.tree, threads);
 
-    j.threads = (JoinThread*)calloc(threads, sizeof(JoinThread));
-    j.wides = (JoinWide*)calloc(na, sizeof(JoinWide));
-    if (j.threads == NULL || j.wides == NULL) { abort(); }
-    for k in 0..threads { j.threads[k].s = rel_scratch(); }
-    j.found = (JoinFound*)geom_grow(NULL, na * sizeof(JoinFound));
-    par_for(threads, na, join_a, (void*)&j);
+    let total = na;
+    let base: usize = 0;
+    while (base < total) {
+        na = total - base > 128 ? (usize)128 : total - base;
+        j.base = base;
+        j.as = as + base;
+        j.na = na;
+        j.threads = (JoinThread*)calloc(threads, sizeof(JoinThread));
+        j.wides = (JoinWide*)calloc(na, sizeof(JoinWide));
+        if (j.threads == NULL || j.wides == NULL) { abort(); }
+        for k in 0..threads { j.threads[k].s = rel_scratch(); }
+        j.found = (JoinFound*)geom_grow(NULL, na * sizeof(JoinFound));
+        par_for(threads, na, join_a, (void*)&j);
 
-    let nsteps: usize = 0;
-    for a in 0..na { nsteps += (j.wides[a].n + JOIN_STEP - 1) / JOIN_STEP; }
-    let all = na + nsteps;
-    j.found = (JoinFound*)geom_grow(j.found, all * sizeof(JoinFound));
-    j.steps = (JoinWideStep*)geom_grow(NULL, (nsteps + 1) * sizeof(JoinWideStep));
-    j.order = (usize*)geom_grow(NULL, all * sizeof(usize));
-    j.start = (usize*)geom_grow(NULL, all * sizeof(usize));
-    let step: usize = 0;
-    let at: usize = 0;
-    for a in 0..na {
-        j.order[at] = (usize)a;
-        at += 1;
-        let from: usize = 0;
-        while (from < j.wides[a].n) {
-            j.steps[step] = JoinWideStep { wide: (usize)a, from: from };
-            j.order[at] = na + step;
+        let nsteps: usize = 0;
+        for a in 0..na { nsteps += (j.wides[a].n + JOIN_STEP - 1) / JOIN_STEP; }
+        let all = na + nsteps;
+        j.found = (JoinFound*)geom_grow(j.found, all * sizeof(JoinFound));
+        j.steps = (JoinWideStep*)geom_grow(NULL, (nsteps + 1) * sizeof(JoinWideStep));
+        j.order = (usize*)geom_grow(NULL, all * sizeof(usize));
+        j.start = (usize*)geom_grow(NULL, all * sizeof(usize));
+        let step: usize = 0;
+        let at: usize = 0;
+        for a in 0..na {
+            j.order[at] = (usize)a;
             at += 1;
-            step += 1;
-            from += JOIN_STEP;
+            let from: usize = 0;
+            while (from < j.wides[a].n) {
+                j.steps[step] = JoinWideStep { wide: (usize)a, from: from };
+                j.order[at] = na + step;
+                at += 1;
+                step += 1;
+                from += JOIN_STEP;
+            }
         }
-    }
-    if (nsteps > 0) { par_for(threads, nsteps, join_wide, (void*)&j); }
-    for i in 0..all {
-        j.start[i] = r.n;
-        r.n += j.found[j.order[i]].n;
-    }
-    j.out = (JoinPair*)geom_grow(NULL, (r.n + 1) * sizeof(JoinPair));
-    r.pairs = j.out;
-    par_for(threads, all, join_copy, (void*)&j);
+        if (nsteps > 0) { par_for(threads, nsteps, join_wide, (void*)&j); }
+        for i in 0..all {
+            j.start[i] = r.n;
+            r.n += j.found[j.order[i]].n;
+        }
+        j.out = (JoinPair*)geom_grow(r.pairs, (r.n + 1) * sizeof(JoinPair));
+        r.pairs = j.out;
+        par_for(threads, all, join_copy, (void*)&j);
 
-    for a in 0..na {
-        if (j.wides[a].prep != NULL) { rel_prepared_free(j.wides[a].prep); }
-        free(j.wides[a].near);
-    }
-    for k in 0..threads {
-        join_error(&r.errors, &r.bad, j.threads[k].errors, j.threads[k].bad);
-        rel_scratch_free(j.threads[k].s);
-        free(j.threads[k].near);
-        free(j.threads[k].out);
+        for a in 0..na {
+            if (j.wides[a].prep != NULL) { rel_prepared_free(j.wides[a].prep); }
+            free(j.wides[a].near);
+        }
+        for k in 0..threads {
+            join_error(&r.errors, &r.bad, j.threads[k].errors, j.threads[k].bad);
+            rel_scratch_free(j.threads[k].s);
+            free(j.threads[k].near);
+            free(j.threads[k].out);
+        }
+        free(j.threads); free(j.wides); free(j.found); free(j.steps); free(j.order); free(j.start);
+        base += na;
     }
     tree_free(&j.tree);
-    free(j.threads); free(j.wides); free(j.found); free(j.steps); free(j.order); free(j.start);
     return r;
 }

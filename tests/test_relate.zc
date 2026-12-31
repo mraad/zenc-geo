@@ -76,6 +76,9 @@ test "patterns" {
     assert(rel_relate_pattern(p, p, "1********", s) == 0, "the dimension is 0, not 1");
     assert(rel_relate_pattern(p, p, "t********", s) == 0, "a lower-case symbol matches nothing");
     assert(rel_relate_pattern(p, p, "T*F", s) == 2, "too short is an error");
+    let other = shape(G_POINT, 0, NULL);
+    assert(rel_relate_pattern(p, other, "T********X", s) == REL_ERROR, "check length before shortcuts");
+    geom_free(other);
     assert(rel_relate_pattern(p, p, "X********", s) == 2, "an unknown symbol is an error");
     geom_free(p);
     rel_scratch_free(s);
@@ -346,4 +349,76 @@ test "large_collection" {
     }
     geom_free(a);
     rel_scratch_free(s);
+}
+
+test "a line can leave a concave polygon between interior samples" {
+    let xy: f64[18] = [0,0,10,0,10,10,3,10,3,4,2,4,2,10,0,10,0,0];
+    let ab: f64[4] = [1,5,9,5];
+    let a = shape(G_POLYGON,9,&xy[0]);
+    let b = shape(G_LINE,2,&ab[0]);
+    let s = rel_scratch();
+    assert(rel_crosses(a,b,s) == REL_TRUE && rel_crosses(b,a,s) == REL_TRUE, "exterior interval x=2 to 3");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}
+
+test "shuffled multipart shells and sparse ray marks" {
+    let a = geom_new(); let b = geom_new();
+    geom_begin(a,G_MULTIPOLYGON); geom_begin(b,G_MULTIPOINT);
+    for i in 0..257 {
+        let y = (f64)((i*71)%257)*4.0;
+        add_square(a,0.0,y,2.0);
+        geom_begin(b,G_POINT); geom_ring(b); geom_xy(b,1.0,(f64)i*4.0+1.0); geom_end(b);
+    }
+    geom_end(a); geom_end(b);
+    let s = rel_scratch();
+    assert(rel_contains(a,b,s)==REL_TRUE && rel_intersects(b,a,s)==REL_TRUE, "shuffled parts");
+    let prep = rel_prepare(a);
+    assert(rel_prepared_op(REL_CONTAINS,prep,b,NULL,s)==REL_TRUE, "prepared and ordinary agree");
+    rel_prepared_free(prep); rel_scratch_free(s); geom_free(a); geom_free(b);
+}
+
+test "many lines touching at one point keep linear section storage" {
+    let a = geom_new(); let b = geom_new();
+    geom_begin(a,G_MULTILINE); geom_begin(b,G_MULTILINE);
+    for i in 0..128 {
+        let xy: f64[4] = [0.0,0.0,1.0,(f64)i];
+        add_line(a,2,&xy[0]);
+        xy[2] = -1.0;
+        add_line(b,2,&xy[0]);
+    }
+    geom_end(a); geom_end(b);
+    let s = rel_scratch();
+    for k in 0..2 {
+        assert(matrix_is(a,b,"0F1FF0102",s), "even endpoints make the common point interior");
+        assert(s.nsecs == 256 && s.ngroup <= 256, "one section per incident line");
+    }
+    rel_scratch_free(s); geom_free(a); geom_free(b);
+}
+
+test "prepared point walk respects holes, boundary and later members" {
+    let a = geom_new();
+    geom_begin(a,G_MULTIPOLYGON);
+    geom_begin(a,G_POLYGON);
+    for j in 0..2 {
+        let lo = (f64)j*2.0; let hi = 10.0-lo;
+        geom_ring(a); geom_xy(a,lo,lo); geom_xy(a,lo,hi);
+        geom_xy(a,hi,hi); geom_xy(a,hi,lo); geom_xy(a,lo,lo);
+    }
+    geom_end(a);
+    add_square(a,4.0,4.0,2.0);
+    geom_end(a);
+    let prep = rel_prepare(a); let s = rel_scratch();
+    let ops: int[5] = [REL_CONTAINS,REL_INTERSECTS,REL_COVERS,REL_TOUCHES,REL_DISJOINT];
+    for i in 0..25 {
+        for j in 0..25 {
+            let xy: f64[2] = [0.5*(f64)i-1.0,0.5*(f64)j-1.0];
+            let b = shape(G_POINT,1,&xy[0]);
+            for k in 0..5 {
+                let want = rel_op(ops[k],a,b,NULL,s);
+                assert(want != REL_ERROR && rel_prepared_op(ops[k],prep,b,NULL,s)==want, "same answer");
+            }
+            geom_free(b);
+        }
+    }
+    rel_prepared_free(prep); rel_scratch_free(s); geom_free(a);
 }

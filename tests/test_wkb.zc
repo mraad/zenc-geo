@@ -40,6 +40,16 @@ test "wkb_gives_the_same_geometry_as_geos" {
         let want = geom_from_geos(ctx, a);
         let got = geom_from_wkb(w, n);
         assert(geom_done(got) && geom_same(got, want), "each type has the same parts and the same bits");
+        for order in 0..2 {
+            let size: usize = 0;
+            let data = geom_to_wkb_ordered(got, order, &size);
+            assert(data != NULL && data[0] == order, "byte order");
+            let back: GEOSGeometry* = GEOSGeomFromWKB_buf_r(ctx, data, size);
+            assert(back != NULL, "GEOS reads the record");
+            let copy = geom_from_wkb(data, size);
+            assert(geom_done(copy) && geom_same(got, copy), "round trip");
+            geom_free(copy); geos_destroy(ctx, back); free(data);
+        }
         // Cut at each byte, and with one more byte.
         for k in 0..n { assert(wkb_bad(w, (usize)k), "a part of the bytes is an error"); }
         let longer = (u8*)calloc(n + 1, 1);
@@ -61,7 +71,7 @@ test "wkb_rejects_what_it_cannot_read" {
     p[1] = 1;
     assert(!wkb_bad(&p[0], 21), "the point is valid before the changes");
     p[0] = 0;
-    assert(wkb_bad(&p[0], 21), "big-endian");
+    assert(wkb_bad(&p[0], 21), "marker disagrees with type bytes");
     p[0] = 1;
     p[4] = 0x20;
     assert(wkb_bad(&p[0], 21), "an SRID");
@@ -77,4 +87,46 @@ test "wkb_rejects_what_it_cannot_read" {
     for i in 0..100000 { deep[9 * i] = 1; deep[9 * i + 1] = 7; deep[9 * i + 5] = i < 99999 ? (u8)1 : (u8)0; }
     assert(wkb_bad(deep, n), "too many levels");
     free(deep);
+}
+
+test "inclusive point budgets" {
+    let p: u8[21];
+    memset(&p[0], 0, 21);
+    p[0] = 1; p[1] = 1;
+    for i in 0..6 {
+        let g = geom_from_wkb_limited(&p[0], 21, WkbLimits {
+            max_bytes: i == 1 ? 20 : 21, max_elements: i == 2 ? 0 : 1,
+            max_rings: i == 3 ? 0 : 1, max_vertices: i == 4 ? 0 : 1, max_depth: i == 5 ? 0 : 1
+        });
+        assert(geom_done(g) == (i == 0), "each budget is independent");
+        geom_free(g);
+    }
+}
+
+test "little collection with big-endian empty line" {
+    let data: u8[18] = [1,7,0,0,0,1,0,0,0, 0,0,0,0,2,0,0,0,0];
+    let g = geom_from_wkb(&data[0], 18);
+    assert(geom_done(g) && g.elems[1].kind == G_LINE, "mixed order");
+    geom_free(g);
+}
+
+test "depth 64 multipolygon leaf exception" {
+    let g = geom_new();
+    for i in 0..63 { geom_begin(g,G_COLLECTION); }
+    geom_begin(g,G_MULTIPOLYGON); geom_begin(g,G_POLYGON);
+    for i in 0..65 { geom_end(g); }
+    assert(geom_done(g), "leaf is legal");
+    let n: usize = 0;
+    let b = geom_to_wkb(g,&n);
+    let restored = geom_from_wkb(b,n);
+    assert(geom_done(restored) && geom_same(g,restored), "round trip at limit");
+    let blocked = geom_from_wkb_limited(b,n,WkbLimits {
+        max_bytes: n, max_elements: 65, max_depth: 64, max_rings: 1, max_vertices: 0
+    });
+    assert(!geom_done(blocked), "count the leaf in the explicit budget");
+    geom_free(g); geom_free(restored); geom_free(blocked); free(b);
+    g = geom_new();
+    for i in 0..65 { geom_begin(g,G_COLLECTION); }
+    assert(!geom_done(g), "no arbitrary 65th level");
+    geom_free(g);
 }

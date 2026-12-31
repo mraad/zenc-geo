@@ -67,7 +67,7 @@ struct Edges {
 /// start[k] to start[k + 1].
 struct Slabs {
     items: RayEdge*;
-    start: u32*;
+    start: usize*;
     n: usize;
     y0: f64;
     scale: f64;
@@ -99,6 +99,48 @@ fn pt_hash(p: Pt) -> usize {
     memcpy(&k, &y, 8);
     h = (h ^ (k * (u64)0x9E3779B97F4A7C15)) * (u64)0xD6E8FEB86659FD93;
     return (usize)(h ^ (h >> 32));
+}
+
+// One segment (or validation ring) can meet many others at the same
+// vertex. The key includes its identity, so distinct directions survive.
+struct ContactKey {
+    point: Pt;
+    key: usize;    // one-based, zero means unused
+}
+
+struct ContactSet {
+    slots: ContactKey*;
+    cap: usize;
+    n: usize;
+}
+
+fn contact_slot(t: ContactSet*, p: Pt, key: usize) -> usize {
+    let i = (pt_hash(p) ^ (key * (usize)0x9E3779B97F4A7C15)) & (t.cap - 1);
+    while (t.slots[i].key != 0 && (t.slots[i].key != key || !pt_eq(p,t.slots[i].point))) {
+        i = (i + 1) & (t.cap - 1);
+    }
+    return i;
+}
+
+fn new_contact(t: ContactSet*, p: Pt, key: usize) -> bool {
+    if (2*t.n >= t.cap) {
+        let old = t.slots;
+        let n = t.cap;
+        t.cap = n == 0 ? (usize)64 : 2*n;
+        t.slots = (ContactKey*)calloc(t.cap,sizeof(ContactKey));
+        if (t.slots == NULL) { abort(); }
+        for j in 0..n {
+            if (old[j].key == 0) { continue; }
+            let slot = contact_slot(t,old[j].point,old[j].key);
+            t.slots[slot] = old[j];
+        }
+        free(old);
+    }
+    let i = contact_slot(t,p,key);
+    if (t.slots[i].key != 0) { return false; }
+    t.slots[i] = ContactKey { point: p, key: key };
+    t.n += 1;
+    return true;
 }
 
 /// The slot that holds p, or the free slot where it belongs.
@@ -338,7 +380,7 @@ fn edges_slabs(e: Edges*) {
     t.n = sum > 0.0 ? (usize)min_of((f64)n, 1.0 + 7.0 * (f64)n * ((hi - lo) / sum)) : 1;
     t.y0 = lo;
     t.scale = hi > lo ? (f64)t.n / (hi - lo) : 0.0;
-    t.start = (u32*)calloc(t.n + 2, sizeof(u32));
+    t.start = (usize*)calloc(t.n + 2, sizeof(usize));
     if (t.start == NULL) { abort(); }
     // Count the items of each slab, then put them in their place.
     for pass in 0..2 {

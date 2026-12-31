@@ -1,0 +1,59 @@
+// Andrew's monotone chains. Only exact left turns survive.
+import "locate.zc"
+
+fn hull_append(h: Pt*, n: usize, keep: usize, p: Pt) -> usize {
+    if (n > 0 && pt_eq(h[n-1], p)) { return n; }
+    while (n > keep && orient_sign(h[n-2], h[n-1], p) <= 0) { n -= 1; }
+    h[n] = p;
+    return n + 1;
+}
+
+fn hull_candidates(g: Geom*, pts: Pt*) -> usize {
+    if (!g.tame || g.npts < 64) {
+        for i in 0..g.npts { pts[i] = geom_pt(g, i); }
+        return g.npts;
+    }
+    let west = geom_pt(g, 0);
+    let east = west;
+    let south = west;
+    let north = west;
+    for i in 1..g.npts {
+        let p = geom_pt(g, i);
+        if (pt_cmp(p, west) < 0) { west = p; }
+        if (pt_cmp(p, east) > 0) { east = p; }
+        if (p.y < south.y || (p.y == south.y && p.x > south.x)) { south = p; }
+        if (p.y > north.y || (p.y == north.y && p.x < north.x)) { north = p; }
+    }
+    pts[0] = west; pts[1] = south; pts[2] = east; pts[3] = north;
+    let n: usize = 4;
+    for i in 0..g.npts {
+        let p = geom_pt(g, i);
+        let below = p.x < south.x ? orient_sign(west, south, p) : orient_sign(south, east, p);
+        let above = p.x < north.x ? orient_sign(north, west, p) : orient_sign(east, north, p);
+        if (below < 0 || above < 0) { pts[n] = p; n += 1; }
+    }
+    return n;
+}
+
+fn rel_convex_hull(g: Geom*) -> Geom* {
+    let out = geom_new();
+    if (!g.finite || g.npts > SIZE_MAX / 32 - 4) { geom_fail(out, "invalid hull input"); return out; }
+    let pts = (Pt*)geom_grow(NULL, (g.npts + 4) * sizeof(Pt));
+    let n = hull_candidates(g, pts);
+    qsort(pts, n, sizeof(Pt), pt_cmp_c);
+    let h = (Pt*)geom_grow(NULL, (2 * n + 1) * sizeof(Pt));
+    let m: usize = 0;
+    for i in 0..n { m = hull_append(h, m, 1, pts[i]); }
+    if (m > 1) {
+        let lower = m;
+        let j = n - 1;
+        while (j > 0) { j -= 1; m = hull_append(h, m, lower, pts[j]); }
+        if (m == 3) { m = 2; }
+    }
+    geom_begin(out, m == 0 ? G_COLLECTION : (m == 1 ? G_POINT : (m == 2 ? G_LINE : G_POLYGON)));
+    if (m > 0) { geom_ring(out); }
+    for i in 0..m { geom_xy(out, h[i].x, h[i].y); }
+    geom_end(out);
+    free(h); free(pts);
+    return out;
+}

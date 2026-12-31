@@ -1,0 +1,146 @@
+// Run on the 96 zones and their fixed probes. Keep construction outside timing.
+import "records.zc"
+import "relate/wkb.zc"
+import "relate/hull.zc"
+import "relate/proximity.zc"
+import "tests/parity/oracle.zc"
+
+let zones: Geom*[1248];
+let native_zones: Polygon[96];
+let probes: Geom*[96];
+let ref_zones: GEOSGeometry*[1248];
+let ref_probes: GEOSGeometry*[96];
+let ctx04: GEOSContextHandle_t;
+let work04: Scratch*;
+let engine04: int;
+let op04: int;
+let ops04: int[4] = [REL_CONTAINS, REL_CROSSES, REL_TOUCHES, REL_OVERLAPS];
+let labels04: const char*[12] = ["area","centroid","hull","length","perimeter","distance","dwithin","nearest","contains","crosses","touches","overlaps"];
+
+fn geom_batch() -> f64 {
+    let sum = 0.0;
+    for i in 0..96 {
+        let k = i * 13;
+        let g = zones[k];
+        let v = 0.0;
+        let p: Pt; let q: Pt;
+        if (op04 >= 8) {
+            let op = ops04[op04-8];
+            for j in 0..6 {
+                let h = k + j + (op04 < 10 ? 1 : 7);
+                let r = rel_op(op,g,zones[h],NULL,work04);
+                if (r == REL_ERROR) { die("predicate error"); }
+                sum += (f64)r;
+            }
+            continue;
+        }
+        if (engine04 == 1) {
+            if (op04 == 0) { v = area(native_zones[i]); }
+            if (op04 == 1) { let c = centroid(native_zones[i]); v = c.x + c.y; }
+            if (op04 == 2) { v = hull_area(native_zones[i]); }
+        } else if (engine04 == 2) {
+            let a = ref_zones[k]; let b = ref_probes[i];
+            if (op04 == 3 && GEOSLength_r(ctx04,ref_zones[k+2],&v) != 1) { die("line length"); }
+            if (op04 == 4 && GEOSLength_r(ctx04,a,&v) != 1) { die("GEOSLength"); }
+            if (op04 == 6) { v = (f64)GEOSDistanceWithin_r(ctx04,a,b,0.5); }
+            if (op04 == 7) {
+                let seq: GEOSCoordSequence* = GEOSNearestPoints_r(ctx04,a,b);
+                if (seq == NULL || GEOSCoordSeq_getX_r(ctx04,seq,0,&v) != 1) { die("GEOSNearestPoints"); }
+                GEOSCoordSeq_destroy_r(ctx04,seq);
+            }
+        } else {
+            let status = REL_TRUE;
+            if (op04 == 0) { status = rel_area(g,&v); }
+            if (op04 == 1) { status = rel_centroid(g,&p); v = p.x + p.y; }
+            if (op04 == 2) { let h = rel_convex_hull(g); v = (f64)h.npts; geom_free(h); }
+            if (op04 == 3) { status = rel_length(zones[k+2],&v); }
+            if (op04 == 4) { status = rel_perimeter(g,&v); }
+            if (op04 == 5) { status = rel_distance(g,probes[i],&v,work04); }
+            if (op04 == 6) { v = (f64)rel_dwithin(g,probes[i],0.5,work04); }
+            if (op04 == 7) { status = rel_nearest_points(g,probes[i],&p,&q,work04); v = p.x; }
+            if (status != REL_TRUE) { die("measurement failed"); }
+        }
+        sum += v;
+    }
+    return sum;
+}
+
+// The Mac timer has a one-microsecond tick. Amortize it for two-vertex lines.
+fn zone_pass() -> f64 {
+    if (op04 != 3) { return geom_batch(); }
+    let sum = 0.0;
+    for i in 0..128 { sum += geom_batch(); }
+    return sum / 128.0;
+}
+
+fn main(argc: int, argv: char**) -> int {
+    if (argc != 2) { die("expected pairs.bin"); }
+    let n: usize = 0;
+    let recs = read_records(argv[1],&n);
+    if (n != 1248) { die("expected 96 groups of 13"); }
+    ctx04 = geos_init(); work04 = rel_scratch();
+    for j in 0..n {
+        zones[j] = geom_from_wkb(recs[j].b,recs[j].n);
+        ref_zones[j] = geos_from_wkb(ctx04,recs[j].b,recs[j].n);
+        if (!geom_done(zones[j]) || ref_zones[j] == NULL) { die("bad WKB"); }
+    }
+    let areas = 0; let quick = 0; let split = 0;
+    for i in 0..96 {
+        let k = 13 * i;
+        let poly = parse_polygon(recs[k].b,recs[k].n);
+        if (poly.is_err()) { die(poly.err); }
+        native_zones[i] = poly.val;
+        let g = zones[k]; let b = g.elems[0].box;
+        let x = b.x0 + (b.x1-b.x0)*1.25;
+        let y = b.y0 + (b.y1-b.y0)*0.5;
+        let a = geom_new(); geom_begin(a,G_POINT); geom_ring(a); geom_xy(a,x,y); geom_end(a);
+        probes[i] = a; ref_probes[i] = geos_from_geom(ctx04,a);
+        let v = 0.0; let p: Pt; let q: Pt;
+        if (moment_area(g,&v)) { areas += 1; }
+        if (moment_center(g,true,&p)) { quick += 1; }
+        else if (moment_center(g,false,&p)) { split += 1; }
+        if (rel_area(g,&v) != REL_TRUE || rel_centroid(g,&p) != REL_TRUE) { die("moments"); }
+        printf("verify,%d,%.17g,%.17g,%.17g\n",(int)i,v,p.x,p.y);
+        let h = rel_convex_hull(g);
+        let gh = geos_from_geom(ctx04,h);
+        let other = geos_convex_hull(ctx04,ref_zones[k]);
+        if (GEOSEquals_r(ctx04,gh,other) != 1) { die("hull mismatch"); }
+        geos_destroy(ctx04,gh); geos_destroy(ctx04,other); geom_free(h);
+        let d = 0.0;
+        if (GEOSDistance_r(ctx04,ref_zones[k],ref_probes[i],&d) != 1 ||
+            rel_distance(g,a,&v,work04) != REL_TRUE || fabs(v-d) > 1e-10 ||
+            rel_nearest_points(g,a,&p,&q,work04) != REL_TRUE || q.x != x || q.y != y ||
+            fabs(hypot(p.x-q.x,p.y-q.y)-d) > 1e-10 ||
+            rel_dwithin(g,a,0.5,work04) != GEOSDistanceWithin_r(ctx04,ref_zones[k],ref_probes[i],0.5)) { die("proximity mismatch"); }
+        if (GEOSLength_r(ctx04,ref_zones[k],&d) != 1 || rel_perimeter(g,&v) != REL_TRUE || fabs(v-d) > 1e-10 ||
+            GEOSLength_r(ctx04,ref_zones[k+2],&d) != 1 || rel_length(zones[k+2],&v) != REL_TRUE || fabs(v-d) > 1e-10) {
+            die("length mismatch");
+        }
+        for j in 0..4 {
+            for l in 0..6 {
+                let m = k+l+(j < 2 ? 1 : 7);
+                let op = ops04[j];
+                let want = geos_call(ctx04,op,ref_zones[k],ref_zones[m]);
+                if (want > 1 || rel_op(op,g,zones[m],NULL,work04) != want) { die("predicate mismatch"); }
+            }
+        }
+    }
+    fprintf(stderr,"96 zones: area certified %d, centroid quick %d split %d\n",areas,quick,split);
+    for e in 0..3 {
+        engine04 = e;
+        for op in 0..12 {
+            if ((e == 1 && op > 2) || (e == 2 && op != 3 && op != 4 && op != 6 && op != 7)) { continue; }
+            op04 = op;
+            let med = 0.0; let low = 0.0;
+            zone_pass(); zone_pass();
+            let sum = time_runs(zone_pass,15,&med,&low);
+            if (op == 3) { med /= 128.0; low /= 128.0; }
+            printf("%s,%s,%d,%.6f,%.6f,%.17g\n",e == 0 ? "Geom" : (e == 1 ? "native" : "GEOS"),
+                   labels04[op],op >= 8 ? 576 : 96,med,low,sum);
+        }
+    }
+    for j in 0..n { geom_free(zones[j]); geos_destroy(ctx04,ref_zones[j]); }
+    for j in 0..96 { geom_free(probes[j]); geos_destroy(ctx04,ref_probes[j]); dealloc<f64>(native_zones[j].p); }
+    free(recs); rel_scratch_free(work04); geos_finish(ctx04);
+    return 0;
+}

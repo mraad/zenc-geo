@@ -127,7 +127,7 @@ test "a_search_tree_finds_each_box_once" {
         for i in 0..n {
             // Negative and equal numbers, points and boxes, and some that are empty, infinite, very far away, or NaN in y only.
             let x: f64 = (f64)(i * 7919 % 2111) - 1055.0;
-            let y: f64 = (f64)(i * 104729 % 1999) / 3.0 - 333.0;
+            let y: f64 = (f64)((usize)i * 104729 % 1999) / 3.0 - 333.0;
             let size: f64 = (f64)(i % 4);
             // In the last list, almost all boxes have the same x, so one slice has them all.
             if (k == 7) { x = 3.0; size = 0.0; }
@@ -243,4 +243,17 @@ test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
     for i in 0..nb { geom_free(bs[i]); }
     free(as); free(bs); free(want);
     rel_scratch_free(s);
+}
+
+test "dense join crosses two batch boundaries" {
+    let g = geom_new(); add_point(g, 1.0);
+    let a: Geom*[257];
+    for i in 0..257 { a[i] = g; }
+    for k in 1..4 {
+        let res = rel_join(REL_INTERSECTS, &a[0], 257, &a[0], 257, k);
+        assert(res.errors == 0 && res.n == 257 * 257, "dense");
+        for i in 0..res.n { assert(res.pairs[i].a == i / 257, "global index"); }
+        free(res.pairs);
+    }
+    geom_free(g);
 }

@@ -1,7 +1,7 @@
 // geom_fits, rel_is_valid and rel_repair: small known answers.
 // tests/parity/repair.sh compares random shapes with GEOS.
 
-import "../relate/repair.zc"
+import "../relate/ingest.zc"
 
 /// A point, line, ring or polygon. `n` has the number of points of each ring.
 fn make(kind: int, xy: f64*, n: int*, rings: int) -> Geom* {
@@ -48,6 +48,12 @@ fn fixed(g: Geom*) -> Geom* {
     let f = rel_repair(g, &why);
     assert(f != NULL && why == REPAIR_OK, "the repair gives a geometry");
     assert(rel_is_valid(f) == REL_TRUE, "the repair is valid");
+    let size: usize = 0;
+    let data = geom_to_wkb(f, &size);
+    assert(data != NULL, "write repaired geometry");
+    let restored = geom_from_wkb(data, size);
+    assert(geom_done(restored) && restored.nelems == f.nelems && rel_is_valid(restored) == REL_TRUE, "read repair");
+    geom_free(restored); free(data);
     geom_free(g);
     return f;
 }
@@ -67,6 +73,8 @@ test "limits" {
     assert(geom_fits(g, degrees), "a corner of the limits fits");
     assert(!geom_fits(h, degrees), "181 degrees does not fit");
     assert(!geom_fits(l, degrees), "a NaN does not fit");
+    let issue: ValidationIssue;
+    assert(rel_validation_issue(l,&issue) == REL_FALSE && issue.kind == ISSUE_NONFINITE && issue.first == 1, "nonfinite index");
     geom_free(g); geom_free(h); geom_free(l);
 }
 
@@ -86,6 +94,9 @@ test "valid_polygons" {
     let b = make(G_POLYGON, &twice[0], &m[0], 2);
     assert(rel_is_valid(a) == REL_TRUE, "one touch");
     assert(rel_is_valid(b) == REL_FALSE, "two touches");
+    let issue: ValidationIssue;
+    assert(rel_validation_issue(bow,&issue) == REL_FALSE && issue.kind == ISSUE_SELF_INTERSECTION, "self-crossing");
+    assert(rel_validation_issue(b,&issue) == REL_FALSE && issue.kind == ISSUE_DISCONNECTED, "disconnected interior");
     geom_free(good); geom_free(away); geom_free(bow); geom_free(a); geom_free(b);
 }
 
@@ -136,4 +147,134 @@ test "extreme_numbers" {
     let why = 0;
     assert(rel_repair(g, &why) == NULL && why == REPAIR_OUT_OF_RANGE, "1e155 is refused");
     geom_free(g);
+}
+
+test "limits include invalid holes" {
+    let g = boxes(10.0, 11.0, 2.0, 12.0, 3.0);
+    assert(!geom_fits(g, g.elems[0].box), "outside hole");
+    geom_free(g);
+}
+
+test "report source indexes" {
+    let issue: ValidationIssue;
+    let g = boxes(10.0, 11.0, 2.0, 12.0, 3.0);
+    assert(rel_validation_issue(g, &issue) == REL_FALSE && issue.kind == ISSUE_HOLE_OUTSIDE && issue.first == 1, "hole");
+    geom_free(g);
+    g = boxes(10.0, 1.0, 1.0, 3.0, 3.0);
+    assert(rel_validation_issue(g, &issue) == REL_TRUE && issue.kind == 0, "clears previous issue");
+    geom_free(g);
+    g = geom_new();
+    geom_begin(g, G_POLYGON);
+    add_box(g, 0.0, 0.0, 10.0, 10.0);
+    add_box(g, 1.0, 1.0, 7.0, 7.0);
+    add_box(g, 2.0, 2.0, 3.0, 3.0);
+    geom_end(g);
+    assert(rel_validation_issue(g, &issue) == REL_FALSE && issue.kind == ISSUE_NESTED_HOLES && issue.first == 2 && issue.second == 1, "nested holes");
+    geom_free(g);
+}
+
+test "shared validation contacts stay bounded and signed zeros are equal" {
+    let t: Touches;
+    memset(&t,0,sizeof(Touches));
+    for k in 0..128 {
+        for j in 0..128 {
+            push_touch(&t,Touch { id: 0, p: Pt { x: k % 2 == 0 ? 0.0 : -0.0, y: 2.0 }, str: j });
+        }
+    }
+    assert(t.n <= 192 && interior_whole(&t), "one point joins 128 rings without a cycle");
+    free(t.a); free(t.seen.slots);
+}
+
+fn input_policy() -> IngestPolicy {
+    return ingest_strict(WkbLimits { max_bytes: 1024, max_elements: 8, max_rings: 8, max_vertices: 32, max_depth: 3 });
+}
+
+test "ingest separates rejection, quarantine, audit and repair" {
+    let xy: f64[10] = [0.0,0.0,2.0,2.0,2.0,0.0,0.0,2.0,0.0,0.0];
+    let sizes: int[1] = [5];
+    let g = make(G_POLYGON,&xy[0],&sizes[0],1);
+    let n: usize = 0;
+    let raw = geom_to_wkb(g,&n);
+    let p = input_policy();
+    let r: IngestReport;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_REJECTED && r.issue.kind == ISSUE_SELF_INTERSECTION, "reject");
+    p.mode = INGEST_QUARANTINE;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_QUARANTINED && r.issue.kind == ISSUE_SELF_INTERSECTION, "set aside");
+    assert(ingest_wkb(raw,4,p,&r) == NULL && r.status == INGEST_QUARANTINED && r.error != NULL, "truncated");
+    p.mode = INGEST_AUDIT;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_AUDITED && r.issue.kind == ISSUE_SELF_INTERSECTION, "audit");
+    p.mode = INGEST_REPAIR;
+    let fixed = ingest_wkb(raw,n,p,&r);
+    let area = 0.0;
+    assert(fixed != NULL && r.status == INGEST_REPAIRED && r.issue.kind == ISSUE_SELF_INTERSECTION, "original issue");
+    assert(rel_is_valid(fixed) == REL_TRUE && rel_area(fixed,&area) == REL_TRUE && area == 2.0, "valid triangles");
+    p.limits.max_vertices = 4;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.error != NULL && r.issue.kind == 0, "before repair");
+    free(raw); geom_free(g); geom_free(fixed);
+}
+
+test "ingest clearance is inclusive, advisory and bounded" {
+    let xy: f64[6] = [0.0,0.0,4.0,0.0,2.0,0.125];
+    let sizes: int[1] = [3];
+    let g = make(G_LINE,&xy[0],&sizes[0],1);
+    let n: usize = 0;
+    let raw = geom_to_wkb(g,&n);
+    let p = input_policy();
+    let r: IngestReport;
+    p.clearance = 0.125;
+    let h = ingest_wkb(raw,n,p,&r);
+    assert(h != NULL && r.incomplete, "no budget");
+    geom_free(h);
+    p.max_checks = 6;
+    h = ingest_wkb(raw,n,p,&r);
+    assert(h != NULL && r.near && !r.incomplete && r.status == INGEST_ACCEPTED, "gap");
+    let m: usize = 0;
+    let bytes = geom_to_wkb(h,&m);
+    assert(n == m && memcmp(raw,bytes,n) == 0, "unchanged");
+    free(bytes); geom_free(h);
+    p.clearance = 0.124;
+    h = ingest_wkb(raw,n,p,&r);
+    assert(h != NULL && !r.near && !r.incomplete, "smaller threshold");
+    geom_free(h);
+    let bounds = Rect { x0: 0.0, y0: 0.0, x1: 3.0, y1: 2.0 };
+    p.bounds = &bounds;
+    p.mode = INGEST_REPAIR;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.error != NULL, "outside");
+    bounds.x1 = 4.0;
+    h = ingest_wkb(raw,n,p,&r);
+    assert(h != NULL && r.status == INGEST_ACCEPTED, "inclusive");
+    geom_free(h);
+    bounds.x1 = -1.0;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.error != NULL, "bad policy");
+    free(raw); geom_free(g);
+}
+
+test "ingest distinguishes extreme coordinates from non-finite input" {
+    let p = input_policy();
+    let r: IngestReport;
+    let g = geom_new();
+    geom_begin(g,G_POINT); geom_ring(g); geom_xy(g,1e160,0.0); geom_end(g);
+    let n: usize = 0;
+    let raw = geom_to_wkb(g,&n);
+    p.mode = INGEST_AUDIT;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_AUDITED && r.extreme && r.error == NULL, "warning");
+    let h: f64 = INFINITY;
+    memcpy(raw+5,&h,8);
+    p.mode = INGEST_REPAIR;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_REJECTED && r.error != NULL, "non-finite");
+    free(raw); geom_free(g);
+}
+
+test "ingest never publishes an unrepairable line" {
+    let xy: f64[4] = [1e160,0.0,1e160,0.0];
+    let sizes: int[1] = [2];
+    let g = make(G_LINE,&xy[0],&sizes[0],1);
+    let n: usize = 0;
+    let raw = geom_to_wkb(g,&n);
+    let p = input_policy();
+    let r: IngestReport;
+    p.mode = INGEST_REPAIR;
+    assert(ingest_wkb(raw,n,p,&r) == NULL && r.status == INGEST_REJECTED, "failed repair");
+    assert(r.extreme && r.repair_error == REPAIR_OUT_OF_RANGE && r.issue.kind == ISSUE_TOO_FEW, "reason");
+    free(raw); geom_free(g);
 }

@@ -36,6 +36,10 @@ Zen C is a systems programming language. Its compiler, `zc`, writes C code and t
 | To do this | Use | Input |
 |---|---|---|
 | Find the area, the centroid or the convex hull | `native.zc` | Polygon with one ring |
+| Measure area, length, perimeter and centroid | `relate/measure.zc` | Finite 2D geometries |
+| Construct a convex hull | `relate/hull.zc` | Finite 2D geometries |
+| Find distance, nearest points or test a radius | `relate/proximity.zc` | Two finite 2D geometries |
+| Read bounded WKB and write either byte order | `relate/wkb.zc` | 2D WKB without SRID |
 | Find if a point is in a polygon | `native.zc`, or `relate/` for points on the boundary | Polygon with one ring, or all 2D types |
 | Find the common area of two polygons | `overlay.zc` | Simple polygons without holes |
 | Make a buffer, outward or inward | `buffer.zc` | Simple polygon without holes |
@@ -43,7 +47,8 @@ Zen C is a systems programming language. Its compiler, `zc`, writes C code and t
 | Compare many pairs on threads | `relate/batch.zc` | All 2D types |
 | Find the pairs of two lists that meet, on threads | `relate/pairs.zc` | All 2D types |
 | Check the range of the coordinates, or the OGC rules | `relate/valid.zc` | All 2D types |
-| Make a valid geometry from an invalid one. No other module does this | `relate/repair.zc` | All 2D types |
+| [Apply a geometry ingestion policy](docs/how-it-works.md#geometry-ingestion) | `relate/ingest.zc` | Strict, repair, audit or quarantine |
+| Make a valid geometry from an invalid one | `relate/repair.zc` | All 2D types |
 | Call all other GEOS functions | `geos.zc` | All GEOS types |
 
 ## Results
@@ -136,9 +141,31 @@ To run the tests and the benchmarks, install GEOS or use the Docker image. [`doc
 
 ## Version
 
-The version is 0.3.0. `zenc.json` has it. Its answers in `relate/` are exact, where 0.2.0 copied the wrong answers of GEOS.
+Version **0.4.2** indexes multipart comparisons by height and visits only rings hit by the ray.
+Version **0.4.1** speeds up distance and nearest points for single points.
+Version **0.4.0** added general measurements, proximity, convex hulls, bounded WKB,
+serialization and validation diagnostics. The [park example](examples/park.zc)
+builds a polygon with a hole and checks its big-endian round trip.
+
+```sh
+../zenc/zc run examples/park.zc --release -q -o target/park
+# land 96, fence 48, center (5,5), shore 1
+```
+
+Read the [API and rounding rules](docs/how-it-works.md#bounded-input-and-joins)
+and [measurements on two ARM64 CPUs](docs/geom-04.md).
+A malformed relation pattern now gives REL_ERROR even on disjoint inputs.
+Existing native polygon benchmarks keep their original algorithms.
+
+See the [geometry backlog](tasks/features.md) for proposed additions.
 
 ## Use a module
+
+For WKB from a file or network, use the [ingestion policy checker](docs/how-it-works.md#geometry-ingestion)
+before a join. Strict mode rejects invalid records. Audit reports problems
+without returning geometry. Quarantine lets you set bad rows aside, and
+repair can return a different geometry type. See the
+[worked example and expected statuses](docs/how-it-works.md#read-the-policy-report).
 
 1. Put the import at the top of your file. Use the path from your file:
 
@@ -190,7 +217,7 @@ The version is 0.3.0. `zenc.json` has it. Its answers in `relate/` are exact, wh
 
 - `overlay.zc` and `buffer.zc` accept only simple polygons without holes.
 - `overlay.zc` and `buffer.zc` can return an error if boundaries meet at a vertex or along an edge. Shapes on a grid, such as parcels, give many errors. For this input, call GEOS.
-- The code has no bounds checks. An index error is not found at run time.
+- Zen C does not check array indexes automatically. Set WKB budgets before reading external input.
 - Coordinates are on a plane. Longitude and latitude are not on a sphere: an edge is a straight line in degrees.
 - `relate/` does not read WKT, and does not support Z, M or SRID.
 - Zen C is before version 1.0. A later compiler can need changes in this project.

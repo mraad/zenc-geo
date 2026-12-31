@@ -18,6 +18,7 @@ import "rectangle.zc"
 import "exact.zc"
 
 struct Scratch {
+    contacts: ContactSet;
     p: Pred;
     a: Side*;        // own_a, or prep for a prepared geometry
     b: Side*;
@@ -61,6 +62,7 @@ fn rel_scratch_free(s: Scratch*) {
     edges_free(&s.rays_a);
     edges_free(&s.rays_b);
     tree_free(&s.both);
+    free(s.contacts.slots);
     free(s.secs);
     free(s.keys);
     free(s.sorted);
@@ -205,8 +207,10 @@ fn is_union(s: Side*) -> bool {
 
 /// Prepares `other` for the many points that union_vertices and lone_crossing locate in it. For a few points it takes longer.
 fn side_rays(s: Scratch*, me: Side*, other: Side*, e: Edges*) {
-    if (!is_union(me) || !other.has_a || other.rays != NULL || !pred_self_noding(&s.p)) { return; }
-    if (me.g.npts < 200 || other.g.npts < 64 || !other.g.tame || !box_meets(me.g.elems[0].box, other.g.elems[0].box)) { return; }
+    if (!other.has_a || other.rays != NULL || !other.g.tame) { return; }
+    let multipart = me.finite && me.g.nelems >= 64 && other.g.nelems >= 64;
+    let many = is_union(me) && pred_self_noding(&s.p) && me.g.npts >= 200 && other.g.npts >= 64;
+    if (!(multipart || many) || !box_meets(me.g.elems[0].box, other.g.elems[0].box)) { return; }
     let inf: f64 = (f64)INFINITY;
     edges_add(e, other, 0, Rect { x0: -inf, y0: -inf, x1: inf, y1: inf });
     edges_slabs(e);
@@ -357,8 +361,10 @@ fn meet_segments(s: Scratch*, eu: Edges*, u: SegRef, ev: Edges*, v: SegRef) {
         if (!h.proper && !(owns_point(eu, u, p) && owns_point(ev, v, p))) { continue; }
         let x = make_section(eu, u, p, (int)s.nsecs);
         let y = make_section(ev, v, p, (int)s.nsecs + 1);
-        add_section(s, x);
-        add_section(s, y);
+        // Keep the short path allocation-free. Never merge rounded crossings.
+        let small = !s.a.finite || (s.nsecs < 256 && eu.nstrs + ev.nstrs < 256);
+        if (small || new_contact(&s.contacts,p,2*u.i + x.side + 1)) { add_section(s,x); }
+        if (small || new_contact(&s.contacts,p,2*v.i + y.side + 1)) { add_section(s,y); }
         if (x.side == y.side) { continue; }
         if (x.area && y.area && ((!x.at_vertex && !y.at_vertex) || paths_cross(p, x.v0, x.v1, y.v0, y.v1))) {
             raise_cell(s, true, LOC_INTERIOR, LOC_INTERIOR, 2);
@@ -556,10 +562,13 @@ fn self_touches(s: Scratch*, g: Geom*, e: Edges*, p: Pt) {
             for k in 0..h.n {
                 let q: Pt = k == 0 ? h.a : h.b;
                 if (!pt_eq(p, q)) { continue; }
-                s.group = (Sec*)grow_to(s.group, s.ngroup + 1, &s.cgroup, sizeof(Sec));
-                s.group[s.ngroup] = make_section(e, u, p, 0);
-                s.group[s.ngroup + 1] = make_section(e, v, p, 0);
-                s.ngroup += 2;
+                for side in 0..2 {
+                    let seg = side == 0 ? u : v;
+                    if (n >= 16 && !new_contact(&s.contacts,p,2*seg.i + e.strs[seg.str].side + 1)) { continue; }
+                    s.group = (Sec*)grow_to(s.group, s.ngroup, &s.cgroup, sizeof(Sec));
+                    s.group[s.ngroup] = make_section(e,seg,p,0);
+                    s.ngroup += 1;
+                }
             }
         }
     }
@@ -621,6 +630,10 @@ fn edges_on_edges(s: Scratch*, in_order: bool) {
         x0: ba.x0 > bb.x0 ? ba.x0 : bb.x0, y0: ba.y0 > bb.y0 ? ba.y0 : bb.y0,
         x1: ba.x1 < bb.x1 ? ba.x1 : bb.x1, y1: ba.y1 < bb.y1 ? ba.y1 : bb.y1
     };
+    if (s.contacts.n > 0) {
+        free(s.contacts.slots);
+        memset(&s.contacts,0,sizeof(ContactSet));
+    }
     s.nsecs = 0;
     if (s.a.ix == NULL) { edges_add(s.ea, s.a, 0, s.box); }
     edges_add(s.eb, s.b, 1, s.box);
@@ -660,11 +673,40 @@ fn edges_on_edges(s: Scratch*, in_order: bool) {
     if (s.p.known < 0) { nodes_to_cells(s, false); }
 }
 
+// A single polygonal element has no collection union to resolve. Edges
+// in a slab are grouped by polygon and ring, with the shell first.
+fn prepared_location(s: Side*, q: Pt) -> int {
+    let e = s.rays;
+    let slabs = &e.slabs;
+    if (slabs.n == 0 || !box_has(s.g.elems[0].box,q.x,q.y)) { return LOC_EXTERIOR; }
+    let k = slab_of(slabs,q.y);
+    let i = slabs.start[k];
+    let end = slabs.start[k+1];
+    let inside = -1;
+    while (i < end) {
+        let path = slabs.items[i].str;
+        let r = &e.strs[path];
+        if (inside >= 0 && r.id != inside) { return LOC_INTERIOR; }
+        let relevant = (r.ring == 0 || inside == r.id) && box_has(s.g.rings[r.src].box,q.x,q.y);
+        let odd = 0;
+        while (i < end && slabs.items[i].str == path) {
+            let edge = slabs.items[i];
+            i += 1;
+            if (!relevant) { continue; }
+            let hit = ray_step_finite(q,e.pts[edge.a],e.pts[edge.b]);
+            if (hit < 0) { return LOC_BOUNDARY; }
+            odd = odd ^ hit;
+        }
+        if (odd != 0) { inside = r.ring == 0 ? r.id : -1; }
+    }
+    return inside >= 0 ? LOC_INTERIOR : LOC_EXTERIOR;
+}
+
 /// One point against a prepared polygon or multipolygon. -1 if the operation needs more.
 fn point_in_prepared(s: Scratch*, q: Pt) -> int {
     let op = s.p.op;
     if (op != REL_INTERSECTS && op != REL_DISJOINT && op != REL_CONTAINS && op != REL_COVERS && op != REL_TOUCHES) { return -1; }
-    let loc = locate_on_polygons(s.a, q, -1);
+    let loc = prepared_location(s.a,q);
     if (op == REL_CONTAINS) { return loc == LOC_INTERIOR ? REL_TRUE : REL_FALSE; }
     if (op == REL_TOUCHES) { return loc == LOC_BOUNDARY ? REL_TRUE : REL_FALSE; }
     return (loc == LOC_EXTERIOR) == (op == REL_DISJOINT) ? REL_TRUE : REL_FALSE;

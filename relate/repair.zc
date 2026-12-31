@@ -1,4 +1,4 @@
-// Makes a valid geometry from an invalid one. Nothing else in relate/ calls this.
+// Makes a valid geometry from an invalid one.
 //
 // The rules are those of GeometryFixer in JTS (relate/LICENSE-JTS.txt), the "structure" method of GEOSMakeValid: a ring
 // covers what it winds around, holes are taken out of their shell, a hole outside its shell becomes a polygon, and the

@@ -2,7 +2,7 @@
 
 This document explains the modules, the algorithms and the results that each module gives.
 
-**Contents:** [1. Architecture](#1-architecture) · [2. Project layout](#2-project-layout) · [3. Binding](#3-how-the-binding-works) · [4. Native port](#4-how-the-native-port-works) · [5. Intersection](#5-intersection-and-relation) · [6. Buffer](#6-buffer) · [7. Predicates](#7-spatial-predicates) · [8. Join](#8-join) · [9. Sources](#9-sources)
+**Contents:** [1. Architecture](#1-architecture) · [2. Project layout](#2-project-layout) · [3. Binding](#3-how-the-binding-works) · [4. Native port](#4-how-the-native-port-works) · [5. Intersection](#5-intersection-and-relation) · [6. Buffer](#6-buffer) · [7. Predicates](#7-spatial-predicates) · [8. Join](#8-join) · [9. Sources](#9-sources) · [10. General geometries](#10-general-geometries)
 
 ## 1. Architecture
 
@@ -17,10 +17,10 @@ A program imports only the modules that it needs. The native modules do not use 
 | `native.zc` | Polygon with one ring, as WKB or coordinates | Area, centroid, convex hull, point in polygon | No |
 | `overlay.zc` | Two simple polygons without holes | Relation, area and rings of the intersection, or an error | No |
 | `buffer.zc` | One simple polygon without holes, and a distance | Area and rings of the buffer, or an error | No |
-| `relate/` | Two geometries of any 2D type | Ten predicates and the DE-9IM matrix | No |
+| `relate/` | Geometries of any 2D type | Predicates, DE-9IM, validation, repair, WKB, measurements, hulls and proximity | No |
 | `geos.zc` | GEOS geometries | All functions of the GEOS C API | Yes |
 
-`relate/` gives the exact answer for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
+Predicates in `relate/` use exact decisions for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
 
 ## 2. Project layout
 
@@ -233,9 +233,117 @@ The table is from the first complete version with prepared geometries. The chang
 
 These numbers are for the code before the exact arithmetic. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
 
+### Geometry ingestion
+
+Use `ingest_wkb` before a join or measurement when the WKB comes from outside.
+The low-level readers still accept structurally sound but topologically
+invalid input. They do not silently repair it.
+
+| Mode | Valid input | Invalid input |
+|---|---|---|
+| Strict | Accept unchanged | Reject |
+| Repair | Accept unchanged | Try to repair topology, then validate the result and check its bounds |
+| Audit | Report only | Report only |
+| Quarantine | Accept unchanged | Mark for separate storage |
+
+Only accepted and repaired records return geometry. Audit returns no geometry,
+even on success. In quarantine mode, save the original bytes, record ID and
+diagnostic when the status is `INGEST_QUARANTINED`. The library performs no file I/O.
+A bad policy, such as inverted bounds, rejects the call in every mode.
+
+The parser enforces the supplied input budgets first. Malformed bytes,
+non-finite coordinates and coordinates outside the optional inclusive
+rectangle never enter repair. A point encoded with two NaNs means an empty
+point. Empty geometries are valid. The CSV point-in-polygon example uses
+strict mode and additionally requires one coordinate per point. A failed
+row stops the join and preserves the previous result.
+
+For example, use these limits for one record of longitude and latitude data.
+Keep the rectangle alive while the policy refers to it.
+
+```zc
+import "relate/ingest.zc"
+
+let limits = WkbLimits { max_bytes: 1048576, max_elements: 1024,
+    max_rings: 4096, max_vertices: 50000, max_depth: 16 };
+let policy = ingest_strict(limits);
+let degrees = Rect { x0: -180.0, y0: -90.0, x1: 180.0, y1: 90.0 };
+policy.bounds = &degrees;
+policy.mode = INGEST_REPAIR;
+policy.clearance = 0.000001;
+policy.max_checks = 100000;
+let report: IngestReport;
+let g = ingest_wkb(bytes, n, policy, &report);
+if (g != NULL) { geom_free(g); }  // after use
+```
+
+Choose `INGEST_STRICT`, `INGEST_REPAIR`, `INGEST_AUDIT` or
+`INGEST_QUARANTINE`. Read `report.status` and `report.error` (NULL on
+success), `report.issue` for the original topology and `report.repair_error`
+for a failed repair. Free the returned geometry once.
+
+For a bow tie with vertices (0,0), (2,2), (2,0), (0,2), (0,0), strict mode
+reports a self-intersection. Repair returns two triangles of total area 2
+and retains the original issue. Check the output type and emptiness before
+using it. Repair can split a polygon or discard collapsed parts. Input
+budgets do not bound the size or running time of a repair.
+
+Warnings describe the original record after the coordinate checks. They
+never move coordinates or reject a valid geometry.
+
+- `extreme` flags any nonzero coordinate with magnitude below 1e-50 or above 1e50.
+- `clearance` is a finite distance in XY units. Zero disables the scan.
+  A positive value tests vertices against segments and isolated points in
+  the same record, including across rings. Shared endpoints alone do not
+  trigger a warning. Short nonzero edges also count. For example, the line
+  (0,0), (4,0), (2,0.125) sets `near` at 0.125 but not at 0.124.
+- `max_checks` bounds the number of visits, including incident edges and
+  empty rings. The scan stops at the first hit. If the budget runs out
+  first, `incomplete` is true and a false `near` is inconclusive. This
+  diagnostic does not test other records or guarantee agreement with GEOS.
+
+#### Read the policy report
+
+Start in strict mode when a rejected record should stop a load. Use audit
+to count problems before importing a file. To keep loading the good rows,
+use quarantine and route each flagged row to a separate destination.
+
+The following check uses the same WKB bytes twice. Assume `bytes` holds
+the bow tie above and `policy` has the limits from the example. Both calls
+should report the same issue. Neither call changes the input.
+
+```zc
+policy.mode = INGEST_AUDIT;
+let audit: IngestReport;
+let checked = ingest_wkb(bytes, n, policy, &audit);
+assert(checked == NULL && audit.status == INGEST_AUDITED, "audit only");
+assert(audit.issue.kind == ISSUE_SELF_INTERSECTION, "crossing");
+
+policy.mode = INGEST_QUARANTINE;
+let flagged: IngestReport;
+let result = ingest_wkb(bytes, n, policy, &flagged);
+assert(result == NULL && flagged.status == INGEST_QUARANTINED, "set aside");
+assert(flagged.issue.kind == audit.issue.kind, "same issue");
+```
+
+| Input and mode | Expected report | What to do |
+|---|---|---|
+| Valid point, audit | `INGEST_AUDITED`, no error, no geometry | Count it as valid. |
+| Bow tie, quarantine | `INGEST_QUARANTINED` with a self-intersection | Save the ID, original WKB and issue together. |
+| Bow tie, repair | `INGEST_REPAIRED` with the original issue and a valid output | Check for a multipolygon before using it. |
+| Bow tie with a four-vertex budget, repair | `INGEST_REJECTED` during decoding | Count the closing vertex. This ring needs five. |
+| Valid line with a small gap, strict | `INGEST_ACCEPTED`, possibly `near` | Inspect the warning without changing the line. |
+
+Check the status first. An empty error field alone does not authorize use
+of a geometry. An invalid policy is a configuration error, even in
+quarantine mode. Correct the settings before processing more rows.
+
+The [CSV example](../examples/pip/pip.zc) stops on the first bad row. The
+[repair example](../examples/predicates.zc) shows how to use a repaired record.
+
 ### Check and repair
 
-No other call checks or repairs a geometry. Call these functions yourself, for example after you read the data:
+For an existing geometry, call the individual checks directly.
 
 ```zc
 import "relate/repair.zc"
@@ -292,3 +400,154 @@ The tiles divide the plane. Thus the total area of the intersections is equal to
 - X. Chen and S. McMains. Polygon offsetting by computing winding numbers. 2005.
 - T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.
 - M. Davis. RelateNG, in the JTS Topology Suite. [`relate-design.md`](relate-design.md) has the sources of the predicates.
+
+## 10. General geometries
+
+### Bounded input and joins
+
+Use `geom_from_wkb_limited(bytes, n, limits)` for external input. A 2D point
+fits `WkbLimits { max_bytes: 21, max_elements: 1, max_rings: 1, max_vertices: 1, max_depth: 1 }`.
+Each field is inclusive. The root has depth one. Empty points use a ring slot but no vertices.
+All members share the budget. The builder stops at depth 64 except for polygon leaves
+of a multipolygon at depth 64. An explicit budget counts those leaves too.
+Check `geom_done` and call `geom_free` even after an error.
+Range checks include holes. Patterns must have nine valid symbols before any shortcut.
+Joins reuse the right tree across groups of 128 left inputs. Output space still grows with matches.
+
+### Find the first validation issue
+
+Call `rel_validation_issue(g, &issue)` with a `ValidationIssue`. The return code
+is the same as for `rel_is_valid`. Read the issue only for REL_FALSE.
+Indexes start at zero in the original geometry. For example, a hole outside the
+shell of a simple polygon gives ISSUE_HOLE_OUTSIDE with first = 1.
+ISSUE_NONFINITE gives the vertex. ISSUE_TOO_FEW and ISSUE_SELF_INTERSECTION
+give the ring. ISSUE_RING_INTERSECTION gives both rings. ISSUE_NESTED_HOLES
+gives the inner and outer rings. ISSUE_NESTED_SHELLS gives the inner and outer
+elements. ISSUE_DISCONNECTED gives the polygon element.
+
+### Write a geometry
+
+Use `let bytes = geom_to_wkb(g, &n);` for little-endian 2D WKB or
+`geom_to_wkb_ordered(g, 0, &n)` for big-endian. Check for NULL and
+call `free(bytes)` after use. Each member may have its own byte order on input.
+The writer preserves member order and writes standalone rings as lines.
+No Z, M or SRID fields are accepted. Writing does no repair.
+
+### Planar measurements
+
+Pass a complete Geom and an output pointer. REL_TRUE writes the result.
+REL_ERROR means nonfinite input. Empty geometries have zero area, length
+and perimeter. An empty centroid returns REL_FALSE and leaves the point alone.
+
+For a 10 by 10 square with a centered 2 by 2 hole, `rel_area(g, &v)` gives
+96. `rel_length(g, &v)` counts only lines and standalone rings, so it gives
+0. `rel_perimeter(g, &v)` includes those lines and all polygon boundaries,
+so it gives 48. `rel_centroid(g, &p)` gives (5,5). Units are Cartesian XY.
+Members contribute independently. No union or repair takes place.
+
+Length and perimeter use compensated addition for moderate coordinates.
+For coordinates outside that range they sum the binary64 segment lengths
+on an integer grid and round the total once. For example, with M equal
+to the largest finite binary64 value and u = 2⁹⁶⁹, lengths M, u, u round
+to positive infinity. Lengths M − 4u, 3u, 2u round to M.
+
+The exact path puts binary64 coordinates on a shared integer grid. It sums
+signed determinants and first moments, then rounds once to nearest with ties
+to even. Holes subtract regardless of winding. Without area, the centroid
+uses segment midpoints weighted by length. Without length, it averages one
+point per nonempty ring. Lengths use hypot and compensated addition.
+
+### Convex hull
+
+Call `let h = rel_convex_hull(g);`, check `geom_done(h)` and release it with
+`geom_free(h)`. Empty input gives an empty collection. Repeated copies of
+one point give a point. Collinear points give a line between the extremes.
+Other inputs give a closed polygon. For at least 64 moderate vertices, four
+extremes remove interior candidates before sorting. Exact turns decide pruning
+and the two monotone chains.
+
+### Separation
+
+Use `rel_distance(a, b, &d, scratch)` with a per-thread `rel_scratch()`.
+Release it with `rel_scratch_free`. An empty input gives REL_FALSE.
+A point in the center of a square hole of side two is one unit from the polygon.
+Intersections give zero. Packed trees bound the search in both directions.
+Exact squared fractions decide which candidate wins. The final square root
+uses a scaled binary64 value. Do not compare this rounded distance to a threshold.
+
+Use `rel_dwithin(a,b,1.0,scratch)` to include the boundary. It compares
+squared distances before rounding and stops on the first match. For (0,0)
+and (1,1e-100) it gives REL_FALSE. A negative radius or empty input gives
+REL_FALSE. Nonfinite radii or coordinates give REL_ERROR.
+`rel_nearest_points(a,b,&p,&q,scratch)` gives p on a and q on b, or REL_FALSE
+for an empty input. Intersections give the same point twice. At a tie any
+minimizer is valid. Projections and crossings round once per ordinate.
+
+A compact single shell can use exact coordinate differences. For example
+a 12.5 by 8.25 parcel at (500000,4200000) has area 103.125. TwoSum and
+split products give a corrected sum. Accept only if the correction plus
+2e-30 n³ times the box area fits inside the nearer rounding boundary.
+Otherwise accumulate four terms per ring. Any lost bit restarts that ring
+with integers. The grid uses 256 fractional bits per factor on moderate input.
+
+Centroid uses two lanes for consecutive edges. A repeated final endpoint
+fills an unused lane. For compact shells with at least 16 vertices, first
+try ordinary products about the box center. Retry with split products on
+each eligible translated axis. Both coordinates must pass a residual check.
+The check bounds the error in N + 3(origin - q)W, where W is twice the
+signed area, N is the local first moment sum, and q is the proposed
+coordinate. Require |W| above 1024 times the error bound. Divide the
+residual bound by 2.99 |W| and compare with half the smaller adjacent gap.
+Use the expansion and integer paths for any uncertain result. Both
+estimates stop at 16384 stored coordinates. Do not enable fast math or
+floating-point contraction.
+
+With only one query vertex, a direct scan checks each segment box once.
+It uses the same exact comparisons as the tree and skips the reverse scan.
+
+Construction also caps vertices at 1,073,741,823. Some generated loops
+use a signed 32-bit index over both ordinates. Set lower WKB budgets
+appropriate for the caller. The implementation still uses the existing
+allocator, which aborts if the host runs out of memory.
+
+For a point against moderate coordinates, the nearest vertex gives an upper
+bound for distance to any segment. Compare its squared distance to the squared
+distance to each segment box. Each nonzero difference and square stays normal.
+A squared sum has at most four rounding steps along a path, counting the
+subtraction twice. A factor of 1 + 4e-15 covers both bounds. Only a box
+strictly beyond the padded limit can be skipped. Exact fractions decide
+the survivors, including tied projections. Extreme coordinates and radius
+queries bypass this filter.
+
+For two sets of vertices, visit the child with the smallest maximum axis
+gap first. This can tighten the search radius before the other children.
+Recheck each remaining child against the new bound. Equal ranks and
+infinite gaps only change the visit order.
+
+### Many parts
+
+The edge tree already sorts chains and repair has its own ring tree. When
+both geometries have at least 64 elements, a finite comparison can also
+index the moderate polygon edges by height. This includes intersects.
+The slab edges are in geometry order. Only rings marked by the ray
+can contribute, so location no longer visits every element after the
+index lookup. A hole subtracts from its own shell. A multipolygon keeps
+the first member that covers the query. Separate polygons in a collection
+still use the shared-edge rule. Uncertain crossings use the full scan.
+
+### Shared contacts
+
+For large sets of finite contacts, keep a section once per side, segment
+and exact vertex. The small path can store a fixed prefix of duplicates.
+Proper crossings still keep their defining edges. The hash treats negative
+and positive zero alike. With 128 lines from each side at one endpoint,
+the regression test stores 256 sections. Testing the pairs can still take
+quadratic time. Validation also collapses repeated ring contacts on moderate
+inputs. Extreme validation keeps contact pairs to preserve error ordering.
+
+A prepared polygon or multipolygon answers intersects, disjoint, contains,
+covers and touches for one point in a single pass through the slab at its
+height. Process each shell before its holes. Skip rings whose boxes miss
+the point. A point on a hole edge is covered and touches the polygon.
+A point inside the hole can still be inside a later member. This path
+does not allocate marks or write to the shared prepared geometry.

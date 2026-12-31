@@ -11,7 +11,7 @@
 import "oracle.zc"
 import "fuzz.zc"
 import "../../relate/repair.zc"
-import "../../relate/wkb.zc"
+
 
 let g_pat: const char*[10] = ["T*F**F***", "FF*FF****", "T********", "0********", "212101212", "T*T***T**", "F***T****", "T*F", "T*F**F**X", "t*f**f***"];
 
@@ -24,8 +24,13 @@ fn build(w: u64*, at: usize*, g: Geom*) {
         if (kind <= 3) {
             let m = (u32)w[*at];
             *at += 1;
-            let r = Wkb { b: (const u8*)(w + *at), n: (usize)m * 16, i: 0 };
-            wkb_points(&r, g, m);
+            // The judge uses native words, independent of WKB byte order and budgets.
+            geom_ring(g);
+            for j in 0..m {
+                let p: Pt;
+                memcpy(&p, w + *at + 2 * j, 16);
+                geom_xy(g, p.x, p.y);
+            }
             *at += 2 * (usize)m;
         } else { build(w, at, g); }
     }

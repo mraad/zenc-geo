@@ -1,0 +1,187 @@
+import "../relate/measure.zc"
+import "parity/oracle.zc"
+
+fn measure_shape(text: const char*) -> Geom* {
+    let ctx = geos_init();
+    let a: GEOSGeometry* = geos_from_wkt(ctx, text);
+    let g = geom_from_geos(ctx, a);
+    geos_destroy(ctx, a); geos_finish(ctx);
+    return g;
+}
+
+test "one-coordinate ring has no edges to measure" {
+    let g = geom_new();
+    geom_begin(g, G_POLYGON); geom_ring(g);
+    geom_xy(g, 2.0, 3.0); geom_end(g);
+    let v = 1.0;
+    assert(rel_area(g, &v) == REL_TRUE && v == 0.0, "zero area");
+    geom_free(g);
+}
+
+test "shell minus hole and line precedence" {
+    let g = measure_shape("GEOMETRYCOLLECTION (POLYGON ((0 0,10 0,10 10,0 10,0 0),(4 4,6 4,6 6,4 6,4 4)),LINESTRING(1 1,4 5))");
+    let v = 0.0;
+    let p: Pt;
+    assert(rel_area(g, &v) == REL_TRUE && v == 96.0, "land");
+    assert(rel_length(g, &v) == REL_TRUE && v == 5.0, "line only");
+    assert(rel_perimeter(g, &v) == REL_TRUE && v == 53.0, "line and boundaries");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 5.0 && p.y == 5.0, "area wins");
+    geom_free(g);
+}
+
+test "translated square and fallback dimensions" {
+    let g = measure_shape("POLYGON ((1e12 1e12,1e12 1000000000001,1000000000001 1000000000001,1000000000001 1e12,1e12 1e12))");
+    let v = 0.0;
+    let p: Pt;
+    assert(rel_area(g, &v) == REL_TRUE && v == 1.0, "area");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 1000000000000.5 && p.y == p.x, "center");
+    geom_free(g);
+    g = measure_shape("LINESTRING (-2 0,0 0,4 0)");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 1.0, "weighted by length");
+    geom_free(g);
+    g = measure_shape("MULTIPOINT ((-1 1),(2 3))");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 0.5 && p.y == 2.0, "mean");
+    geom_free(g);
+    g = measure_shape("POLYGON EMPTY");
+    assert(rel_centroid(g, &p) == REL_FALSE && rel_area(g, &v) == REL_TRUE && v == 0.0, "empty");
+    geom_free(g);
+}
+
+import "../relate/hull.zc"
+
+test "hull includes tied extreme corners" {
+    let g = geom_new();
+    geom_begin(g, G_LINE); geom_ring(g);
+    for i in 0..100 { geom_xy(g, (f64)(i % 10), (f64)(i / 10)); }
+    geom_end(g);
+    let h = rel_convex_hull(g);
+    let v = 0.0;
+    assert(geom_done(h) && h.npts == 5 && rel_area(h, &v) == REL_TRUE && v == 81.0, "pruned square");
+    geom_free(h); geom_free(g);
+    g = measure_shape("MULTIPOINT ((0 1),(0 1),(0 2),(0 3))");
+    h = rel_convex_hull(g);
+    assert(geom_done(h) && h.elems[0].kind == G_LINE && h.npts == 2, "vertical");
+    geom_free(h); geom_free(g);
+    g = measure_shape("MULTIPOINT ((0 0),(1e-200 0),(0 1e-200))");
+    h = rel_convex_hull(g);
+    assert(geom_done(h) && h.npts == 4, "nonzero turn despite underflow");
+    geom_free(h); geom_free(g);
+}
+
+import "../relate/proximity.zc"
+
+test "distance to hole edge" {
+    let s = rel_scratch();
+    let a = measure_shape("POINT(5 5)");
+    let b = measure_shape("POLYGON ((0 0,10 0,10 10,0 10,0 0),(4 4,6 4,6 6,4 6,4 4))");
+    let v = 0.0;
+    assert(rel_distance(a,b,&v,s) == REL_TRUE && v == 1.0, "inside hole");
+    geom_free(a); geom_free(b);
+    a = measure_shape("LINESTRING (0 0,10 10)");
+    b = measure_shape("LINESTRING (10 0,0 10)");
+    assert(rel_distance(a,b,&v,s) == REL_TRUE && v == 0.0, "intersect");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}
+
+test "exact threshold and ordered nearest points" {
+    let s = rel_scratch();
+    let p: Pt; let q: Pt;
+    let a = measure_shape("POINT (0 0)");
+    let b = measure_shape("POINT (1 1e-100)");
+    assert(rel_dwithin(a,b,1.0,s) == REL_FALSE, "rounded distance is one");
+    assert(rel_dwithin(a,b,1.01,s) == REL_TRUE, "inside");
+    geom_free(b);
+    b = measure_shape("LINESTRING(-10 1,10 1)");
+    assert(rel_dwithin(a,b,1.0,s) == REL_TRUE, "inclusive");
+    assert(rel_nearest_points(b,a,&p,&q,s) == REL_TRUE && p.y == 1.0 && p.x == 0.0 && q.y == 0.0, "projection first");
+    geom_free(a);
+    a = measure_shape("LINESTRING(0 0,1 3)");
+    assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && pt_eq(p,q) && p.x == 1.0/3.0 && p.y == 1.0, "proper crossing");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}
+
+test "certified area and exact cancellation" {
+    let g = measure_shape("POLYGON ((500000 4200000,500012.5 4200000,500012.5 4200008.25,500000 4200008.25,500000 4200000))");
+    let v = 0.0;
+    assert(moment_area(g,&v) && v == 103.125, "certified");
+    geom_free(g);
+    g = measure_shape("POLYGON ((0 0,1 0,1 1,0 1,0 0),(0 0,1 0,1 0.9999999999999999,0 0.9999999999999999,0 0))");
+    assert(rel_area(g,&v) == REL_TRUE && v == ldexp(1.0,-53), "subtract on shared grid");
+    geom_free(g);
+}
+
+test "paired centroid and fallback agree with pure integers" {
+    for n in 3..70 {
+        let g = geom_new();
+        geom_begin(g,G_POLYGON); geom_ring(g);
+        for i in 0..n {
+            let t = 6.283185307179586 * (f64)i / (f64)n;
+            geom_xy(g, 500000.0 + 34.0*cos(t), 4200000.0 + 21.0*sin(t));
+        }
+        geom_xy(g,g.xs[0],g.ys[0]); geom_end(g);
+        let p: Pt; let q: Pt; let v = 0.0; let w = 0.0;
+        assert(rel_centroid(g,&p) == REL_TRUE && rel_area(g,&v) == REL_TRUE, "optimized");
+        g.tame = false;
+        assert(rel_centroid(g,&q) == REL_TRUE && rel_area(g,&w) == REL_TRUE && v == w && pt_eq(p,q), "integer reference");
+        geom_free(g);
+    }
+}
+
+test "indexed disjoint lines and empty threshold" {
+    let s = rel_scratch();
+    let g = measure_shape("LINESTRING(-2 0,2 0)");
+    let h = measure_shape("LINESTRING(0 1,0 4)");
+    let v = 0.0; let p: Pt; let q: Pt;
+    assert(rel_distance(g,h,&v,s) == REL_TRUE && v == 1.0, "indexed minimum");
+    assert(rel_nearest_points(g,h,&p,&q,s) == REL_TRUE && p.y == 0.0 && q.y == 1.0, "line order");
+    assert(rel_dwithin(g,h,1.0,s) == REL_TRUE && rel_dwithin(g,h,0.99,s) == REL_FALSE, "threshold");
+    assert(rel_dwithin(g,h,NAN,s) == REL_ERROR && rel_dwithin(g,h,-1.0,s) == REL_FALSE, "bad radius");
+    geom_free(h); h = measure_shape("POINT EMPTY");
+    assert(rel_dwithin(g,h,1.0,s) == REL_FALSE && rel_nearest_points(g,h,&p,&q,s) == REL_FALSE, "empty");
+    geom_free(g); geom_free(h); rel_scratch_free(s);
+}
+
+test "an interior projection beats every endpoint and near ties stay exact" {
+    let s = rel_scratch();
+    let a = measure_shape("POINT(0 0)");
+    let b = measure_shape("GEOMETRYCOLLECTION(POINT(1 1e-50),LINESTRING(-1000 1,1000 1))");
+    let p: Pt; let q: Pt;
+    assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && q.x == 0.0 && q.y == 1.0, "shorter than rounded tie");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}
+
+test "nearest tree branch can be last and several boxes can tie" {
+    let a = geom_new(); geom_begin(a,G_MULTIPOINT);
+    for i in 0..211 {
+        geom_begin(a,G_POINT); geom_ring(a);
+        geom_xy(a,(f64)((i*83)%211),0.0); geom_end(a);
+    }
+    geom_end(a);
+    let b = measure_shape("LINESTRING(210 2,211 4)");
+    let s = rel_scratch(); let p: Pt; let q: Pt;
+    assert(rel_nearest_points(a,b,&p,&q,s)==REL_TRUE && p.x==210.0 && q.y==2.0, "packed tree");
+    assert(rel_dwithin(b,a,2.0,s)==REL_TRUE && rel_dwithin(b,a,1.999,s)==REL_FALSE, "tree threshold");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}
+
+test "length and perimeter round the complete sum at overflow" {
+    let u = ldexp(1.0, 969);
+    for k in 0..3 {
+        let g = geom_new();
+        geom_begin(g, G_COLLECTION);
+        let d: f64[3] = [DBL_MAX, u, u];
+        if (k == 1) { d[0] -= 4.0*u; d[1] = 3.0*u; d[2] = 2.0*u; }
+        for i in 0..3 {
+            geom_begin(g, G_LINE); geom_ring(g);
+            geom_xy(g, k == 2 ? -DBL_MAX : 0.0, 0.0);
+            geom_xy(g, d[i], 0.0);
+            geom_end(g);
+        }
+        geom_end(g);
+        let want: f64 = k == 1 ? DBL_MAX : INFINITY;
+        let v = 0.0;
+        assert(rel_length(g, &v) == REL_TRUE && v == want, "length overflow");
+        assert(rel_perimeter(g, &v) == REL_TRUE && v == want, "perimeter overflow");
+        geom_free(g);
+    }
+}

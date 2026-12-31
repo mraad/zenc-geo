@@ -68,3 +68,97 @@ The harness counts these as `geos-self`. They need no decision: we match each ca
 
 - Seven test files in the GEOS and JTS suites have more than 250,000 characters of WKT. They test overlay speed. `xml2cases.py` prints their names.
 - Curve types (`CIRCULARSTRING`, `CURVEPOLYGON` and others) are out of scope.
+
+A malformed DE-9IM pattern always returns REL_ERROR, even when the envelopes
+are disjoint. GEOS sometimes answers the short pattern `T*F` before it checks
+the length. The GEOS comparison counts only this specific boolean/error
+difference as explained. The exact judge requires the error.
+
+## The 0.4.2 suite
+
+On the Mac at `b8423c8`, 4,744 cases minus 24 skips gave 4,720 pairs.
+Each has 21 operations in each direction. All 198,240 calls are accounted
+for by 196,944 matches, 552 explained short-pattern differences and 744
+mismatches. In `parity.zc`, `tally` continues after incrementing
+`explained`, so subtracting 552 from 744 double-counts the exclusions.
+The hash `9075981ed8c688c6` covers GEOS answers only.
+
+| Source | Pairs with differences | Mismatched calls |
+|---|---:|---:|
+| GEOS TestOverlay-stmlf | 110 | 504 |
+| Other GEOS fixtures | 26 | 110 |
+| JTS fixtures | 6 | 20 |
+| Hand-written cases | 11 | 110 |
+| Total | 153 | 744 |
+
+The calls comprise 305 matrices, 323 pattern tests and 116 named predicates.
+Of these, 740 returned different values. The remaining four are GEOS crashes
+in the single `GEOS issue 1594, crash` fixture. With an empty point against
+a collection of an empty line and one point, Geom returns `FFFFFF0F2`
+and its transpose `FF0FFFFF2`. Both satisfy the disjoint pattern `FF*FF****`.
+
+The independent rational judge agreed with Geom on every disputed call
+in 152 pairs (742 calls, including the four with no GEOS answer).
+It skips named predicates on empty operands, but the only disputed empty
+pair involved a matrix and a pattern. The last pair accounts for two
+matrices verified by identity below. This checks the answers for this
+corpus under the judge's collection rules. It does not identify the
+internal GEOS cause of every difference or cover the random fuzz run.
+
+### Why one pair can account for four differences
+
+In 93 polygon pairs, GEOS returned `212111212` and Geom returned
+`212101212`. The middle digit describes the intersection of the boundaries.
+For each pair, scaling the binary64 coordinates to integers by a common
+power of two and testing all nonzero edge pairs found at least two proper
+crossings and no positive-length collinear overlap. The boundaries meet
+in points (dimension 0). Each pair changes the matrix and the matching
+pattern in both directions, accounting for 372 calls. For an example,
+inspect `geos/overlay/TestOverlay-geos-522:1`.
+
+Two smaller checks illustrate other differences.
+
+- In `crossing very near an end` in [hand.txt](cases/hand.txt), put
+  `t = float(0.3333333333333333)`. The diagonal from (2t, 2t) to (t, 0)
+  crosses y = t at x = 3t/2, exactly 2⁻⁵⁵ short of the endpoint x = 0.5.
+  Geom reports a crossing. Rounding x to binary64 gives 0.5, consistent
+  with the touch reported by GEOS.
+- In `geos/overlay/TestOverlay-shapely-829:1`, both decoded inputs are
+  identical collections of 278 polygons. The interior cannot intersect
+  its own boundary. Geom gives `2FFF1FFF2` and GEOS gives `20F01FFF2`.
+
+### Reproduce the comparison
+
+Run from zenc-geo with blood-geo at `2550426`. Use the original input rows,
+since the smaller examples printed by the harness may have changed topology.
+Six disputed pairs exceed the standard exact suite's 400-coordinate cap.
+Use 970 for the subset and check the single larger pair by identity. It
+has 2,780 coordinates and over 80,000 proper edge crossings within one
+input, making a full arrangement expensive.
+
+```sh
+./tests/parity/run.sh --suite --show 10000 >target/investigate.log
+# The differential run exits nonzero. Check the totals before continuing.
+tail -1 target/investigate.log
+awk -F '\t' 'NR==FNR {if (/^MISMATCH /) wanted[substr($0,10)]=1; next}
+  $1 in wanted' target/investigate.log target/cases.txt >target/disputed.txt
+../zenc/zc build tests/parity/exact.zc --release -q \
+  $(geos-config --cflags) $(geos-config --clibs) -o target/check-mismatch
+target/check-mismatch read 0 1 <target/disputed.txt >target/disputed.bin
+MAX_EDGES=970 JOBS=1 python3 -I ../blood-geo/parity/exact.py judge \
+  target/disputed.bin target/check-mismatch
+python3 -B - <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, '../blood-geo/parity')
+import exact as e
+
+pairs = list(e.read_cases(Path('target/disputed.bin').read_bytes()))
+names = [row.split('\t')[0] for row in Path('target/disputed.txt').read_text().splitlines()]
+assert len(pairs) == len(names) == 153
+a, b = e.decode(pairs[names.index('geos/overlay/TestOverlay-shapely-829:1')])
+assert a == b and a[0] == e.COLLECTION and len(a[1]) == 278
+for poly in a[1]:
+    assert poly[0] == e.POLYGON and e.exact(poly, poly) == ('2FFF1FFF2', 2, 2)
+PY
+```

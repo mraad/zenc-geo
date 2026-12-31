@@ -30,6 +30,8 @@ hull     500.0
 (5, 25)  true
 (15, 20) false
 error    invalid WKB polygon length
+== examples/park.zc
+land 96, fence 48, center (5,5), shore 1
 == examples/predicates.zc
 tree: 0F2FF1FF2 contains covers
 duck: FF2FF10F2 disjoint
