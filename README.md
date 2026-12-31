@@ -156,6 +156,8 @@ and [measurements on two ARM64 CPUs](docs/geom-04.md).
 A malformed relation pattern now gives REL_ERROR even on disjoint inputs.
 Existing native polygon benchmarks keep their original algorithms.
 
+See the [geometry backlog](tasks/features.md) for proposed additions.
+
 ## Use a module
 
 1. Put the import at the top of your file. Use the path from your file:
@@ -234,5 +236,3 @@ The data generator and the Rust programs come from [hare-geo](https://github.com
 This project uses the MIT License. See [`LICENSE`](LICENSE).
 
 The method of `relate/` comes from RelateNG in the JTS Topology Suite, by Martin Davis. [`relate/LICENSE-JTS.txt`](relate/LICENSE-JTS.txt) has its license. GEOS has the LGPL 2.1 license, and is not part of this repository.
-
-See the [geometry backlog](tasks/features.md) for proposed additions.

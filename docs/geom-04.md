@@ -83,3 +83,29 @@ target/geom04 target/zones/pairs.bin >target/geom.csv
 Use the sibling project's results/zones/setup.py for the Blood comparison.
 Call its executable with `real zones.bin 15` from the directory holding
 the same zones.bin. Neither reference package is a runtime dependency.
+
+## 0.4.2 follow-up
+
+The [0.4.2 Geom results](../results-geom-042.csv) use the same 96 polygons
+and commands above. Each time is the median of 15 runs in milliseconds
+for the entire batch.
+
+| Machine | Operation | 0.4.0 | 0.4.2 |
+|---|---|---:|---:|
+| Mac M4 Max | Distance | 4.615000 | 0.243000 |
+| Mac M4 Max | Nearest points | 4.525000 | 0.186000 |
+| Spark1 GB10 | Distance | 4.352790 | 0.307121 |
+| Spark1 GB10 | Nearest points | 4.210645 | 0.242897 |
+
+A vertex scan supplies an upper bound that lets point queries skip distant
+segments before exact projection. These queries bypass the packed tree.
+Measuring the effect of nearest-first traversal requires a separate workload.
+
+Both machines passed the test suite, eight examples, the three-engine
+join comparison and 500 rational checks. The exact reference also confirmed
+all 96 areas and centroids on each machine. On the Mac, the CSV join of
+27,742 zones and 10,000 points reproduced the previous output byte for byte.
+
+The Mac differential run over 4,744 cases retained the 0.4.0 result hash
+`9075981ed8c688c6` and 744 mismatches. The harness classified 552 as
+explained and reported 24 skips and crashes in GEOS. Full parity remains open.
