@@ -2,7 +2,7 @@
 
 This document explains the modules, the algorithms and the results that each module gives.
 
-**Contents:** [1. Architecture](#1-architecture) · [2. Project layout](#2-project-layout) · [3. Binding](#3-how-the-binding-works) · [4. Native port](#4-how-the-native-port-works) · [5. Intersection](#5-intersection-and-relation) · [6. Buffer](#6-buffer) · [7. Predicates](#7-spatial-predicates) · [8. Join](#8-join) · [9. Sources](#9-sources)
+**Contents:** [1. Architecture](#1-architecture) · [2. Project layout](#2-project-layout) · [3. Binding](#3-how-the-binding-works) · [4. Native port](#4-how-the-native-port-works) · [5. Intersection](#5-intersection-and-relation) · [6. Buffer](#6-buffer) · [7. Predicates](#7-spatial-predicates) · [8. Join](#8-join) · [9. Sources](#9-sources) · [10. General geometries](#10-general-geometries)
 
 ## 1. Architecture
 
@@ -17,10 +17,10 @@ A program imports only the modules that it needs. The native modules do not use 
 | `native.zc` | Polygon with one ring, as WKB or coordinates | Area, centroid, convex hull, point in polygon | No |
 | `overlay.zc` | Two simple polygons without holes | Relation, area and rings of the intersection, or an error | No |
 | `buffer.zc` | One simple polygon without holes, and a distance | Area and rings of the buffer, or an error | No |
-| `relate/` | Two geometries of any 2D type | Ten predicates and the DE-9IM matrix | No |
+| `relate/` | Geometries of any 2D type | Predicates, DE-9IM, validation, repair, WKB, measurements, hulls and proximity | No |
 | `geos.zc` | GEOS geometries | All functions of the GEOS C API | Yes |
 
-`relate/` gives the exact answer for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
+Predicates in `relate/` use exact decisions for valid shapes with finite coordinates. `overlay.zc` and `buffer.zc` give an error if they cannot decide. They do not give a wrong area. For this input, call GEOS.
 
 ## 2. Project layout
 
@@ -292,6 +292,8 @@ The tiles divide the plane. Thus the total area of the intersections is equal to
 - X. Chen and S. McMains. Polygon offsetting by computing winding numbers. 2005.
 - T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.
 - M. Davis. RelateNG, in the JTS Topology Suite. [`relate-design.md`](relate-design.md) has the sources of the predicates.
+
+## 10. General geometries
 
 ### Bounded input and joins
 

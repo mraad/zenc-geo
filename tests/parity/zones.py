@@ -55,3 +55,22 @@ for file in sys.argv[1:]:
             row = next(rows)
             assert row[:2] == ['verify', str(i)] and list(map(float,row[2:])) == moments(p), (file,i,row)
         print(file, '96 exact areas and centroids')
+
+# Retain the 174 earlier false negatives by zero-based zone and probe.
+# A strict crossing of a valid boundary edge establishes both sides.
+def turn(a,b,c):
+    return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+
+rings = list(zones())
+with open(Path(__file__).with_name('cases')/'crossings.csv') as f:
+    misses = list(csv.DictReader(f))
+    assert len(misses) == 174
+    for row in misses:
+        points = rings[int(row['zone'])]
+        line = list(pairs(points))[1+int(row['line'])]
+        a,b = struct.iter_unpack('<dd',line[13:])
+        scale = max(c.as_integer_ratio()[1] for p in points+[a,b] for c in p)
+        *xy,a,b = [(int(x*scale),int(y*scale)) for x,y in points+[a,b]]
+        count = sum(turn(a,b,c)*turn(a,b,d)<0 and turn(c,d,a)*turn(c,d,b)<0
+                    for c,d in zip(xy,xy[1:]))
+        assert count == int(row['proper_crossings']) and count>0
