@@ -90,3 +90,13 @@ test "exact threshold and ordered nearest points" {
     assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && pt_eq(p,q) && p.x == 1.0/3.0 && p.y == 1.0, "proper crossing");
     geom_free(a); geom_free(b); rel_scratch_free(s);
 }
+
+test "certified area and exact cancellation" {
+    let g = measure_shape("POLYGON ((500000 4200000,500012.5 4200000,500012.5 4200008.25,500000 4200008.25,500000 4200000))");
+    let v = 0.0;
+    assert(moment_area(g,&v) && v == 103.125, "certified");
+    geom_free(g);
+    g = measure_shape("POLYGON ((0 0,1 0,1 1,0 1,0 0),(0 0,1 0,1 0.9999999999999999,0 0.9999999999999999,0 0))");
+    assert(rel_area(g,&v) == REL_TRUE && v == ldexp(1.0,-53), "subtract on shared grid");
+    geom_free(g);
+}

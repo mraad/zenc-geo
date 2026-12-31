@@ -1,6 +1,7 @@
 // Planar measurements. REL_TRUE writes the result, REL_FALSE means empty,
 // REL_ERROR means non-finite input. Polygon moments share a binary grid.
 import "relate.zc"
+import "moments.zc"
 
 fn measure_unit(g: Geom*) -> int {
     let unit = 4096;
@@ -94,6 +95,33 @@ fn measure_weight(total: Big*, a: f64, b: f64, w: Big*, unit: int) {
     g_work_used = top;
 }
 
+// Tame coordinates are multiples of 2^-219. Each factor gets 256
+// fractional bits, including room to load trailing zero bits in big_set.
+fn measure_expand(dst: Big*, s: MomentExpansion*, degree: int) {
+    let t = big_new();
+    for i in 0..4 {
+        big_set(t, s.terms[i], 1075 - 256 * degree);
+        measure_add(dst,t,false);
+    }
+    g_work_used -= 1;
+}
+
+fn measure_ring(g: Geom*, ring: Ring, part: Ratio, center: bool) -> bool {
+    if (ring.n == 0) { return true; }
+    if (center) { return false; }
+    let w: MomentExpansion;
+    memset(&w,0,sizeof(MomentExpansion));
+    let end = ring.first + ring.n;
+    let prev = g.ys[end-2];
+    for i in ring.first..end-1 {
+        let d = moment_sum(g.ys[i+1],-prev);
+        if (!moment_product(&w,g.xs[i],d.hi) || (d.lo != 0.0 && !moment_product(&w,g.xs[i],d.lo))) { return false; }
+        prev = g.ys[i];
+    }
+    measure_expand(part.w,&w,2);
+    return true;
+}
+
 /// At most three coordinate factors and 64 count bits (< 6400 bits).
 /// The deepest call uses fewer than 20 of the 32 thread-local slots.
 fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
@@ -106,6 +134,8 @@ fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
             let top = g_work_used;
             let part = measure_zero();
             let det = big_new();
+            let expanded = unit == 819 && g.tame && measure_ring(g,ring,part,center);
+            if (!expanded) {
             for i in ring.first + 1..ring.first + ring.n {
                 let a = geom_pt(g, i - 1);
                 let b = geom_pt(g, i);
@@ -115,6 +145,7 @@ fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
                     measure_weight(part.x, a.x, b.x, det, unit);
                     measure_weight(part.y, a.y, b.y, det, unit);
                 }
+            }
             }
             let minus = part.w.neg != (r != e.ring0);
             measure_add(total.w, part.w, minus);
@@ -129,8 +160,9 @@ fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
 
 fn rel_area(g: Geom*, out: f64*) -> int {
     if (!g.finite) { return REL_ERROR; }
+    if (moment_area(g,out)) { return REL_TRUE; }
     let top = g_work_used;
-    let unit = measure_unit(g);
+    let unit = g.tame ? 819 : measure_unit(g);
     let sum = measure_zero();
     measure_polygons(g, unit, false, sum);
     *out = measure_round(sum.w, measure_int(1), 2 * (unit - 1075) - 1);

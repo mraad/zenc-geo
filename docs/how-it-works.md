@@ -366,3 +366,10 @@ REL_FALSE. Nonfinite radii or coordinates give REL_ERROR.
 `rel_nearest_points(a,b,&p,&q,scratch)` gives p on a and q on b, or REL_FALSE
 for an empty input. Intersections give the same point twice. At a tie any
 minimizer is valid. Projections and crossings round once per ordinate.
+
+A compact single shell can use exact coordinate differences. For example
+a 12.5 by 8.25 parcel at (500000,4200000) has area 103.125. TwoSum and
+split products give a corrected sum. Accept only if the correction plus
+2e-30 n³ times the box area fits inside the nearer rounding boundary.
+Otherwise accumulate four terms per ring. Any lost bit restarts that ring
+with integers. The grid uses 256 fractional bits per factor on moderate input.

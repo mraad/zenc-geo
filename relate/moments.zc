@@ -1,0 +1,64 @@
+// Certified estimates and error-free ring expansions. Requires the strict
+// arithmetic settings of robust.zc. The integer path remains authoritative.
+import "robust.zc"
+import "geom.zc"
+
+struct MomentExpansion {
+    terms: f64[4];
+}
+
+fn moment_sum(a: f64, b: f64) -> DD {
+    let s = a + b;
+    let u = s - a;
+    return DD { hi: s, lo: (a - (s - u)) + (b - u) };
+}
+
+fn moment_add(s: MomentExpansion*, v: f64) -> bool {
+    for k in 0..4 {
+        let t = moment_sum(s.terms[k], v);
+        s.terms[k] = t.hi;
+        v = t.lo;
+        if (v == 0.0) { return true; }
+    }
+    return false;
+}
+
+fn moment_product(s: MomentExpansion*, x: f64, y: f64) -> bool {
+    let p = dd_mul(dd(x),dd(y));
+    return moment_add(s,p.hi) && (p.lo == 0.0 || moment_add(s,p.lo));
+}
+
+fn moment_origin(x: f64, low: f64, high: f64) -> f64 {
+    return low >= 0.5 * high || high <= 0.5 * low ? x : 0.0;
+}
+
+fn moment_eligible(g: Geom*) -> bool {
+    return g.tame && g.nelems == 1 && g.elems[0].kind == G_POLYGON && g.nrings == 1
+        && g.npts >= 4 && g.npts <= 16384;
+}
+
+fn moment_certified(v: DD, error: f64) -> bool {
+    let a = fabs(v.hi);
+    if (!(a >= 1e-150 && a <= 1e150)) { return false; }
+    return fabs(v.lo) + error < 0.5 * (a - nextafter(a, 0.0));
+}
+
+fn moment_area(g: Geom*, out: f64*) -> bool {
+    if (!moment_eligible(g)) { return false; }
+    let box = g.rings[0].box;
+    let ox = moment_origin(g.xs[0],box.x0,box.x1);
+    if (ox == 0.0 || moment_origin(g.ys[0],box.y0,box.y1) == 0.0) { return false; }
+    let w = dd(0.0);
+    for i in 1..g.npts - 1 {
+        let p = dd_mul(dd(g.xs[i] - ox),dd(g.ys[i+1] - g.ys[i-1]));
+        let t = moment_sum(w.hi,p.hi);
+        w.hi = t.hi;
+        w.lo += t.lo + p.lo;
+    }
+    let n = (f64)g.npts;
+    let bound = 2e-30 * n * n * n * (box.x1 - box.x0) * (box.y1 - box.y0);
+    let v = moment_sum(w.hi,w.lo);
+    if (!moment_certified(v,bound)) { return false; }
+    *out = fabs(v.hi) * 0.5;
+    return true;
+}
