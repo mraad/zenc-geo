@@ -16,6 +16,12 @@ include <stdio.h>
 include <stdlib.h>
 include <string.h>
 include <sys/types.h>
+include <sys/stat.h>
+include <unistd.h>
+include <errno.h>
+
+def POINT_BATCH: usize = 65536;
+let pending_output: char*;
 
 struct Row {
     id: char*;
@@ -38,53 +44,99 @@ struct Found {
 }
 
 fn die(what: const char*, why: const char*) {
+    if (pending_output != NULL) { unlink(pending_output); }
     fprintf(stderr, "pip: %s: %s\n", what, why);
     exit(1);
 }
 
-/// Changes hexadecimal text to bytes, in place. Returns the number of bytes, or 0 if the text is not valid.
+fn nibble(c: char) -> int {
+    if (c >= '0' && c <= '9') { return c - '0'; }
+    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
+    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
+    return -1;
+}
+
+/// Decode in place. A zero length fails the WKB reader.
 fn from_hex(text: char*) -> usize {
-    let len: usize = strspn(text, "0123456789abcdefABCDEF");
-    if (text[len] != (char)0 || len % 2 != 0) { return 0; }
-    let n = len / 2;
-    let out = (u8*)text;
-    for i in 0..n {
-        let pair: char[3] = [text[2 * i], text[2 * i + 1], (char)0];
-        out[i] = (u8)strtol(&pair[0], NULL, 16);
+    let n: usize = 0;
+    while (text[2*n] != (char)0) {
+        let hi = nibble(text[2*n]);
+        let lo = nibble(text[2*n+1]);
+        if (hi < 0 || lo < 0) { return 0; }
+        ((u8*)text)[n] = (u8)(16*hi+lo);
+        n += 1;
     }
     return n;
 }
 
-fn read_table(dir: const char*, name: const char*) -> Table {
+fn open_input(dir: const char*, name: const char*) -> FILE* {
     let path: char[4096];
-    snprintf(&path[0], 4096, "%s/%s", dir, name);
-    let f: FILE* = fopen(&path[0], "r");
-    if (f == NULL) { die(&path[0], "cannot open the file"); }
+    if (snprintf(&path[0],4096,"%s/%s",dir,name) >= 4096) { die(name,"path too long"); }
+    let f: FILE* = fopen(&path[0],"r");
+    if (f == NULL) { die(&path[0],"cannot open the file"); }
+    return f;
+}
+
+fn bad_row(zones: bool, line: usize) {
+    fprintf(stderr,"pip: %s, line %zu: ",zones ? "zones.csv" : "points.csv",line);
+    die("invalid input","check the header, ID, geometry and size limits");
+}
+
+// Bound the allocation before reading the first byte, including the header.
+fn read_batch(f: FILE*, zones: bool, line_no: usize*) -> Table {
     let t = Table { rows: NULL, n: 0 };
     let cap: usize = 0;
-    let line: char* = NULL;
-    let size: usize = 0;
-    getline(&line, &size, f);    // the header
-    while (getline(&line, &size, f) > 0) {
-        line[strcspn(line, "\r\n")] = (char)0;
+    let maxlen: usize = zones ? 33558528 : 4096;
+    let line = (char*)geom_grow(NULL,maxlen+1);
+    let total: usize = 0;
+    let limits = WkbLimits {
+        max_bytes: zones ? 16777216 : 21, max_elements: zones ? 65536 : 1,
+        max_rings: zones ? 65536 : 1, max_vertices: zones ? 1000000 : 1,
+        max_depth: zones ? 2 : 1
+    };
+    while (zones || t.n < POINT_BATCH) {
+        let n: usize = 0;
+        let c: int = getc_unlocked(f);
+        if (c == EOF) {
+            if (ferror(f) != 0) { die("CSV","read failed"); }
+            break;
+        }
+        *line_no += 1;
+        while (c != EOF && c != 10) {
+            if (n == maxlen || c == 0) { bad_row(zones,*line_no); }
+            line[n] = (char)c;
+            n += 1;
+            c = getc_unlocked(f);
+        }
+        if (n > 0 && line[n-1] == (char)13) { n -= 1; }
+        line[n] = (char)0;
+        if (*line_no == 1) {
+            if (strcmp(line,zones ? "id,name,wkb" : "id,label,wkb") != 0) { bad_row(zones,1); }
+            continue;
+        }
+        total += n;
+        if (zones && (total > 536870912 || t.n >= 1000000)) { bad_row(true,*line_no); }
         let row: char* = strdup(line);
+        if (row == NULL) { die("CSV","allocation failed"); }
         let a: char* = strchr(row, ',');
         let b: char* = strrchr(row, ',');
-        if (a == NULL || a == b) { die(row, "a row must have three columns"); }
+        if (a == NULL || a == b || a == row || a-row > 256 || strchr(row,(char)13) != NULL) { bad_row(zones,*line_no); }
         *a = (char)0;
         *b = (char)0;
-        let len = from_hex(b + 1);
-        let g = geom_from_wkb((u8*)(b + 1), len);
-        if (!geom_done(g)) { die(row, g.err); }
+        if (strchr(row,(char)34) != NULL || strlen(b+1) > 2*limits.max_bytes) { bad_row(zones,*line_no); }
+        let len = from_hex(b+1);
+        let g = geom_from_wkb_limited((u8*)(b+1),len,limits);
+        if (!geom_done(g) || !g.finite) { bad_row(zones,*line_no); }
+        let kind = g.elems[0].kind;
+        if (zones ? (kind != G_POLYGON && kind != G_MULTIPOLYGON) : (kind != G_POINT || g.npts != 1)) { bad_row(zones,*line_no); }
         if (t.n == cap) {
             cap = cap == 0 ? 1024 : 2 * cap;
-            t.rows = (Row*)geom_grow(t.rows, cap * sizeof(Row));
+            t.rows = (Row*)geom_grow(t.rows,cap*sizeof(Row));
         }
-        t.rows[t.n] = Row { id: row, name: a + 1, wkb: (u8*)(b + 1), len: len, g: g };
+        t.rows[t.n] = Row { id: row, name: a+1, wkb: (u8*)(b+1), len: len, g: g };
         t.n += 1;
     }
     free(line);
-    fclose(f);
     return t;
 }
 
@@ -101,11 +153,19 @@ fn find_zones(zones: Table, points: Table) -> Found* {
     for i in 0..zones.n { zs[i] = zones.rows[i].g; }
     for i in 0..points.n { ps[i] = points.rows[i].g; }
     // Intersects includes the boundary. Contains does not.
-    let r = rel_join(REL_INTERSECTS, zs, zones.n, ps, points.n, 8);
-    if (r.errors > 0) { die(zones.rows[r.bad.a].id, "the comparison failed"); }
-    let found = (Found*)calloc(points.n + 1, sizeof(Found));
-    for i in 0..r.n { add_zone(&found[r.pairs[i].b], r.pairs[i].a); }
-    pairs_free(r);
+    let found = (Found*)calloc(points.n+1,sizeof(Found));
+    if (found == NULL) { die("join","allocation failed"); }
+    // Bound output even when every point hits every zone.
+    let block = 4194304 / points.n;
+    let first: usize = 0;
+    while (first < zones.n) {
+        let count = zones.n-first < block ? zones.n-first : block;
+        let r = rel_join(REL_INTERSECTS,zs+first,count,ps,points.n,8);
+        if (r.errors > 0) { die(zones.rows[first+r.bad.a].id,"the comparison failed"); }
+        for i in 0..r.n { add_zone(&found[r.pairs[i].b],first+r.pairs[i].a); }
+        pairs_free(r);
+        first += count;
+    }
     dealloc<Geom*>(zs);
     dealloc<Geom*>(ps);
     return found;
@@ -133,6 +193,7 @@ fn check_point(item: void*, data: void*) {
 fn find_zones_geos(zones: Table, points: Table) -> Found* {
     let ctx = geos_init();
     let found = (Found*)calloc(points.n + 1, sizeof(Found));
+    if (found == NULL) { die("GEOS","allocation failed"); }
     let c = Check { ctx: ctx, points: alloc_n<GEOSGeometry*>(points.n + 1), zone: NULL, z: 0, found: found };
     let tree: GEOSSTRtree* = GEOSSTRtree_create_r(ctx, 10);
     for i in 0..points.n {
@@ -154,10 +215,30 @@ fn find_zones_geos(zones: Table, points: Table) -> Found* {
     return found;
 }
 
-fn write_result(path: const char*, zones: Table, points: Table, found: Found*) {
-    let f: FILE* = fopen(path, "w");
-    if (f == NULL) { die(path, "cannot write the file"); }
-    fprintf(f, "point,lon,lat,zones,zone,name\n");
+fn open_output(path: const char*, z: FILE*, p: FILE*, mode: int*) -> FILE* {
+    let st: struct stat;
+    let input: struct stat;
+    *mode = 384;
+    if (lstat(path,&st) == 0) {
+        if (!S_ISREG(st.st_mode)) { die(path,"result must be a regular file"); }
+        for k in 0..2 {
+            if (fstat(fileno(k == 0 ? z : p),&input) != 0 ||
+                (input.st_dev == st.st_dev && input.st_ino == st.st_ino)) { die(path,"result must differ from the inputs"); }
+        }
+        *mode = (int)st.st_mode & 511;
+    } else if (errno != ENOENT) { die(path,"cannot inspect result"); }
+    let tmp = (char*)geom_grow(NULL,strlen(path)+16);
+    sprintf(tmp,"%s.tmp.XXXXXX",path);
+    let fd: int = mkstemp(tmp);
+    if (fd < 0) { die(path,"cannot create temporary output"); }
+    pending_output = tmp;
+    let f: FILE* = fdopen(fd,"w");
+    if (f == NULL) { die(path,"cannot open temporary output"); }
+    fprintf(f,"point,lon,lat,zones,zone,name\n");
+    return f;
+}
+
+fn write_result(f: FILE*, zones: Table, points: Table, found: Found*) {
     for i in 0..points.n {
         let p = points.rows[i];
         let in_zone = found[i].count > 0;
@@ -165,7 +246,7 @@ fn write_result(path: const char*, zones: Table, points: Table, found: Found*) {
         fprintf(f, "%s,%.17g,%.17g,%zu,%s,%s\n", p.id, p.g.xs[0], p.g.ys[0], found[i].count,
             in_zone ? z.id : "", in_zone ? z.name : "");
     }
-    if (fclose(f) != 0) { die(path, "cannot write the file"); }
+    if (ferror(f) != 0) { die("result","write failed"); }
 }
 
 fn free_table(t: Table) {
@@ -177,45 +258,55 @@ fn free_table(t: Table) {
 }
 
 fn main(argc: int, argv: char**) -> int {
-    if (argc < 2) { die("usage", "pip <directory> [result.csv]"); }
-    let zones = read_table(argv[1], "zones.csv");
-    let points = read_table(argv[1], "points.csv");
-    if (zones.n == 0) { die("zones.csv", "no zones"); }
-    if (points.n == 0) { die("points.csv", "no points"); }
-    for i in 0..points.n {
-        let g = points.rows[i].g;
-        if (g.elems[0].kind != G_POINT || g.npts != 1) { die(points.rows[i].id, "not a point"); }
-    }
-    println(f"zones {zones.n}, points {points.n}");
-
-    let start = Time::now();
-    let found = find_zones(zones, points);
-    fprintf(stderr, "zenc-geo: %d ms\n", (int)(Time::now() - start));
-    let geos = find_zones_geos(zones, points);
-
-    let inside: usize = 0;
-    let many: usize = 0;
-    let geos_diff: usize = 0;
-    let label_diff: usize = 0;
-    for i in 0..points.n {
-        let a = found[i];
-        let b = geos[i];
-        if (a.count > 0) { inside += 1; }
-        if (a.count > 1) { many += 1; }
-        if (a.count != b.count || a.zone != b.zone || a.hash != b.hash) {
-            geos_diff += 1;
-            println(f"point {points.rows[i].id}: GEOS gives a different zone");
+    if (argc < 2 || argc > 3) { die("usage","pip <directory> [result.csv]"); }
+    let z = open_input(argv[1],"zones.csv");
+    let p = open_input(argv[1],"points.csv");
+    let zn: usize = 0; let pn: usize = 0;
+    let zones = read_batch(z,true,&zn);
+    if (zones.n == 0) { die("zones.csv","no zones"); }
+    let mode = 0;
+    let out: FILE* = argc == 3 ? open_output(argv[2],z,p,&mode) : NULL;
+    fclose(z);
+    let n: usize = 0;
+    let inside: usize = 0; let many: usize = 0;
+    let geos_diff: usize = 0; let label_diff: usize = 0;
+    let elapsed: u64 = 0;
+    while (true) {
+        let points = read_batch(p,false,&pn);
+        if (points.n == 0) { break; }
+        n += points.n;
+        let start = Time::now();
+        let found = find_zones(zones,points);
+        elapsed += (u64)(Time::now()-start);
+        let geos = find_zones_geos(zones,points);
+        for i in 0..points.n {
+            let a = found[i]; let b = geos[i];
+            if (a.count > 0) { inside += 1; }
+            if (a.count > 1) { many += 1; }
+            if (a.count != b.count || a.zone != b.zone || a.hash != b.hash) {
+                geos_diff += 1;
+                fprintf(stderr,"point %s: GEOS gives a different zone\n",points.rows[i].id);
+            }
+            let id: const char* = a.count > 0 ? zones.rows[a.zone].id : "";
+            if (strcmp(id,points.rows[i].name) != 0) { label_diff += 1; }
         }
-        let id: const char* = a.count > 0 ? zones.rows[a.zone].id : "";
-        if (strcmp(id, points.rows[i].name) != 0) { label_diff += 1; }
+        if (out != NULL) { write_result(out,zones,points,found); }
+        free(found); free(geos);
+        free_table(points);
     }
-    println(f"in a zone {inside}, outside {points.n - inside}, in more than one zone {many}");
+    fclose(p);
+    if (n == 0) { die("points.csv","no points"); }
+    fprintf(stderr,"zenc-geo: %zu ms\n",(usize)elapsed);
+    println(f"zones {zones.n}, points {n}");
+    println(f"in a zone {inside}, outside {n - inside}, in more than one zone {many}");
     println(f"different from GEOS {geos_diff}, different from the label {label_diff}");
-    if (argc > 2) { write_result(argv[2], zones, points, found); }
-
-    free(found);
-    free(geos);
     free_table(zones);
-    free_table(points);
-    return geos_diff > 0 ? 1 : 0;
+    if (geos_diff > 0) { die("result","GEOS disagrees"); }
+    if (out != NULL) {
+        if (fflush(out) != 0 || fchmod(fileno(out),mode) != 0 || fclose(out) != 0 ||
+            rename(pending_output,argv[2]) != 0) { die(argv[2],"cannot publish result"); }
+        free(pending_output);
+        pending_output = NULL;
+    }
+    return 0;
 }

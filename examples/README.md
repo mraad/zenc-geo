@@ -311,3 +311,27 @@ import "../zenc-geo/relate/relate.zc"
 
 - Make one scratch memory for each thread, and use it again for all calls.
 - One program can import `relate/`, `overlay.zc` and `buffer.zc`.
+
+### Stream a point file safely
+
+Run `target/pip data/pip target/checked.csv`. Omit the last argument for
+a comparison without a result file. Use the exact headers `id,name,wkb`
+and `id,label,wkb`. Each record occupies one line. The ID is unquoted,
+nonempty and at most 256 bytes. The middle field is copied as supplied.
+Input geometries must be finite. Zones are polygons or multipolygons.
+Points must contain one coordinate.
+
+The zone table stays in memory. It accepts up to one million rows and
+512 MiB of row text. Each zone has at most 16 MiB of binary WKB, 65,536
+elements, 65,536 rings, one million vertices and depth two. The zone
+line limit is 33,558,528 bytes. A point row has at most 4,096 bytes.
+Process up to 65,536 points per batch. Limit a join to 4,194,304 possible
+pairs by splitting the zones. Keep zone order across blocks.
+
+The result must be separate from both inputs. Hard links to inputs,
+symbolic links and special output files are refused. A temporary file
+in the destination directory replaces the result only after all batches
+agree with GEOS and the output closes successfully. A new file has mode
+0600. Replacement preserves the nine permission bits. An invalid row or
+failed comparison leaves an existing result unchanged. Label differences
+are reported separately. Atomic rename does not guarantee crash durability.
