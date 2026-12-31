@@ -1,0 +1,215 @@
+// Planar measurements. REL_TRUE writes the result, REL_FALSE means empty,
+// REL_ERROR means non-finite input. Polygon moments share a binary grid.
+import "relate.zc"
+
+fn measure_unit(g: Geom*) -> int {
+    let unit = 4096;
+    for i in 0..g.npts { unit = least_unit(unit, geom_pt(g, i)); }
+    return unit == 4096 ? 1075 : unit;
+}
+
+fn measure_int(v: u32) -> Big* {
+    let a = big_new();
+    a.n = v == 0 ? 0 : 1;
+    a.neg = false;
+    a.d[0] = v;
+    return a;
+}
+
+fn measure_add(a: Big*, b: Big*, minus: bool) {
+    let t = big_new();
+    big_sum(t, a, b, minus);
+    a.n = t.n;
+    a.neg = t.neg;
+    memcpy(&a.d[0], &t.d[0], (usize)t.n * 4);
+    g_work_used -= 1;
+}
+
+fn measure_bits(a: Big*) -> int {
+    return a.n == 0 ? 0 : a.n * 32 - __builtin_clz(a.d[a.n - 1]);
+}
+
+/// Unsigned copy multiplied by a power of two.
+fn measure_shift(a: Big*, bits: int) -> Big* {
+    let r = big_new();
+    let words = bits / 32;
+    let carry: u64 = 0;
+    r.neg = false;
+    for i in 0..words { r.d[i] = 0; }
+    for i in 0..a.n {
+        let v = ((u64)a.d[i] << (bits % 32)) | carry;
+        r.d[words + i] = (u32)v;
+        carry = v >> 32;
+    }
+    r.n = a.n + words;
+    if (carry > 0) { r.d[r.n] = (u32)carry; r.n += 1; }
+    big_trim(r);
+    return r;
+}
+
+/// Round a/b * 2^power once. After normalization the quotient needs at
+/// most 53 bits. Compare the doubled remainder for nearest, ties to even.
+fn measure_round(a: Big*, b: Big*, power: int) -> f64 {
+    if (a.n == 0) { return 0.0; }
+    let top = g_work_used;
+    let shift = measure_bits(a) - measure_bits(b);
+    let x = measure_shift(a, shift < 0 ? -shift : 0);
+    let y = measure_shift(b, shift > 0 ? shift : 0);
+    let exp2val = shift + power;
+    if (big_cmp_size(x, y) < 0) {
+        measure_add(x, x, false);
+        exp2val -= 1;
+    }
+    let step = exp2val < -1022 ? -1074 : exp2val - 52;
+    let q: u64 = 0;
+    let i = exp2val;
+    while (i >= step) {
+        q <<= 1;
+        if (big_cmp_size(x, y) >= 0) { measure_add(x, y, true); q += 1; }
+        measure_add(x, x, false);
+        i -= 1;
+    }
+    if (exp2val >= step - 1) {
+        let cmp = big_cmp_size(x, y);
+        if (cmp > 0 || (cmp == 0 && (q & 1) != 0)) { q += 1; }
+    }
+    g_work_used = top;
+    let v: f64 = ldexp((f64)q, step);
+    return a.neg == b.neg ? v : -v;
+}
+
+fn measure_zero() -> Ratio {
+    return Ratio { x: measure_int(0), y: measure_int(0), w: measure_int(0) };
+}
+
+fn measure_weight(total: Big*, a: f64, b: f64, w: Big*, unit: int) {
+    let top = g_work_used;
+    let x = big_new();
+    let y = big_new();
+    let sum = big_new();
+    big_set(x, a, unit); big_set(y, b, unit);
+    big_sum(sum, x, y, false);
+    big_mul(x, sum, w);
+    measure_add(total, x, false);
+    g_work_used = top;
+}
+
+/// At most three coordinate factors and 64 count bits (< 6400 bits).
+/// The deepest call uses fewer than 20 of the 32 thread-local slots.
+fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
+    let zero = Pt { x: 0.0, y: 0.0 };
+    for k in 0..g.nelems {
+        let e = g.elems[k];
+        if (e.kind != G_POLYGON) { continue; }
+        for r in e.ring0..e.ring0 + e.nrings {
+            let ring = g.rings[r];
+            let top = g_work_used;
+            let part = measure_zero();
+            let det = big_new();
+            for i in ring.first + 1..ring.first + ring.n {
+                let a = geom_pt(g, i - 1);
+                let b = geom_pt(g, i);
+                big_cross(det, zero, a, zero, b, unit);
+                measure_add(part.w, det, false);
+                if (center) {
+                    measure_weight(part.x, a.x, b.x, det, unit);
+                    measure_weight(part.y, a.y, b.y, det, unit);
+                }
+            }
+            let minus = part.w.neg != (r != e.ring0);
+            measure_add(total.w, part.w, minus);
+            if (center) {
+                measure_add(total.x, part.x, minus);
+                measure_add(total.y, part.y, minus);
+            }
+            g_work_used = top;
+        }
+    }
+}
+
+fn rel_area(g: Geom*, out: f64*) -> int {
+    if (!g.finite) { return REL_ERROR; }
+    let top = g_work_used;
+    let unit = measure_unit(g);
+    let sum = measure_zero();
+    measure_polygons(g, unit, false, sum);
+    *out = measure_round(sum.w, measure_int(1), 2 * (unit - 1075) - 1);
+    g_work_used = top;
+    return REL_TRUE;
+}
+
+fn measure_path(g: Geom*, all: bool, out: f64*) -> int {
+    if (!g.finite) { return REL_ERROR; }
+    let sum = dd(0.0);
+    for k in 0..g.nelems {
+        let e = g.elems[k];
+        if (!is_line(e.kind) && !(all && e.kind == G_POLYGON)) { continue; }
+        for r in e.ring0..e.ring0 + e.nrings {
+            let ring = g.rings[r];
+            for i in ring.first + 1..ring.first + ring.n {
+                let d: f64 = hypot(g.xs[i] - g.xs[i-1], g.ys[i] - g.ys[i-1]);
+                if (!isfinite(sum.hi + d)) { *out = INFINITY; return REL_TRUE; }
+                sum = dd_add(sum, dd(d));
+            }
+        }
+    }
+    *out = sum.hi + sum.lo;
+    return REL_TRUE;
+}
+
+fn rel_length(g: Geom*, out: f64*) -> int { return measure_path(g, false, out); }
+fn rel_perimeter(g: Geom*, out: f64*) -> int { return measure_path(g, true, out); }
+
+fn measure_lower(g: Geom*, unit: int, sum: Ratio) -> u32 {
+    let top = g_work_used;
+    let w = big_new();
+    let wu = unit > 53 ? unit - 52 : 1;
+    for r in 0..g.nrings {
+        let ring = g.rings[r];
+        for i in ring.first + 1..ring.first + ring.n {
+            let a = geom_pt(g, i - 1);
+            let b = geom_pt(g, i);
+            let d: f64 = hypot(a.x - b.x, a.y - b.y);
+            if (d == 0.0) { continue; }
+            if (isfinite(d)) { big_set(w, d, wu); }
+            else {
+                big_set(w, hypot(a.x/4.0 - b.x/4.0, a.y/4.0 - b.y/4.0), wu - 2);
+            }
+            measure_add(sum.w, w, false);
+            measure_weight(sum.x, a.x, b.x, w, unit);
+            measure_weight(sum.y, a.y, b.y, w, unit);
+        }
+    }
+    if (sum.w.n > 0) { g_work_used = top; return 2; }
+    let one = measure_int(1);
+    for r in 0..g.nrings {
+        if (g.rings[r].n == 0) { continue; }
+        let p = geom_pt(g, g.rings[r].first);
+        measure_add(sum.w, one, false);
+        big_set(w, p.x, unit); measure_add(sum.x, w, false);
+        big_set(w, p.y, unit); measure_add(sum.y, w, false);
+    }
+    g_work_used = top;
+    return 1;
+}
+
+fn rel_centroid(g: Geom*, out: Pt*) -> int {
+    if (!g.finite) { return REL_ERROR; }
+    if (g.npts == 0) { return REL_FALSE; }
+    let top = g_work_used;
+    let unit = measure_unit(g);
+    let sum = measure_zero();
+    measure_polygons(g, unit, true, sum);
+    let factor: u32 = 3;
+    if (sum.w.n == 0) {
+        g_work_used = top;
+        sum = measure_zero();
+        factor = measure_lower(g, unit, sum);
+    }
+    let den = big_new();
+    big_mul(den, sum.w, measure_int(factor));
+    out.x = measure_round(sum.x, den, unit - 1075);
+    out.y = measure_round(sum.y, den, unit - 1075);
+    g_work_used = top;
+    return REL_TRUE;
+}

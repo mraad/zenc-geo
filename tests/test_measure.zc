@@ -1,0 +1,39 @@
+import "../relate/measure.zc"
+import "parity/oracle.zc"
+
+fn measure_shape(text: const char*) -> Geom* {
+    let ctx = geos_init();
+    let a: GEOSGeometry* = geos_from_wkt(ctx, text);
+    let g = geom_from_geos(ctx, a);
+    geos_destroy(ctx, a); geos_finish(ctx);
+    return g;
+}
+
+test "shell minus hole and line precedence" {
+    let g = measure_shape("GEOMETRYCOLLECTION (POLYGON ((0 0,10 0,10 10,0 10,0 0),(4 4,6 4,6 6,4 6,4 4)),LINESTRING(1 1,4 5))");
+    let v = 0.0;
+    let p: Pt;
+    assert(rel_area(g, &v) == REL_TRUE && v == 96.0, "land");
+    assert(rel_length(g, &v) == REL_TRUE && v == 5.0, "line only");
+    assert(rel_perimeter(g, &v) == REL_TRUE && v == 53.0, "line and boundaries");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 5.0 && p.y == 5.0, "area wins");
+    geom_free(g);
+}
+
+test "translated square and fallback dimensions" {
+    let g = measure_shape("POLYGON ((1e12 1e12,1e12 1000000000001,1000000000001 1000000000001,1000000000001 1e12,1e12 1e12))");
+    let v = 0.0;
+    let p: Pt;
+    assert(rel_area(g, &v) == REL_TRUE && v == 1.0, "area");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 1000000000000.5 && p.y == p.x, "center");
+    geom_free(g);
+    g = measure_shape("LINESTRING (-2 0,0 0,4 0)");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 1.0, "weighted by length");
+    geom_free(g);
+    g = measure_shape("MULTIPOINT ((-1 1),(2 3))");
+    assert(rel_centroid(g, &p) == REL_TRUE && p.x == 0.5 && p.y == 2.0, "mean");
+    geom_free(g);
+    g = measure_shape("POLYGON EMPTY");
+    assert(rel_centroid(g, &p) == REL_FALSE && rel_area(g, &v) == REL_TRUE && v == 0.0, "empty");
+    geom_free(g);
+}

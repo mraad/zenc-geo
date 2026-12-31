@@ -322,3 +322,21 @@ Use `let bytes = geom_to_wkb(g, &n);` for little-endian 2D WKB or
 call `free(bytes)` after use. Each member may have its own byte order on input.
 The writer preserves member order and writes standalone rings as lines.
 No Z, M or SRID fields are accepted. Writing does no repair.
+
+### Planar measurements
+
+Pass a complete Geom and an output pointer. REL_TRUE writes the result.
+REL_ERROR means nonfinite input. Empty geometries have zero area, length
+and perimeter. An empty centroid returns REL_FALSE and leaves the point alone.
+
+For a 10 by 10 square with a centered 2 by 2 hole, `rel_area(g, &v)` gives
+96. `rel_length(g, &v)` counts only lines and standalone rings, so it gives
+0. `rel_perimeter(g, &v)` includes those lines and all polygon boundaries,
+so it gives 48. `rel_centroid(g, &p)` gives (5,5). Units are Cartesian XY.
+Members contribute independently. No union or repair takes place.
+
+The exact path puts binary64 coordinates on a shared integer grid. It sums
+signed determinants and first moments, then rounds once to nearest with ties
+to even. Holes subtract regardless of winding. Without area, the centroid
+uses segment midpoints weighted by length. Without length, it averages one
+point per nonempty ring. Lengths use hypot and compensated addition.
