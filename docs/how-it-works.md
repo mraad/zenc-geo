@@ -388,3 +388,8 @@ floating-point contraction.
 
 With only one query vertex, a direct scan checks each segment box once.
 It uses the same exact comparisons as the tree and skips the reverse scan.
+
+Construction also caps vertices at 1,073,741,823. Some generated loops
+use a signed 32-bit index over both ordinates. Set lower WKB budgets
+appropriate for the caller. The implementation still uses the existing
+allocator, which aborts if the host runs out of memory.

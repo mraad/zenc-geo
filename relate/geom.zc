@@ -182,6 +182,8 @@ fn is_tame(v: f64) -> bool {
 fn geom_xy(g: Geom*, x: f64, y: f64) {
     if (g.stopped) { return; }
     if (g.open < 0 || g.elems[g.open].nrings == 0) { geom_fail(g, "a coordinate outside a ring"); return; }
+    // Some generated loops use signed int for two ordinates per point.
+    if (g.npts >= 1073741823) { g.stopped = true; geom_fail(g, "too many coordinates"); return; }
     if (g.npts == g.cpts) {
         if (g.cpts >= SIZE_MAX / 16) { g.stopped = true; geom_fail(g, "geometry too large"); return; }
         g.cpts = g.cpts == 0 ? 16 : 2 * g.cpts;

@@ -41,6 +41,7 @@ fn wkb_u32(r: Wkb*, out: u32*) -> bool {
 
 fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
     if ((r.n - r.i) / 16 < (usize)n) { return false; }
+    if (n > 1073741823 - g.npts) { geom_fail(g, "too many coordinates"); return false; }
     if (r.limits.max_rings == 0 || n > r.limits.max_vertices) { geom_fail(g, "WKB limit exceeded"); return false; }
     r.limits.max_rings -= 1;
     r.limits.max_vertices -= n;
