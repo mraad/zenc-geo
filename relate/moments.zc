@@ -2,6 +2,7 @@
 // arithmetic settings of robust.zc. The integer path remains authoritative.
 import "robust.zc"
 import "geom.zc"
+import "std/simd.zc"
 
 struct MomentExpansion {
     terms: f64[4];
@@ -60,5 +61,121 @@ fn moment_area(g: Geom*, out: f64*) -> bool {
     let v = moment_sum(w.hi,w.lo);
     if (!moment_certified(v,bound)) { return false; }
     *out = fabs(v.hi) * 0.5;
+    return true;
+}
+
+struct MomentPair {
+    hi: f64x2;
+    lo: f64x2;
+}
+
+fn moment_pair(a: f64x2, b: f64x2) -> MomentPair {
+    let s = a + b;
+    let v = s - a;
+    return MomentPair { hi: s, lo: (a - (s - v)) + (b - v) };
+}
+
+fn moment_split(a: f64x2, b: f64x2) -> MomentPair {
+    let split = f64x2 { v: 134217729.0 };
+    let c = a * split; let d = b * split;
+    let h = c - (c - a); let k = d - (d - b);
+    let p = a * b;
+    return MomentPair { hi: p, lo: (((h*k - p) + h*(b-k)) + (a-h)*k) + (a-h)*(b-k) };
+}
+
+fn moment_accumulate(s: MomentPair*, v: MomentPair) {
+    let pair = moment_pair(s.hi,v.hi);
+    s.hi = pair.hi;
+    s.lo = s.lo + (pair.lo + v.lo);
+}
+
+fn moment_weight(a: MomentPair, b: MomentPair) -> MomentPair {
+    let p = moment_split(a.hi,b.hi);
+    p.lo = p.lo + (a.lo*b.hi + a.hi*b.lo);
+    return p;
+}
+
+fn moment_fold(s: MomentPair) -> DD {
+    let v = moment_sum(s.hi[0],s.hi[1]);
+    v.lo += s.lo[0] + s.lo[1];
+    return v;
+}
+
+fn moment_axis(num: DD, w: DD, origin: f64, span: f64, bound: f64, out: f64*) -> bool {
+    let delta = dd_div(moment_sum(num.hi,num.lo),dd_mul(dd(3.0),w));
+    let q = dd_add(dd(origin),delta).hi;
+    let shift = origin - q;
+    if (!is_tame(q) || !is_exact_diff(origin,q,shift)) { return false; }
+    // Verify the proposed global value by summing N + 3*(origin-q)*W exactly.
+    let r: MomentExpansion;
+    r.terms[0] = num.hi; r.terms[1] = num.lo; r.terms[2] = 0.0; r.terms[3] = 0.0;
+    for k in 0..3 {
+        if (!moment_product(&r,shift,w.hi) || !moment_product(&r,shift,w.lo)) { return false; }
+    }
+    let lead = moment_sum(r.terms[0],r.terms[1]);
+    let residual = fabs(lead.hi) + fabs(lead.lo) + fabs(r.terms[2]) + fabs(r.terms[3]);
+    let error = (residual + bound * (span + 3.0*fabs(shift))) / (2.99*fabs(w.hi));
+    if (!moment_certified(dd(q),error)) { return false; }
+    *out = q;
+    return true;
+}
+
+fn moment_center(g: Geom*, quick: bool, out: Pt*) -> bool {
+    if (!moment_eligible(g)) { return false; }
+    let box = g.rings[0].box;
+    let ox = moment_origin(g.xs[0],box.x0,box.x1);
+    let oy = moment_origin(g.ys[0],box.y0,box.y1);
+    let dx = ox == 0.0 ? fmax(fabs(box.x0),fabs(box.x1)) : box.x1 - box.x0;
+    let dy = oy == 0.0 ? fmax(fabs(box.y0),fabs(box.y1)) : box.y1 - box.y0;
+    if (quick) {
+        if (g.npts < 16 || ox == 0.0 || oy == 0.0 || 32.0*dx > fabs(ox) || 32.0*dy > fabs(oy)) { return false; }
+        ox = box.x0 + 0.5*dx;
+        oy = box.y0 + 0.5*dy;
+    }
+    let n = (f64)g.npts;
+    let bound = 2e-30 * n * n * n * dx * dy;
+    let zero = f64x2 { v: 0.0 };
+    let bx = f64x2 { v: ox }; let by = f64x2 { v: oy };
+    let sw = MomentPair { hi: zero, lo: zero };
+    let sx = sw; let sy = sw;
+    let magnitude = 0.0;
+    for k in 0..g.npts / 2 {
+        let j = 2*k;
+        let x: f64x2; let y: f64x2; let u: f64x2; let v: f64x2;
+        memcpy(&x,g.xs+j,16); memcpy(&y,g.ys+j,16);
+        if (j+2 == g.npts) {
+            u = f64x2 { v: g.xs[j+1] }; v = f64x2 { v: g.ys[j+1] };
+        } else {
+            memcpy(&u,g.xs+j+1,16); memcpy(&v,g.ys+j+1,16);
+        }
+        x = x - bx; y = y - by; u = u - bx; v = v - by;
+        if (quick) {
+            let l = x*(v-y); let r = y*(u-x);
+            let det = l-r;
+            magnitude += fabs(l[0])+fabs(l[1])+fabs(r[0])+fabs(r[1]);
+            moment_accumulate(&sw,MomentPair { hi: det, lo: zero });
+            moment_accumulate(&sx,MomentPair { hi: (x+u)*det, lo: zero });
+            moment_accumulate(&sy,MomentPair { hi: (y+v)*det, lo: zero });
+        } else {
+            let left = moment_split(x,v); let right = moment_split(y,u);
+            let cross = moment_pair(left.hi,zero-right.hi);
+            cross.lo = cross.lo + (left.lo-right.lo);
+            moment_accumulate(&sw,cross);
+            moment_accumulate(&sx,moment_weight(moment_pair(x,u),cross));
+            moment_accumulate(&sy,moment_weight(moment_pair(y,v),cross));
+        }
+    }
+    if (quick) {
+        bound += 2.6e-16*magnitude;
+        dx = 4.0*fmax(ox-box.x0,box.x1-ox);
+        dy = 4.0*fmax(oy-box.y0,box.y1-oy);
+    }
+    let weight = moment_fold(sw);
+    let w = moment_sum(weight.hi,weight.lo);
+    let p: Pt;
+    if (!(fabs(w.hi) > 1024.0*bound) ||
+        !moment_axis(moment_fold(sx),w,ox,dx,bound,&p.x) ||
+        !moment_axis(moment_fold(sy),w,oy,dy,bound,&p.y)) { return false; }
+    *out = p;
     return true;
 }

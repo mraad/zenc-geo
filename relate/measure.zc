@@ -108,10 +108,31 @@ fn measure_expand(dst: Big*, s: MomentExpansion*, degree: int) {
 
 fn measure_ring(g: Geom*, ring: Ring, part: Ratio, center: bool) -> bool {
     if (ring.n == 0) { return true; }
-    if (center) { return false; }
+
     let w: MomentExpansion;
     memset(&w,0,sizeof(MomentExpansion));
     let end = ring.first + ring.n;
+    if (center) {
+        let sx: MomentExpansion; let sy: MomentExpansion;
+        memset(&sx,0,sizeof(MomentExpansion)); memset(&sy,0,sizeof(MomentExpansion));
+        for i in ring.first+1..end {
+            let a = geom_pt(g,i-1); let b = geom_pt(g,i);
+            let l = dd_mul(dd(a.x),dd(b.y)); let r = dd_mul(dd(-a.y),dd(b.x));
+            let high = moment_sum(l.hi,r.hi); let low = moment_sum(l.lo,r.lo);
+            let x = moment_sum(a.x,b.x); let y = moment_sum(a.y,b.y);
+            let terms: f64[4] = [high.hi,low.hi,high.lo,low.lo];
+            for j in 0..4 {
+                let v = terms[j];
+                if (v == 0.0) { continue; }
+                if (!moment_add(&w,v) || !moment_product(&sx,x.hi,v) || !moment_product(&sy,y.hi,v)
+                    || (x.lo != 0.0 && !moment_product(&sx,x.lo,v))
+                    || (y.lo != 0.0 && !moment_product(&sy,y.lo,v))) { return false; }
+            }
+        }
+        measure_expand(part.w,&w,2);
+        measure_expand(part.x,&sx,3); measure_expand(part.y,&sy,3);
+        return true;
+    }
     let prev = g.ys[end-2];
     for i in ring.first..end-1 {
         let d = moment_sum(g.ys[i+1],-prev);
@@ -136,16 +157,16 @@ fn measure_polygons(g: Geom*, unit: int, center: bool, total: Ratio) {
             let det = big_new();
             let expanded = unit == 819 && g.tame && measure_ring(g,ring,part,center);
             if (!expanded) {
-            for i in ring.first + 1..ring.first + ring.n {
-                let a = geom_pt(g, i - 1);
-                let b = geom_pt(g, i);
-                big_cross(det, zero, a, zero, b, unit);
-                measure_add(part.w, det, false);
-                if (center) {
-                    measure_weight(part.x, a.x, b.x, det, unit);
-                    measure_weight(part.y, a.y, b.y, det, unit);
+                for i in ring.first + 1..ring.first + ring.n {
+                    let a = geom_pt(g, i - 1);
+                    let b = geom_pt(g, i);
+                    big_cross(det, zero, a, zero, b, unit);
+                    measure_add(part.w, det, false);
+                    if (center) {
+                        measure_weight(part.x, a.x, b.x, det, unit);
+                        measure_weight(part.y, a.y, b.y, det, unit);
+                    }
                 }
-            }
             }
             let minus = part.w.neg != (r != e.ring0);
             measure_add(total.w, part.w, minus);
@@ -228,14 +249,16 @@ fn measure_lower(g: Geom*, unit: int, sum: Ratio) -> u32 {
 fn rel_centroid(g: Geom*, out: Pt*) -> int {
     if (!g.finite) { return REL_ERROR; }
     if (g.npts == 0) { return REL_FALSE; }
+    if (moment_center(g,true,out) || moment_center(g,false,out)) { return REL_TRUE; }
     let top = g_work_used;
-    let unit = measure_unit(g);
+    let unit = g.tame ? 819 : measure_unit(g);
     let sum = measure_zero();
     measure_polygons(g, unit, true, sum);
     let factor: u32 = 3;
     if (sum.w.n == 0) {
         g_work_used = top;
         sum = measure_zero();
+        unit = measure_unit(g);
         factor = measure_lower(g, unit, sum);
     }
     let den = big_new();

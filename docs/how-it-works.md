@@ -373,3 +373,15 @@ split products give a corrected sum. Accept only if the correction plus
 2e-30 n³ times the box area fits inside the nearer rounding boundary.
 Otherwise accumulate four terms per ring. Any lost bit restarts that ring
 with integers. The grid uses 256 fractional bits per factor on moderate input.
+
+Centroid uses two lanes for consecutive edges. A repeated final endpoint
+fills an unused lane. For compact shells with at least 16 vertices, first
+try ordinary products about the box center. Retry with split products on
+each eligible translated axis. Both coordinates must pass a residual check.
+The check bounds the error in N + 3(origin - q)W, where W is twice the
+signed area, N is the local first moment sum, and q is the proposed
+coordinate. Require |W| above 1024 times the error bound. Divide the
+residual bound by 2.99 |W| and compare with half the smaller adjacent gap.
+Use the expansion and integer paths for any uncertain result. Both
+estimates stop at 16384 stored coordinates. Do not enable fast math or
+floating-point contraction.

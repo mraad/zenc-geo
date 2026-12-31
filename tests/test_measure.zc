@@ -100,3 +100,20 @@ test "certified area and exact cancellation" {
     assert(rel_area(g,&v) == REL_TRUE && v == ldexp(1.0,-53), "subtract on shared grid");
     geom_free(g);
 }
+
+test "paired centroid and fallback agree with pure integers" {
+    for n in 3..70 {
+        let g = geom_new();
+        geom_begin(g,G_POLYGON); geom_ring(g);
+        for i in 0..n {
+            let t = 6.283185307179586 * (f64)i / (f64)n;
+            geom_xy(g, 500000.0 + 34.0*cos(t), 4200000.0 + 21.0*sin(t));
+        }
+        geom_xy(g,g.xs[0],g.ys[0]); geom_end(g);
+        let p: Pt; let q: Pt; let v = 0.0; let w = 0.0;
+        assert(rel_centroid(g,&p) == REL_TRUE && rel_area(g,&v) == REL_TRUE, "optimized");
+        g.tame = false;
+        assert(rel_centroid(g,&q) == REL_TRUE && rel_area(g,&w) == REL_TRUE && v == w && pt_eq(p,q), "integer reference");
+        geom_free(g);
+    }
+}
