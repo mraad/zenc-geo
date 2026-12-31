@@ -394,3 +394,31 @@ test "many lines touching at one point keep linear section storage" {
     }
     rel_scratch_free(s); geom_free(a); geom_free(b);
 }
+
+test "prepared point walk respects holes, boundary and later members" {
+    let a = geom_new();
+    geom_begin(a,G_MULTIPOLYGON);
+    geom_begin(a,G_POLYGON);
+    for j in 0..2 {
+        let lo = (f64)j*2.0; let hi = 10.0-lo;
+        geom_ring(a); geom_xy(a,lo,lo); geom_xy(a,lo,hi);
+        geom_xy(a,hi,hi); geom_xy(a,hi,lo); geom_xy(a,lo,lo);
+    }
+    geom_end(a);
+    add_square(a,4.0,4.0,2.0);
+    geom_end(a);
+    let prep = rel_prepare(a); let s = rel_scratch();
+    let ops: int[5] = [REL_CONTAINS,REL_INTERSECTS,REL_COVERS,REL_TOUCHES,REL_DISJOINT];
+    for i in 0..25 {
+        for j in 0..25 {
+            let xy: f64[2] = [0.5*(f64)i-1.0,0.5*(f64)j-1.0];
+            let b = shape(G_POINT,1,&xy[0]);
+            for k in 0..5 {
+                let want = rel_op(ops[k],a,b,NULL,s);
+                assert(want != REL_ERROR && rel_prepared_op(ops[k],prep,b,NULL,s)==want, "same answer");
+            }
+            geom_free(b);
+        }
+    }
+    rel_prepared_free(prep); rel_scratch_free(s); geom_free(a);
+}

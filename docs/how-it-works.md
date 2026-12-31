@@ -430,3 +430,10 @@ and positive zero alike. With 128 lines from each side at one endpoint,
 the regression test stores 256 sections. Testing the pairs can still take
 quadratic time. Validation also collapses repeated ring contacts on moderate
 inputs. Extreme validation keeps contact pairs to preserve error ordering.
+
+A prepared polygon or multipolygon answers intersects, disjoint, contains,
+covers and touches for one point in a single pass through the slab at its
+height. Process each shell before its holes. Skip rings whose boxes miss
+the point. A point on a hole edge is covered and touches the polygon.
+A point inside the hole can still be inside a later member. This path
+does not allocate marks or write to the shared prepared geometry.

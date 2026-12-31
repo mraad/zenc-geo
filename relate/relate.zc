@@ -673,11 +673,40 @@ fn edges_on_edges(s: Scratch*, in_order: bool) {
     if (s.p.known < 0) { nodes_to_cells(s, false); }
 }
 
+// A single polygonal element has no collection union to resolve. Edges
+// in a slab are grouped by polygon and ring, with the shell first.
+fn prepared_location(s: Side*, q: Pt) -> int {
+    let e = s.rays;
+    let slabs = &e.slabs;
+    if (slabs.n == 0 || !box_has(s.g.elems[0].box,q.x,q.y)) { return LOC_EXTERIOR; }
+    let k = slab_of(slabs,q.y);
+    let i = slabs.start[k];
+    let end = slabs.start[k+1];
+    let inside = -1;
+    while (i < end) {
+        let path = slabs.items[i].str;
+        let r = &e.strs[path];
+        if (inside >= 0 && r.id != inside) { return LOC_INTERIOR; }
+        let relevant = (r.ring == 0 || inside == r.id) && box_has(s.g.rings[r.src].box,q.x,q.y);
+        let odd = 0;
+        while (i < end && slabs.items[i].str == path) {
+            let edge = slabs.items[i];
+            i += 1;
+            if (!relevant) { continue; }
+            let hit = ray_step_finite(q,e.pts[edge.a],e.pts[edge.b]);
+            if (hit < 0) { return LOC_BOUNDARY; }
+            odd = odd ^ hit;
+        }
+        if (odd != 0) { inside = r.ring == 0 ? r.id : -1; }
+    }
+    return inside >= 0 ? LOC_INTERIOR : LOC_EXTERIOR;
+}
+
 /// One point against a prepared polygon or multipolygon. -1 if the operation needs more.
 fn point_in_prepared(s: Scratch*, q: Pt) -> int {
     let op = s.p.op;
     if (op != REL_INTERSECTS && op != REL_DISJOINT && op != REL_CONTAINS && op != REL_COVERS && op != REL_TOUCHES) { return -1; }
-    let loc = locate_on_polygons(s.a, q, -1);
+    let loc = prepared_location(s.a,q);
     if (op == REL_CONTAINS) { return loc == LOC_INTERIOR ? REL_TRUE : REL_FALSE; }
     if (op == REL_TOUCHES) { return loc == LOC_BOUNDARY ? REL_TRUE : REL_FALSE; }
     return (loc == LOC_EXTERIOR) == (op == REL_DISJOINT) ? REL_TRUE : REL_FALSE;
