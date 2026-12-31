@@ -67,7 +67,7 @@ struct Edges {
 /// start[k] to start[k + 1].
 struct Slabs {
     items: RayEdge*;
-    start: u32*;
+    start: usize*;
     n: usize;
     y0: f64;
     scale: f64;
@@ -338,7 +338,7 @@ fn edges_slabs(e: Edges*) {
     t.n = sum > 0.0 ? (usize)min_of((f64)n, 1.0 + 7.0 * (f64)n * ((hi - lo) / sum)) : 1;
     t.y0 = lo;
     t.scale = hi > lo ? (f64)t.n / (hi - lo) : 0.0;
-    t.start = (u32*)calloc(t.n + 2, sizeof(u32));
+    t.start = (usize*)calloc(t.n + 2, sizeof(usize));
     if (t.start == NULL) { abort(); }
     // Count the items of each slab, then put them in their place.
     for pass in 0..2 {

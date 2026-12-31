@@ -205,8 +205,10 @@ fn is_union(s: Side*) -> bool {
 
 /// Prepares `other` for the many points that union_vertices and lone_crossing locate in it. For a few points it takes longer.
 fn side_rays(s: Scratch*, me: Side*, other: Side*, e: Edges*) {
-    if (!is_union(me) || !other.has_a || other.rays != NULL || !pred_self_noding(&s.p)) { return; }
-    if (me.g.npts < 200 || other.g.npts < 64 || !other.g.tame || !box_meets(me.g.elems[0].box, other.g.elems[0].box)) { return; }
+    if (!other.has_a || other.rays != NULL || !other.g.tame) { return; }
+    let multipart = me.finite && me.g.nelems >= 64 && other.g.nelems >= 64;
+    let many = is_union(me) && pred_self_noding(&s.p) && me.g.npts >= 200 && other.g.npts >= 64;
+    if (!(multipart || many) || !box_meets(me.g.elems[0].box, other.g.elems[0].box)) { return; }
     let inf: f64 = (f64)INFINITY;
     edges_add(e, other, 0, Rect { x0: -inf, y0: -inf, x1: inf, y1: inf });
     edges_slabs(e);

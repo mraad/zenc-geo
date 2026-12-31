@@ -337,10 +337,40 @@ fn spot_near(q: Spot*, b: Rect) -> bool {
     return !(q.p.x + q.e.x < b.x0 || q.p.x - q.e.x > b.x1 || q.p.y + q.e.y < b.y0 || q.p.y - q.e.y > b.y1);
 }
 
+// Slabs store edges in source order. Only shells with a ray hit can
+// contribute. The first matching member of each multipolygon wins.
+fn marked_location(s: Side*, q: Spot*, own: int) -> int {
+    let t = s.tmp;
+    let on_edge = own >= 0 ? 1 : 0;
+    let matched = -1;
+    let k: usize = 0;
+    while (k < t.nrings) {
+        let shell = &s.rays.strs[t.rings[k]];
+        k += 1;
+        if (shell.ring != 0 || shell.poly == own || shell.poly == matched) { continue; }
+        let m = t.marks[shell.src];
+        let loc = (m & MARK_ON) != 0 ? LOC_BOUNDARY : ((m & MARK_ODD) != 0 ? LOC_INTERIOR : LOC_EXTERIOR);
+        while (loc == LOC_INTERIOR && k < t.nrings) {
+            let hole = &s.rays.strs[t.rings[k]];
+            if (hole.id != shell.id) { break; }
+            k += 1;
+            let h = t.marks[hole.src];
+            if ((h & MARK_ON) != 0) { loc = LOC_BOUNDARY; }
+            else if ((h & MARK_ODD) != 0) { loc = LOC_EXTERIOR; }
+        }
+        if (loc == LOC_INTERIOR) { on_edge = -1; break; }
+        if (loc == LOC_BOUNDARY) { on_edge += 1; matched = shell.poly; }
+    }
+    clear_marks(s);
+    if (on_edge < 0) { return LOC_INTERIOR; }
+    if (on_edge == 0) { return LOC_EXTERIOR; }
+    return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s,q);
+}
+
 /// locate_on_polygons for a crossing.
 fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
     let on_edge = 0;
-    let marks: u8* = s.rays != NULL ? cast_ray(s, q) : NULL;
+    if (s.rays != NULL && cast_ray(s,q) != NULL) { return marked_location(s,q,own); }
     for i in 0..s.g.nelems {
         let top = &s.g.elems[i];
         if (top.empty || !is_polygonal(s.g, i)) { continue; }
@@ -353,9 +383,7 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
             for r in e.ring0..e.ring0 + e.nrings {
                 let ring = s.g.rings[r];
                 let odd = 0;
-                if (marks != NULL) {
-                    odd = (marks[r] & MARK_ON) != 0 ? -1 : (int)(marks[r] & MARK_ODD);
-                } else if (spot_near(q, ring.box)) {
+                if (spot_near(q, ring.box)) {
                     for j in ring.first + 1..ring.first + ring.n {
                         let c = spot_ray(q, geom_pt(s.g, j - 1), geom_pt(s.g, j));
                         if (c < 0) { odd = -1; break; }
@@ -369,7 +397,6 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
         if (at == LOC_INTERIOR) { on_edge = -1; break; }
         if (at == LOC_BOUNDARY) { on_edge += 1; }
     }
-    if (marks != NULL) { clear_marks(s); }
     if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
     return on_edge == 1 ? LOC_BOUNDARY : locate_on_shared_edges(s, q);
@@ -379,16 +406,17 @@ fn locate_crossing(s: Side*, q: Spot*, own: int) -> int {
 /// q, or -1.
 fn locate_on_polygons(s: Side*, q: Pt, own: int) -> int {
     let on_edge = 0;
-    let marks: u8* = NULL;
     let at = spot_of(q);
-    if (s.rays != NULL && box_has(s.g.elems[0].box, q.x, q.y)) { marks = cast_ray(s, &at); }
+    if (s.rays != NULL) {
+        if (own < 0 && !box_has(s.g.elems[0].box,q.x,q.y)) { return LOC_EXTERIOR; }
+        if (cast_ray(s,&at) != NULL) { return marked_location(s,&at,own); }
+    }
     for i in 0..s.g.nelems {
         if (s.g.elems[i].empty || !is_polygonal(s.g, i)) { continue; }
-        let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q, marks);
+        let loc = i == own ? LOC_BOUNDARY : locate_in_polygonal(s.g, i, q, NULL);
         if (loc == LOC_INTERIOR) { on_edge = -1; break; }
         if (loc == LOC_BOUNDARY) { on_edge += 1; }
     }
-    if (marks != NULL) { clear_marks(s); }
     if (on_edge < 0) { return LOC_INTERIOR; }
     if (on_edge == 0) { return LOC_EXTERIOR; }
     if (on_edge == 1) { return LOC_BOUNDARY; }

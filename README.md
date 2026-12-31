@@ -140,6 +140,7 @@ To run the tests and the benchmarks, install GEOS or use the Docker image. [`doc
 
 ## Version
 
+Version **0.4.2** indexes multipart comparisons by height and visits only rings hit by the ray.
 Version **0.4.1** speeds up distance and nearest points for single points.
 Version **0.4.0** added general measurements, proximity, convex hulls, bounded WKB,
 serialization and validation diagnostics. The [park example](examples/park.zc)

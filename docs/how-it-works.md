@@ -409,3 +409,14 @@ For two sets of vertices, visit the child with the smallest maximum axis
 gap first. This can tighten the search radius before the other children.
 Recheck each remaining child against the new bound. Equal ranks and
 infinite gaps only change the visit order.
+
+### Many parts
+
+The edge tree already sorts chains and repair has its own ring tree. When
+both geometries have at least 64 elements, a finite comparison can also
+index the moderate polygon edges by height. This includes intersects.
+The slab edges are in geometry order. Only rings marked by the ray
+can contribute, so location no longer visits every element after the
+index lookup. A hole subtracts from its own shell. A multipolygon keeps
+the first member that covers the query. Separate polygons in a collection
+still use the shared-edge rule. Uncertain crossings use the full scan.

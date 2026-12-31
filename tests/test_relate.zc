@@ -360,3 +360,19 @@ test "a line can leave a concave polygon between interior samples" {
     assert(rel_crosses(a,b,s) == REL_TRUE && rel_crosses(b,a,s) == REL_TRUE, "exterior interval x=2 to 3");
     geom_free(a); geom_free(b); rel_scratch_free(s);
 }
+
+test "shuffled multipart shells and sparse ray marks" {
+    let a = geom_new(); let b = geom_new();
+    geom_begin(a,G_MULTIPOLYGON); geom_begin(b,G_MULTIPOINT);
+    for i in 0..257 {
+        let y = (f64)((i*71)%257)*4.0;
+        add_square(a,0.0,y,2.0);
+        geom_begin(b,G_POINT); geom_ring(b); geom_xy(b,1.0,(f64)i*4.0+1.0); geom_end(b);
+    }
+    geom_end(a); geom_end(b);
+    let s = rel_scratch();
+    assert(rel_contains(a,b,s)==REL_TRUE && rel_intersects(b,a,s)==REL_TRUE, "shuffled parts");
+    let prep = rel_prepare(a);
+    assert(rel_prepared_op(REL_CONTAINS,prep,b,NULL,s)==REL_TRUE, "prepared and ordinary agree");
+    rel_prepared_free(prep); rel_scratch_free(s); geom_free(a); geom_free(b);
+}
