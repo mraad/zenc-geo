@@ -140,3 +140,17 @@ test "an interior projection beats every endpoint and near ties stay exact" {
     assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && q.x == 0.0 && q.y == 1.0, "shorter than rounded tie");
     geom_free(a); geom_free(b); rel_scratch_free(s);
 }
+
+test "nearest tree branch can be last and several boxes can tie" {
+    let a = geom_new(); geom_begin(a,G_MULTIPOINT);
+    for i in 0..211 {
+        geom_begin(a,G_POINT); geom_ring(a);
+        geom_xy(a,(f64)((i*83)%211),0.0); geom_end(a);
+    }
+    geom_end(a);
+    let b = measure_shape("LINESTRING(210 2,211 4)");
+    let s = rel_scratch(); let p: Pt; let q: Pt;
+    assert(rel_nearest_points(a,b,&p,&q,s)==REL_TRUE && p.x==210.0 && q.y==2.0, "packed tree");
+    assert(rel_dwithin(b,a,2.0,s)==REL_TRUE && rel_dwithin(b,a,1.999,s)==REL_FALSE, "tree threshold");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}

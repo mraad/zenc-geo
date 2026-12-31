@@ -404,3 +404,8 @@ subtraction twice. A factor of 1 + 4e-15 covers both bounds. Only a box
 strictly beyond the padded limit can be skipped. Exact fractions decide
 the survivors, including tied projections. Extreme coordinates and radius
 queries bypass this filter.
+
+For two sets of vertices, visit the child with the smallest maximum axis
+gap first. This can tighten the search radius before the other children.
+Recheck each remaining child against the new bound. Equal ranks and
+infinite gaps only change the visit order.

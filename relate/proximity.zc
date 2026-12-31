@@ -94,6 +94,12 @@ fn gap_outside(p: Pt, b: Rect, bound: f64) -> bool {
     return b.x0 - p.x > bound || p.x - b.x1 > bound || b.y0 - p.y > bound || p.y - b.y1 > bound;
 }
 
+// Order children by the larger axis gap. Ties and overflow only
+// affect the visit order. Each child checks the current bound itself.
+fn gap_order(p: Pt, b: Rect) -> f64 {
+    return max_of(0.0,max_of(max_of(b.x0-p.x,p.x-b.x1),max_of(b.y0-p.y,p.y-b.y1)));
+}
+
 fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
     if (s.found) { return; }
     let node = t.nodes[k];
@@ -103,7 +109,18 @@ fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
         let i = node.first / 2;
         gap_consider(s, p, geom_pt(g, i), geom_pt(g, i + node.first % 2), rev);
     } else {
-        for j in node.first..node.end { gap_search(s, p, g, t, j, rev); }
+        let first = node.first;
+        let near = gap_order(p,t.nodes[first].box);
+        for j in node.first+1..node.end {
+            if (near == 0.0) { break; }
+            let d = gap_order(p,t.nodes[j].box);
+            if (d < near) { first = j; near = d; }
+        }
+        gap_search(s,p,g,t,first,rev);
+        for j in node.first..node.end {
+            if (s.found) { break; }
+            if (j != first) { gap_search(s,p,g,t,j,rev); }
+        }
     }
 }
 
