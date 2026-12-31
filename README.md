@@ -47,7 +47,8 @@ Zen C is a systems programming language. Its compiler, `zc`, writes C code and t
 | Compare many pairs on threads | `relate/batch.zc` | All 2D types |
 | Find the pairs of two lists that meet, on threads | `relate/pairs.zc` | All 2D types |
 | Check the range of the coordinates, or the OGC rules | `relate/valid.zc` | All 2D types |
-| Make a valid geometry from an invalid one. No other module does this | `relate/repair.zc` | All 2D types |
+| [Apply a geometry ingestion policy](docs/how-it-works.md#geometry-ingestion) | `relate/ingest.zc` | Strict, repair, audit or quarantine |
+| Make a valid geometry from an invalid one | `relate/repair.zc` | All 2D types |
 | Call all other GEOS functions | `geos.zc` | All GEOS types |
 
 ## Results

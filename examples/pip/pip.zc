@@ -9,7 +9,7 @@
 import "std/io.zc"
 import "std/time.zc"
 import "../../relate/pairs.zc"
-import "../../relate/wkb.zc"
+import "../../relate/ingest.zc"
 import "../../geos.zc"
 
 include <stdio.h>
@@ -37,7 +37,7 @@ struct Table {
 }
 
 /// The zones of one point.
-struct Found {
+struct PipMatch {
     zone: usize;     // the first zone
     count: usize;    // more than 1 if the point is on a common edge, or if zones overlap
     hash: u64;       // of all the zones in order, to compare them with those of GEOS
@@ -125,8 +125,12 @@ fn read_batch(f: FILE*, zones: bool, line_no: usize*) -> Table {
         *b = (char)0;
         if (strchr(row,(char)34) != NULL || strlen(b+1) > 2*limits.max_bytes) { bad_row(zones,*line_no); }
         let len = from_hex(b+1);
-        let g = geom_from_wkb_limited((u8*)(b+1),len,limits);
-        if (!geom_done(g) || !g.finite) { bad_row(zones,*line_no); }
+        let report: IngestReport;
+        let g = ingest_wkb((u8*)(b+1),len,ingest_strict(limits),&report);
+        if (g == NULL) {
+            fprintf(stderr,"pip: %s, line %zu: ",zones ? "zones.csv" : "points.csv",*line_no);
+            die("invalid geometry",report.error);
+        }
         let kind = g.elems[0].kind;
         if (zones ? (kind != G_POLYGON && kind != G_MULTIPOLYGON) : (kind != G_POINT || g.npts != 1)) { bad_row(zones,*line_no); }
         if (t.n == cap) {
@@ -140,20 +144,20 @@ fn read_batch(f: FILE*, zones: bool, line_no: usize*) -> Table {
     return t;
 }
 
-fn add_zone(f: Found*, zone: usize) {
+fn add_zone(f: PipMatch*, zone: usize) {
     if (f.count == 0) { f.zone = zone; }
     f.count += 1;
     f.hash = f.hash * 1000003 + (u64)zone + 1;
 }
 
 /// The zones of all points, with zenc-geo.
-fn find_zones(zones: Table, points: Table) -> Found* {
+fn find_zones(zones: Table, points: Table) -> PipMatch* {
     let zs = alloc_n<Geom*>(zones.n);
     let ps = alloc_n<Geom*>(points.n);
     for i in 0..zones.n { zs[i] = zones.rows[i].g; }
     for i in 0..points.n { ps[i] = points.rows[i].g; }
     // Intersects includes the boundary. Contains does not.
-    let found = (Found*)calloc(points.n+1,sizeof(Found));
+    let found = (PipMatch*)calloc(points.n+1,sizeof(PipMatch));
     if (found == NULL) { die("join","allocation failed"); }
     // Bound output even when every point hits every zone.
     let block = 4194304 / points.n;
@@ -178,7 +182,7 @@ struct Check {
     points: GEOSGeometry**;
     zone: GEOSGeometry*;
     z: usize;
-    found: Found*;
+    found: PipMatch*;
 }
 
 /// GEOS calls this for each point in the box of the zone. item is the point number plus 1.
@@ -190,9 +194,9 @@ fn check_point(item: void*, data: void*) {
     if (r == (char)1) { add_zone(&c.found[i], c.z); }
 }
 
-fn find_zones_geos(zones: Table, points: Table) -> Found* {
+fn find_zones_geos(zones: Table, points: Table) -> PipMatch* {
     let ctx = geos_init();
-    let found = (Found*)calloc(points.n + 1, sizeof(Found));
+    let found = (PipMatch*)calloc(points.n + 1, sizeof(PipMatch));
     if (found == NULL) { die("GEOS","allocation failed"); }
     let c = Check { ctx: ctx, points: alloc_n<GEOSGeometry*>(points.n + 1), zone: NULL, z: 0, found: found };
     let tree: GEOSSTRtree* = GEOSSTRtree_create_r(ctx, 10);
@@ -238,7 +242,7 @@ fn open_output(path: const char*, z: FILE*, p: FILE*, mode: int*) -> FILE* {
     return f;
 }
 
-fn write_result(f: FILE*, zones: Table, points: Table, found: Found*) {
+fn write_result(f: FILE*, zones: Table, points: Table, found: PipMatch*) {
     for i in 0..points.n {
         let p = points.rows[i];
         let in_zone = found[i].count > 0;

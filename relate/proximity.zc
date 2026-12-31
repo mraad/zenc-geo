@@ -168,9 +168,8 @@ fn gap_one(s: Gap*, p: Pt, g: Geom*, rev: bool) {
     }
 }
 
-fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
-    let ua = measure_unit(a); let ub = measure_unit(b);
-    s.unit = ua < ub ? ua : ub;
+fn gap_init(s: Gap*, unit: int, radius: f64) {
+    s.unit = unit;
     s.threshold = radius >= 0.0;
     s.found = false;
     s.num = measure_int(0); s.den = measure_int(0);
@@ -183,6 +182,11 @@ fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
         s.den.n = 1; s.den.d[0] = 1;
         s.bound = radius;
     }
+}
+
+fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
+    let ua = measure_unit(a); let ub = measure_unit(b);
+    gap_init(s, ua < ub ? ua : ub, radius);
     if (a.npts == 1) { gap_one(s,geom_pt(a,0),b,false); return; }
     if (b.npts == 1) { gap_one(s,geom_pt(b,0),a,true); return; }
     gap_scan(s, a, b, false);

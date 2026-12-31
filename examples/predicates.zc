@@ -4,7 +4,7 @@
 
 import "std/io.zc"
 import "../relate/relate.zc"
-import "../relate/repair.zc"
+import "../relate/ingest.zc"
 
 /// Adds one ring. In a polygon, the last point must be the first point again. The direction of
 /// the ring has no effect.
@@ -89,11 +89,23 @@ fn main() -> int {
     let open = shape(G_POLYGON, &edge[0], 4);
     if (!geom_done(open)) { println(f"open ring: {open.err}"); }
 
-    // A ring that crosses itself: the predicates accept it. Repair it only if you want to: no other call does.
+    // A self-crossing ring. Choose repair explicitly when loading its WKB.
     let bow_xy: f64[10] = [0.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
     let bow = shape(G_POLYGON, &bow_xy[0], 5);
-    let why = 0;
-    let fixed = rel_repair(bow, &why);
+    let n: usize = 0;
+    let bytes = geom_to_wkb(bow,&n);
+    if (bytes == NULL) { return 1; }
+    let limits = WkbLimits { max_bytes: 1048576, max_elements: 1024,
+        max_rings: 4096, max_vertices: 50000, max_depth: 16 };
+    let policy = ingest_strict(limits);
+    let degrees = Rect { x0: -180.0, y0: -90.0, x1: 180.0, y1: 90.0 };
+    policy.bounds = &degrees;
+    policy.mode = INGEST_REPAIR;
+    policy.clearance = 0.000001;
+    policy.max_checks = 100000;
+    let report: IngestReport;
+    let fixed = ingest_wkb(bytes, n, policy, &report);
+    free(bytes);
     if (fixed != NULL) { println(f"bow tie: valid {rel_is_valid(bow)}, repaired: valid {rel_is_valid(fixed)}, {fixed.nelems - 1} polygons"); }
     geom_free(bow); geom_free(fixed);
 

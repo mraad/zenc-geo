@@ -32,6 +32,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert output.stat().st_mode & 0o777 == 0o600
     output.chmod(0o640)
     saved = output.read_bytes()
+    from struct import pack
+    original = zones.read_bytes()
+    bow = pack('<BIII10d', 1, 3, 1, 5, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0)
+    zones.write_bytes(b'id,name,wkb\n1,bow,' + bow.hex().encode() + b'\n')
+    run(output)
+    assert output.read_bytes() == saved
+    zones.write_bytes(original)
+    original = points.read_bytes()
+    empty = pack('<BIdd', 1, 1, float('nan'), float('nan'))
+    points.write_bytes(b'id,label,wkb\n1,,' + empty.hex().encode() + b'\n')
+    run(output)
+    assert output.read_bytes() == saved
+    points.write_bytes(original)
     header, first, *_ = points.read_bytes().splitlines(keepends=True)
     batch = header + first*65536
     for bad in [b'wrong\n'+first, header+first+b'x'*4097, header+first[:-1]+b'\x00x\n', batch+b'broken\n']:

@@ -1,0 +1,110 @@
+// A bounded WKB record enters the application only on ACCEPTED or REPAIRED.
+import "wkb.zc"
+import "repair.zc"
+import "proximity.zc"
+
+def INGEST_STRICT: int = 0;
+def INGEST_REPAIR: int = 1;
+def INGEST_AUDIT: int = 2;
+def INGEST_QUARANTINE: int = 3;
+
+def INGEST_REJECTED: int = 0;
+def INGEST_ACCEPTED: int = 1;
+def INGEST_REPAIRED: int = 2;
+def INGEST_AUDITED: int = 3;
+def INGEST_QUARANTINED: int = 4;
+
+struct IngestPolicy {
+    mode: int;
+    limits: WkbLimits;
+    bounds: Rect*;
+    clearance: f64;
+    max_checks: usize;
+}
+
+struct IngestReport {
+    status: int;
+    error: const char*;
+    issue: ValidationIssue;
+    repair_error: int;
+    extreme: bool;
+    near: bool;
+    incomplete: bool;
+}
+
+fn ingest_strict(limits: WkbLimits) -> IngestPolicy {
+    return IngestPolicy { mode: INGEST_STRICT, limits: limits, bounds: NULL, clearance: 0.0, max_checks: 0 };
+}
+
+// Limit visits, including incident edges and empty rings. A shared endpoint
+// alone is not a warning. Test the edge length instead at its first vertex.
+fn ingest_clearance(g: Geom*, policy: IngestPolicy, out: IngestReport*) {
+    let left = policy.max_checks;
+    let s: Gap;
+    gap_init(&s, measure_unit(g), policy.clearance);
+    for i in 0..g.npts {
+        let p = geom_pt(g,i);
+        for r in 0..g.nrings {
+            let ring = g.rings[r];
+            let count = ring.n > 1 ? ring.n - 1 : 1;
+            for j in 0..count {
+                if (left == 0) { out.incomplete = true; return; }
+                left -= 1;
+                if (ring.n == 0) { continue; }
+                let a = geom_pt(g,ring.first+j);
+                let b = ring.n == 1 ? a : geom_pt(g,ring.first+j+1);
+                if (p.x == b.x && p.y == b.y) { continue; }
+                if (p.x == a.x && p.y == a.y) { a = b; }
+                if (gap_outside(p,gap_box(a,b),policy.clearance)) { continue; }
+                gap_consider(&s,p,a,b,false);
+                if (s.found) { out.near = true; return; }
+            }
+        }
+    }
+}
+
+// The caller keeps the original bytes for quarantine. Free any returned Geom.
+fn ingest_wkb(bytes: const u8*, n: usize, policy: IngestPolicy, out: IngestReport*) -> Geom* {
+    memset(out,0,sizeof(IngestReport));
+    let bounds = policy.bounds;
+    if (policy.mode < INGEST_STRICT || policy.mode > INGEST_QUARANTINE ||
+        !isfinite(policy.clearance) || policy.clearance < 0.0 ||
+        (bounds != NULL && (!isfinite(bounds.x0) || !isfinite(bounds.x1) ||
+        !isfinite(bounds.y0) || !isfinite(bounds.y1) || bounds.x0 > bounds.x1 || bounds.y0 > bounds.y1))) {
+        out.error = "invalid ingestion policy";
+        return NULL;
+    }
+    if (policy.mode == INGEST_AUDIT) { out.status = INGEST_AUDITED; }
+    if (policy.mode == INGEST_QUARANTINE) { out.status = INGEST_QUARANTINED; }
+    let g = geom_from_wkb_limited(bytes,n,policy.limits);
+    if (!geom_done(g)) { out.error = g.err; }
+    else if (!g.finite) { out.error = "non-finite coordinate"; }
+    else if (bounds != NULL && !geom_fits(g,*bounds)) { out.error = "outside bounds"; }
+    else {
+        out.extreme = !g.tame;
+        if (policy.clearance > 0.0 && g.npts > 1) {
+            let top = g_work_used;
+            ingest_clearance(g,policy,out);
+            g_work_used = top;
+        }
+        let valid = rel_validation_issue(g,&out.issue);
+        if (valid == REL_TRUE) {
+            if (policy.mode != INGEST_AUDIT) { out.status = INGEST_ACCEPTED; return g; }
+        } else if (valid == REL_ERROR) { out.error = "validation failed"; }
+        else if (policy.mode != INGEST_REPAIR) { out.error = "invalid topology"; }
+        else {
+            let fixed = rel_repair(g,&out.repair_error);
+            if (fixed == NULL) { out.error = "repair failed"; }
+            else if (!fixed.finite || (bounds != NULL && !geom_fits(fixed,*bounds))) {
+                out.error = "repair outside bounds";
+                geom_free(fixed);
+            } else {
+                geom_free(g);
+                out.status = INGEST_REPAIRED;
+                return fixed;
+            }
+        }
+    }
+    geom_free(g);
+    return NULL;
+}

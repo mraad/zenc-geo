@@ -233,9 +233,78 @@ The table is from the first complete version with prepared geometries. The chang
 
 These numbers are for the code before the exact arithmetic. [`relate-design.md`](relate-design.md) has the design and the sources. [`tests/parity/known.md`](../tests/parity/known.md) has the decisions.
 
+### Geometry ingestion
+
+Use `ingest_wkb` before a join or measurement when the WKB comes from outside.
+The low-level readers still accept structurally sound but topologically
+invalid input. They do not silently repair it.
+
+| Mode | Valid input | Invalid input |
+|---|---|---|
+| Strict | Accept unchanged | Reject |
+| Repair | Accept unchanged | Try to repair topology, then validate the result and check its bounds |
+| Audit | Report only | Report only |
+| Quarantine | Accept unchanged | Mark for separate storage |
+
+Only accepted and repaired records return geometry. Audit returns no geometry,
+even on success. In quarantine mode, save the original bytes, record ID and
+diagnostic when the status is `INGEST_QUARANTINED`. The library performs no file I/O.
+A bad policy, such as inverted bounds, rejects the call in every mode.
+
+The parser enforces the supplied input budgets first. Malformed bytes,
+non-finite coordinates and coordinates outside the optional inclusive
+rectangle never enter repair. A point encoded with two NaNs means an empty
+point. Empty geometries are valid. The CSV point-in-polygon example uses
+strict mode and additionally requires one coordinate per point. A failed
+row stops the join and preserves the previous result.
+
+For example, use these limits for one record of longitude and latitude data.
+Keep the rectangle alive while the policy refers to it.
+
+```zc
+import "relate/ingest.zc"
+
+let limits = WkbLimits { max_bytes: 1048576, max_elements: 1024,
+    max_rings: 4096, max_vertices: 50000, max_depth: 16 };
+let policy = ingest_strict(limits);
+let degrees = Rect { x0: -180.0, y0: -90.0, x1: 180.0, y1: 90.0 };
+policy.bounds = &degrees;
+policy.mode = INGEST_REPAIR;
+policy.clearance = 0.000001;
+policy.max_checks = 100000;
+let report: IngestReport;
+let g = ingest_wkb(bytes, n, policy, &report);
+if (g != NULL) { geom_free(g); }  // after use
+```
+
+Choose `INGEST_STRICT`, `INGEST_REPAIR`, `INGEST_AUDIT` or
+`INGEST_QUARANTINE`. Read `report.status` and `report.error` (NULL on
+success), `report.issue` for the original topology and `report.repair_error`
+for a failed repair. Free the returned geometry once.
+
+For a bow tie with vertices (0,0), (2,2), (2,0), (0,2), (0,0), strict mode
+reports a self-intersection. Repair returns two triangles of total area 2
+and retains the original issue. Check the output type and emptiness before
+using it. Repair can split a polygon or discard collapsed parts. Input
+budgets do not bound the size or running time of a repair.
+
+Warnings describe the original record after the coordinate checks. They
+never move coordinates or reject a valid geometry.
+
+- `extreme` flags any nonzero coordinate with magnitude below 1e-50 or above 1e50.
+- `clearance` is a finite distance in XY units. Zero disables the scan.
+  A positive value tests vertices against segments and isolated points in
+  the same record, including across rings. Shared endpoints alone do not
+  trigger a warning. Short nonzero edges also count. For example, the line
+  (0,0), (4,0), (2,0.125) sets `near` at 0.125 but not at 0.124.
+- `max_checks` bounds the number of visits, including incident edges and
+  empty rings. The scan stops at the first hit. If the budget runs out
+  first, `incomplete` is true and a false `near` is inconclusive. This
+  diagnostic does not test other records or guarantee agreement with GEOS.
+
 ### Check and repair
 
-No other call checks or repairs a geometry. Call these functions yourself, for example after you read the data:
+For an existing geometry, call the individual checks directly.
 
 ```zc
 import "relate/repair.zc"
