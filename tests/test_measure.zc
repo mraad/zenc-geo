@@ -73,3 +73,20 @@ test "distance to hole edge" {
     assert(rel_distance(a,b,&v,s) == REL_TRUE && v == 0.0, "intersect");
     geom_free(a); geom_free(b); rel_scratch_free(s);
 }
+
+test "exact threshold and ordered nearest points" {
+    let s = rel_scratch();
+    let p: Pt; let q: Pt;
+    let a = measure_shape("POINT (0 0)");
+    let b = measure_shape("POINT (1 1e-100)");
+    assert(rel_dwithin(a,b,1.0,s) == REL_FALSE, "rounded distance is one");
+    assert(rel_dwithin(a,b,1.01,s) == REL_TRUE, "inside");
+    geom_free(b);
+    b = measure_shape("LINESTRING(-10 1,10 1)");
+    assert(rel_dwithin(a,b,1.0,s) == REL_TRUE, "inclusive");
+    assert(rel_nearest_points(b,a,&p,&q,s) == REL_TRUE && p.y == 1.0 && p.x == 0.0 && q.y == 0.0, "projection first");
+    geom_free(a);
+    a = measure_shape("LINESTRING(0 0,1 3)");
+    assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && pt_eq(p,q) && p.x == 1.0/3.0 && p.y == 1.0, "proper crossing");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}

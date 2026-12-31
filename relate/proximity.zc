@@ -11,6 +11,8 @@ struct Gap {
     start: Pt;
     end: Pt;
     reversed: bool;
+    threshold: bool;
+    found: bool;
 }
 
 fn gap_dot(r: Big*, x: Big*, y: Big*, u: Big*, v: Big*) {
@@ -56,7 +58,9 @@ fn gap_consider(s: Gap*, p: Pt, a: Pt, b: Pt, rev: bool) {
         den.n = 1; den.d[0] = 1; den.neg = false;
     }
     if (s.den.n > 0) { big_det(t, num, s.den, s.num, den); }
-    if (s.den.n == 0 || big_sign(t) < 0) {
+    if (s.threshold) {
+        s.found = big_sign(t) <= 0;
+    } else if (s.den.n == 0 || big_sign(t) < 0) {
         gap_save(s.num, num); gap_save(s.den, den);
         s.vertex = p; s.start = a; s.end = b; s.reversed = rev;
         // A power of two above the square root. No rounded projection prunes a candidate.
@@ -83,6 +87,7 @@ fn gap_tree(g: Geom*) -> Tree {
 }
 
 fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
+    if (s.found) { return; }
     let node = t.nodes[k];
     let b = node.box;
     if (b.x0 - p.x > s.bound || p.x - b.x1 > s.bound || b.y0 - p.y > s.bound || p.y - b.y1 > s.bound) { return; }
@@ -96,8 +101,27 @@ fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
 
 fn gap_scan(s: Gap*, a: Geom*, b: Geom*, rev: bool) {
     let t = gap_tree(b);
-    for i in 0..a.npts { gap_search(s, geom_pt(a,i), b, &t, t.n - 1, rev); }
+    for i in 0..a.npts { if (s.found) { break; } gap_search(s, geom_pt(a,i), b, &t, t.n - 1, rev); }
     tree_free(&t);
+}
+
+fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
+    let ua = measure_unit(a); let ub = measure_unit(b);
+    s.unit = ua < ub ? ua : ub;
+    s.threshold = radius >= 0.0;
+    s.found = false;
+    s.num = measure_int(0); s.den = measure_int(0);
+    s.bound = INFINITY;
+    if (s.threshold) {
+        if (unit_of(radius) < s.unit) { s.unit = unit_of(radius); }
+        let r = big_new();
+        big_set(r, radius, s.unit);
+        big_mul(s.num, r, r);
+        s.den.n = 1; s.den.d[0] = 1;
+        s.bound = radius;
+    }
+    gap_scan(s, a, b, false);
+    if (!s.found) { gap_scan(s, b, a, true); }
 }
 
 fn rel_distance(a: Geom*, b: Geom*, out: f64*, scratch: Scratch*) -> int {
@@ -108,13 +132,117 @@ fn rel_distance(a: Geom*, b: Geom*, out: f64*, scratch: Scratch*) -> int {
     if (hit == REL_TRUE) { *out = 0.0; return REL_TRUE; }
     let top = g_work_used;
     let s: Gap;
-    let ua = measure_unit(a); let ub = measure_unit(b);
-    s.unit = ua < ub ? ua : ub;
-    s.num = measure_int(0); s.den = measure_int(0);
-    s.bound = INFINITY;
-    gap_scan(&s, a, b, false);
-    gap_scan(&s, b, a, true);
+    gap_minimum(a, b, &s, -1.0);
     *out = gap_value(&s);
+    g_work_used = top;
+    return REL_TRUE;
+}
+
+fn rel_dwithin(a: Geom*, b: Geom*, radius: f64, scratch: Scratch*) -> int {
+    if (!a.finite || !b.finite || !isfinite(radius)) { return REL_ERROR; }
+    if (a.npts == 0 || b.npts == 0 || radius < 0.0) { return REL_FALSE; }
+    let hit = rel_intersects(a, b, scratch);
+    if (hit != REL_FALSE || radius == 0.0) { return hit; }
+    let top = g_work_used;
+    let s: Gap;
+    gap_minimum(a, b, &s, radius);
+    g_work_used = top;
+    return s.found ? REL_TRUE : REL_FALSE;
+}
+
+fn gap_project(s: Gap*) -> Pt {
+    let a = s.start; let b = s.end;
+    if (pt_eq(a,b)) { return a; }
+    let top = g_work_used;
+    let x = big_new(); let y = big_new();
+    let u = big_new(); let v = big_new();
+    let dot = big_new(); let value = big_new();
+    big_diff(x, s.vertex.x, a.x, s.unit); big_diff(y, s.vertex.y, a.y, s.unit);
+    big_diff(u, b.x, a.x, s.unit); big_diff(v, b.y, a.y, s.unit);
+    gap_dot(dot, x, y, u, v);
+    big_set(x, a.x, s.unit); big_set(y, a.y, s.unit);
+    dot.neg = true;
+    big_det(value, x, s.den, dot, u);
+    let px = measure_round(value, s.den, s.unit - 1075);
+    big_det(value, y, s.den, dot, v);
+    let py = measure_round(value, s.den, s.unit - 1075);
+    g_work_used = top;
+    return Pt { x: px, y: py };
+}
+
+fn gap_inside(a: Geom*, b: Geom*, out: Pt*) -> bool {
+    for k in 0..b.nelems {
+        if (b.elems[k].kind != G_POLYGON) { continue; }
+        for i in 0..a.npts {
+            let p = geom_pt(a,i);
+            if (locate_in_polygon(b, &b.elems[k], p, NULL) != LOC_EXTERIOR) { *out = p; return true; }
+        }
+    }
+    return false;
+}
+
+fn gap_contact(a: Pt, b: Pt, box: Rect, g: Geom*, t: Tree*, k: usize, out: Pt*) -> bool {
+    let node = t.nodes[k];
+    if (!box_meets(box, node.box)) { return false; }
+    if (node.end != 0) {
+        for j in node.first..node.end {
+            if (gap_contact(a,b,box,g,t,j,out)) { return true; }
+        }
+        return false;
+    }
+    let i = node.first / 2;
+    let c = geom_pt(g,i); let d = geom_pt(g,i + node.first % 2);
+    let h = seg_hit(a,b,c,d);
+    if (h.n == 0) { return false; }
+    *out = h.a;
+    if (h.proper) {
+        let spot = spot_crossing(a,b,c,d);
+        let unit = spot_unit(4096, &spot);
+        let top = g_work_used;
+        let r = measure_zero();
+        ratio_set(&r, &spot, unit);
+        out.x = measure_round(r.x, r.w, unit - 1075);
+        out.y = measure_round(r.y, r.w, unit - 1075);
+        g_work_used = top;
+    }
+    return true;
+}
+
+fn gap_shared(a: Geom*, b: Geom*, out: Pt*) -> bool {
+    if (gap_inside(a,b,out) || gap_inside(b,a,out)) { return true; }
+    let t = gap_tree(b);
+    let found = false;
+    for r in 0..a.nrings {
+        let ring = a.rings[r];
+        for i in ring.first..ring.first + ring.n {
+            if (i == ring.first && ring.n > 1) { continue; }
+            let u = geom_pt(a, i == ring.first ? i : i - 1);
+            let v = geom_pt(a, i);
+            let box = Rect { x0: min_of(u.x,v.x), y0: min_of(u.y,v.y), x1: max_of(u.x,v.x), y1: max_of(u.y,v.y) };
+            if (gap_contact(u,v,box,b,&t,t.n-1,out)) { found = true; break; }
+        }
+        if (found) { break; }
+    }
+    tree_free(&t);
+    return found;
+}
+
+fn rel_nearest_points(a: Geom*, b: Geom*, p: Pt*, q: Pt*, scratch: Scratch*) -> int {
+    if (!a.finite || !b.finite) { return REL_ERROR; }
+    if (a.npts == 0 || b.npts == 0) { return REL_FALSE; }
+    let hit = rel_intersects(a,b,scratch);
+    if (hit == REL_ERROR) { return REL_ERROR; }
+    if (hit == REL_TRUE) {
+        if (!gap_shared(a,b,p)) { return REL_ERROR; }
+        *q = *p;
+        return REL_TRUE;
+    }
+    let top = g_work_used;
+    let s: Gap;
+    gap_minimum(a,b,&s,-1.0);
+    let projected = gap_project(&s);
+    *p = s.reversed ? projected : s.vertex;
+    *q = s.reversed ? s.vertex : projected;
     g_work_used = top;
     return REL_TRUE;
 }

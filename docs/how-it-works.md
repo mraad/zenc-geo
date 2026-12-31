@@ -358,3 +358,11 @@ A point in the center of a square hole of side two is one unit from the polygon.
 Intersections give zero. Packed trees bound the search in both directions.
 Exact squared fractions decide which candidate wins. The final square root
 uses a scaled binary64 value. Do not compare this rounded distance to a threshold.
+
+Use `rel_dwithin(a,b,1.0,scratch)` to include the boundary. It compares
+squared distances before rounding and stops on the first match. For (0,0)
+and (1,1e-100) it gives REL_FALSE. A negative radius or empty input gives
+REL_FALSE. Nonfinite radii or coordinates give REL_ERROR.
+`rel_nearest_points(a,b,&p,&q,scratch)` gives p on a and q on b, or REL_FALSE
+for an empty input. Intersections give the same point twice. At a tie any
+minimizer is valid. Projections and crossings round once per ordinate.
