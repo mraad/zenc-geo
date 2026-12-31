@@ -303,3 +303,14 @@ of a multipolygon at depth 64. An explicit budget counts those leaves too.
 Check `geom_done` and call `geom_free` even after an error.
 Range checks include holes. Patterns must have nine valid symbols before any shortcut.
 Joins reuse the right tree across groups of 128 left inputs. Output space still grows with matches.
+
+### Find the first validation issue
+
+Call `rel_validation_issue(g, &issue)` with a `ValidationIssue`. The return code
+is the same as for `rel_is_valid`. Read the issue only for REL_FALSE.
+Indexes start at zero in the original geometry. For example, a hole outside the
+shell of a simple polygon gives ISSUE_HOLE_OUTSIDE with first = 1.
+ISSUE_NONFINITE gives the vertex. ISSUE_TOO_FEW and ISSUE_SELF_INTERSECTION
+give the ring. ISSUE_RING_INTERSECTION gives both rings. ISSUE_NESTED_HOLES
+gives the inner and outer rings. ISSUE_NESTED_SHELLS gives the inner and outer
+elements. ISSUE_DISCONNECTED gives the polygon element.

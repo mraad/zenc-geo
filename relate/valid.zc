@@ -21,6 +21,26 @@ fn geom_fits(g: Geom*, limits: Rect) -> bool {
     return true;
 }
 
+def ISSUE_NONFINITE: int = 1;
+def ISSUE_TOO_FEW: int = 2;
+def ISSUE_SELF_INTERSECTION: int = 3;
+def ISSUE_RING_INTERSECTION: int = 4;
+def ISSUE_HOLE_OUTSIDE: int = 5;
+def ISSUE_NESTED_HOLES: int = 6;
+def ISSUE_NESTED_SHELLS: int = 7;
+def ISSUE_DISCONNECTED: int = 8;
+
+struct ValidationIssue {
+    kind: int;
+    first: usize;
+    second: usize;
+}
+
+fn report_issue(out: ValidationIssue*, kind: int, first: usize, second: usize) -> int {
+    if (out.kind == 0) { *out = ValidationIssue { kind: kind, first: first, second: second }; }
+    return REL_FALSE;
+}
+
 /// A ring that meets another ring of its polygon in a point.
 struct Touch {
     id: int;
@@ -34,6 +54,7 @@ struct Touch {
 /// A wrong contact, or two rings that touch in two points, makes GEOS done: from there it takes only the
 /// first pair of each chain.
 struct Touches {
+    issue: ValidationIssue*;
     a: Touch*;
     n: usize;
     cap: usize;
@@ -45,6 +66,12 @@ struct Touches {
 /// 1 if the geometry is valid, 0 if not, 2 for an error. An empty geometry is valid, and one with a NaN or
 /// an infinity is not.
 fn rel_is_valid(g: Geom*) -> int {
+    let issue: ValidationIssue;
+    return rel_validation_issue(g, &issue);
+}
+
+fn rel_validation_issue(g: Geom*, issue: ValidationIssue*) -> int {
+    *issue = ValidationIssue { kind: 0, first: 0, second: 0 };
     g_rel_fail = false;
     // One member after the other, as in GEOS: an error in one comes before the answer of the next.
     for i in 0..g.nelems {
@@ -58,23 +85,23 @@ fn rel_is_valid(g: Geom*) -> int {
                 if (ring.n == 0) { continue; }
                 if (!g.finite) {
                     for v in ring.first..ring.first + ring.n {
-                        if (!isfinite(g.xs[v]) || !isfinite(g.ys[v])) { return REL_FALSE; }
+                        if (!isfinite(g.xs[v]) || !isfinite(g.ys[v])) { return report_issue(issue, ISSUE_NONFINITE, v, 0); }
                     }
                 }
-                if (!has_distinct(g, r, kind == G_POINT ? 1 : (kind == G_LINE ? 2 : 4))) { return REL_FALSE; }
+                if (!has_distinct(g, r, kind == G_POINT ? 1 : (kind == G_LINE ? 2 : 4))) { return report_issue(issue, ISSUE_TOO_FEW, r, 0); }
             }
         }
         if (kind == G_POINT || kind == G_LINE) { continue; }
-        let t = Touches { a: NULL, n: 0, cap: 0, exact: !g.tame, done: false, wrong: false };
+        let t = Touches { issue: issue, a: NULL, n: 0, cap: 0, exact: !g.tame, done: false, wrong: false };
         let ok = rings_apart(g, i, &t);
         if (ok && kind != G_LINEARRING) {
             for k in i..e.end {
-                if (ok && g.elems[k].kind == G_POLYGON) { ok = holes_in_shell(g, k); }
+                if (ok && g.elems[k].kind == G_POLYGON) { ok = holes_in_shell(g, k, issue); }
             }
             for k in i..e.end {
-                if (ok && g.elems[k].kind == G_POLYGON) { ok = !holes_nested(g, k) && !g_rel_fail; }
+                if (ok && g.elems[k].kind == G_POLYGON) { ok = !holes_nested(g, k, issue) && !g_rel_fail; }
             }
-            ok = ok && !shells_nested(g, i) && interior_whole(&t);
+            ok = ok && !shells_nested(g, i, issue) && interior_whole(&t);
         }
         free(t.a);
         if (g_rel_fail) { return REL_ERROR; }
@@ -144,6 +171,10 @@ fn chain_right(e: Edges*, c: usize, n: usize, t: Touches*) -> bool {
 fn chains_right(e: Edges*, u: int, a0: usize, a1: usize, v: int, b0: usize, b1: usize, t: Touches*) -> bool {
     if (a1 - a0 == 1 && b1 - b0 == 1) {
         let right = contact_right(e, SegRef { str: u, i: a0 }, SegRef { str: v, i: b0 }, t);
+        if (!right && !g_rel_fail) {
+            report_issue(t.issue, u == v ? ISSUE_SELF_INTERSECTION : ISSUE_RING_INTERSECTION,
+                         e.strs[u].src, e.strs[v].src);
+        }
         if (right || !t.exact || g_rel_fail) { return right; }
         t.wrong = true;
         t.done = true;
@@ -228,7 +259,7 @@ fn interior_whole(t: Touches*) -> bool {
         } else if (t.a[i - 1].str == x.str) { continue; }
         let a = root_of(up, (usize)x.str);
         let b = root_of(up, n - 1);
-        if (a == b) { ok = false; break; }
+        if (a == b) { report_issue(t.issue, ISSUE_DISCONNECTED, x.id, 0); ok = false; break; }
         up[a] = b;
     }
     free(up);
@@ -265,18 +296,18 @@ fn find_covering(t: Tree*, n: usize, b: Rect, out: Found*) {
 }
 
 /// True if the holes of polygon i are in its shell. Their edges do not cross.
-fn holes_in_shell(g: Geom*, i: int) -> bool {
+fn holes_in_shell(g: Geom*, i: int, issue: ValidationIssue*) -> bool {
     let e = &g.elems[i];
     if (e.empty) { return true; }
     for r in e.ring0 + 1..e.ring0 + e.nrings {
         if (g.rings[r].n == 0) { continue; }
-        if (!box_covers(g.rings[e.ring0].box, g.rings[r].box) || !ring_in(g, r, e.ring0)) { return false; }
+        if (!box_covers(g.rings[e.ring0].box, g.rings[r].box) || !ring_in(g, r, e.ring0)) { report_issue(issue, ISSUE_HOLE_OUTSIDE, r, 0); return false; }
     }
     return true;
 }
 
 /// True if a hole of polygon i is in another one, or for an error. Their edges do not cross.
-fn holes_nested(g: Geom*, i: int) -> bool {
+fn holes_nested(g: Geom*, i: int, issue: ValidationIssue*) -> bool {
     let e = &g.elems[i];
     if (e.empty || e.nrings < 3) { return false; }
     let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
@@ -293,7 +324,10 @@ fn holes_nested(g: Geom*, i: int) -> bool {
             near.n = 0;
             find_covering(&t, t.n - 1, g.rings[r].box, &near);
             for k in 0..near.n {
-                if (!nested && near.a[k] != (usize)r) { nested = ring_in(g, r, (int)near.a[k]) || g_rel_fail; }
+                if (!nested && near.a[k] != (usize)r) {
+                    nested = ring_in(g, r, (int)near.a[k]) || g_rel_fail;
+                    if (nested) { report_issue(issue, ISSUE_NESTED_HOLES, r, near.a[k]); }
+                }
             }
         }
     }
@@ -303,7 +337,7 @@ fn holes_nested(g: Geom*, i: int) -> bool {
 }
 
 /// True if a member of multipolygon i lies in another one. A member in a hole does not.
-fn shells_nested(g: Geom*, i: int) -> bool {
+fn shells_nested(g: Geom*, i: int, issue: ValidationIssue*) -> bool {
     let t = Tree { nodes: NULL, n: 0, cap: 0, leaves: 0, sorted: NULL, tmp: NULL, csorted: 0 };
     let near = Found { a: NULL, n: 0, cap: 0 };
     let nested = false;
@@ -317,7 +351,10 @@ fn shells_nested(g: Geom*, i: int) -> bool {
             near.n = 0;
             find_covering(&t, t.n - 1, g.elems[k].box, &near);
             for m in 0..near.n {
-                if (!nested && near.a[m] != (usize)k) { nested = shell_in(g, k, (int)near.a[m]) || g_rel_fail; }
+                if (!nested && near.a[m] != (usize)k) {
+                    nested = shell_in(g, k, (int)near.a[m]) || g_rel_fail;
+                    if (nested) { report_issue(issue, ISSUE_NESTED_SHELLS, k, near.a[m]); }
+                }
             }
         }
     }

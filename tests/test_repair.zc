@@ -143,3 +143,21 @@ test "limits include invalid holes" {
     assert(!geom_fits(g, g.elems[0].box), "outside hole");
     geom_free(g);
 }
+
+test "report source indexes" {
+    let issue: ValidationIssue;
+    let g = boxes(10.0, 11.0, 2.0, 12.0, 3.0);
+    assert(rel_validation_issue(g, &issue) == REL_FALSE && issue.kind == ISSUE_HOLE_OUTSIDE && issue.first == 1, "hole");
+    geom_free(g);
+    g = boxes(10.0, 1.0, 1.0, 3.0, 3.0);
+    assert(rel_validation_issue(g, &issue) == REL_TRUE && issue.kind == 0, "clears previous issue");
+    geom_free(g);
+    g = geom_new();
+    geom_begin(g, G_POLYGON);
+    add_box(g, 0.0, 0.0, 10.0, 10.0);
+    add_box(g, 1.0, 1.0, 7.0, 7.0);
+    add_box(g, 2.0, 2.0, 3.0, 3.0);
+    geom_end(g);
+    assert(rel_validation_issue(g, &issue) == REL_FALSE && issue.kind == ISSUE_NESTED_HOLES && issue.first == 2 && issue.second == 1, "nested holes");
+    geom_free(g);
+}
