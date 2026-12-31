@@ -37,3 +37,24 @@ test "translated square and fallback dimensions" {
     assert(rel_centroid(g, &p) == REL_FALSE && rel_area(g, &v) == REL_TRUE && v == 0.0, "empty");
     geom_free(g);
 }
+
+import "../relate/hull.zc"
+
+test "hull includes tied extreme corners" {
+    let g = geom_new();
+    geom_begin(g, G_LINE); geom_ring(g);
+    for i in 0..100 { geom_xy(g, (f64)(i % 10), (f64)(i / 10)); }
+    geom_end(g);
+    let h = rel_convex_hull(g);
+    let v = 0.0;
+    assert(geom_done(h) && h.npts == 5 && rel_area(h, &v) == REL_TRUE && v == 81.0, "pruned square");
+    geom_free(h); geom_free(g);
+    g = measure_shape("MULTIPOINT ((0 1),(0 1),(0 2),(0 3))");
+    h = rel_convex_hull(g);
+    assert(geom_done(h) && h.elems[0].kind == G_LINE && h.npts == 2, "vertical");
+    geom_free(h); geom_free(g);
+    g = measure_shape("MULTIPOINT ((0 0),(1e-200 0),(0 1e-200))");
+    h = rel_convex_hull(g);
+    assert(geom_done(h) && h.npts == 4, "nonzero turn despite underflow");
+    geom_free(h); geom_free(g);
+}

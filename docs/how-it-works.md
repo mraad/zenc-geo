@@ -340,3 +340,12 @@ signed determinants and first moments, then rounds once to nearest with ties
 to even. Holes subtract regardless of winding. Without area, the centroid
 uses segment midpoints weighted by length. Without length, it averages one
 point per nonempty ring. Lengths use hypot and compensated addition.
+
+### Convex hull
+
+Call `let h = rel_convex_hull(g);`, check `geom_done(h)` and release it with
+`geom_free(h)`. Empty input gives an empty collection. Repeated copies of
+one point give a point. Collinear points give a line between the extremes.
+Other inputs give a closed polygon. For at least 64 moderate vertices, four
+extremes remove interior candidates before sorting. Exact turns decide pruning
+and the two monotone chains.
