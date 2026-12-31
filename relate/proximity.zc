@@ -115,6 +115,20 @@ fn gap_scan(s: Gap*, a: Geom*, b: Geom*, rev: bool) {
 
 // One query cannot amortize a tree. Every candidate is on the other geometry.
 fn gap_one(s: Gap*, p: Pt, g: Geom*, rev: bool) {
+    // A vertex gives an attainable upper bound. Squared box distance
+    // gives a lower bound. Both round through at most five operations.
+    // On tame coordinates nonzero differences and squares stay normal.
+    let filter = g.tame && is_tame(p.x) && is_tame(p.y) && !s.threshold;
+    let limit: f64 = INFINITY;
+    if (filter) {
+        for i in 0..g.npts {
+            let x = g.xs[i] - p.x;
+            let y = g.ys[i] - p.y;
+            limit = min_of(limit,x*x + y*y);
+        }
+        // More than twice the combined rounding error on the two bounds.
+        limit *= 1.000000000000004;
+    }
     for r in 0..g.nrings {
         let ring = g.rings[r];
         if (ring.n == 0 || gap_outside(p,ring.box,s.bound)) { continue; }
@@ -122,7 +136,13 @@ fn gap_one(s: Gap*, p: Pt, g: Geom*, rev: bool) {
         let first = ring.n == 1 ? ring.first : ring.first + 1;
         for j in first..ring.first + ring.n {
             let b = geom_pt(g,j);
-            if (!gap_outside(p,gap_box(a,b),s.bound)) {
+            let box = gap_box(a,b);
+            if (filter) {
+                let dx = max_of(0.0,max_of(box.x0-p.x,p.x-box.x1));
+                let dy = max_of(0.0,max_of(box.y0-p.y,p.y-box.y1));
+                if (dx*dx + dy*dy > limit) { a = b; continue; }
+            }
+            if (!gap_outside(p,box,s.bound)) {
                 gap_consider(s,p,a,b,rev);
                 if (s.found) { return; }
             }

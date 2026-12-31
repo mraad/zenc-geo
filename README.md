@@ -140,7 +140,8 @@ To run the tests and the benchmarks, install GEOS or use the Docker image. [`doc
 
 ## Version
 
-Version **0.4.0** adds general measurements, proximity, convex hulls, bounded WKB,
+Version **0.4.1** speeds up distance and nearest points for single points.
+Version **0.4.0** added general measurements, proximity, convex hulls, bounded WKB,
 serialization and validation diagnostics. The [park example](examples/park.zc)
 builds a polygon with a hole and checks its big-endian round trip.
 

@@ -131,3 +131,12 @@ test "indexed disjoint lines and empty threshold" {
     assert(rel_dwithin(g,h,1.0,s) == REL_FALSE && rel_nearest_points(g,h,&p,&q,s) == REL_FALSE, "empty");
     geom_free(g); geom_free(h); rel_scratch_free(s);
 }
+
+test "an interior projection beats every endpoint and near ties stay exact" {
+    let s = rel_scratch();
+    let a = measure_shape("POINT(0 0)");
+    let b = measure_shape("GEOMETRYCOLLECTION(POINT(1 1e-50),LINESTRING(-1000 1,1000 1))");
+    let p: Pt; let q: Pt;
+    assert(rel_nearest_points(a,b,&p,&q,s) == REL_TRUE && q.x == 0.0 && q.y == 1.0, "shorter than rounded tie");
+    geom_free(a); geom_free(b); rel_scratch_free(s);
+}

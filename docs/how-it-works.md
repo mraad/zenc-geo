@@ -395,3 +395,12 @@ Construction also caps vertices at 1,073,741,823. Some generated loops
 use a signed 32-bit index over both ordinates. Set lower WKB budgets
 appropriate for the caller. The implementation still uses the existing
 allocator, which aborts if the host runs out of memory.
+
+For a point against moderate coordinates, the nearest vertex gives an upper
+bound for distance to any segment. Compare its squared distance to the squared
+distance to each segment box. Each nonzero difference and square stays normal.
+A squared sum has at most four rounding steps along a path, counting the
+subtraction twice. A factor of 1 + 4e-15 covers both bounds. Only a box
+strictly beyond the padded limit can be skipped. Exact fractions decide
+the survivors, including tied projections. Extreme coordinates and radius
+queries bypass this filter.
