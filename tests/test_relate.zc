@@ -376,3 +376,21 @@ test "shuffled multipart shells and sparse ray marks" {
     assert(rel_prepared_op(REL_CONTAINS,prep,b,NULL,s)==REL_TRUE, "prepared and ordinary agree");
     rel_prepared_free(prep); rel_scratch_free(s); geom_free(a); geom_free(b);
 }
+
+test "many lines touching at one point keep linear section storage" {
+    let a = geom_new(); let b = geom_new();
+    geom_begin(a,G_MULTILINE); geom_begin(b,G_MULTILINE);
+    for i in 0..128 {
+        let xy: f64[4] = [0.0,0.0,1.0,(f64)i];
+        add_line(a,2,&xy[0]);
+        xy[2] = -1.0;
+        add_line(b,2,&xy[0]);
+    }
+    geom_end(a); geom_end(b);
+    let s = rel_scratch();
+    for k in 0..2 {
+        assert(matrix_is(a,b,"0F1FF0102",s), "even endpoints make the common point interior");
+        assert(s.nsecs == 256 && s.ngroup <= 256, "one section per incident line");
+    }
+    rel_scratch_free(s); geom_free(a); geom_free(b);
+}

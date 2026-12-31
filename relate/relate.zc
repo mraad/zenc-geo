@@ -18,6 +18,7 @@ import "rectangle.zc"
 import "exact.zc"
 
 struct Scratch {
+    contacts: ContactSet;
     p: Pred;
     a: Side*;        // own_a, or prep for a prepared geometry
     b: Side*;
@@ -61,6 +62,7 @@ fn rel_scratch_free(s: Scratch*) {
     edges_free(&s.rays_a);
     edges_free(&s.rays_b);
     tree_free(&s.both);
+    free(s.contacts.slots);
     free(s.secs);
     free(s.keys);
     free(s.sorted);
@@ -359,8 +361,10 @@ fn meet_segments(s: Scratch*, eu: Edges*, u: SegRef, ev: Edges*, v: SegRef) {
         if (!h.proper && !(owns_point(eu, u, p) && owns_point(ev, v, p))) { continue; }
         let x = make_section(eu, u, p, (int)s.nsecs);
         let y = make_section(ev, v, p, (int)s.nsecs + 1);
-        add_section(s, x);
-        add_section(s, y);
+        // Keep the short path allocation-free. Never merge rounded crossings.
+        let small = !s.a.finite || (s.nsecs < 256 && eu.nstrs + ev.nstrs < 256);
+        if (small || new_contact(&s.contacts,p,2*u.i + x.side + 1)) { add_section(s,x); }
+        if (small || new_contact(&s.contacts,p,2*v.i + y.side + 1)) { add_section(s,y); }
         if (x.side == y.side) { continue; }
         if (x.area && y.area && ((!x.at_vertex && !y.at_vertex) || paths_cross(p, x.v0, x.v1, y.v0, y.v1))) {
             raise_cell(s, true, LOC_INTERIOR, LOC_INTERIOR, 2);
@@ -558,10 +562,13 @@ fn self_touches(s: Scratch*, g: Geom*, e: Edges*, p: Pt) {
             for k in 0..h.n {
                 let q: Pt = k == 0 ? h.a : h.b;
                 if (!pt_eq(p, q)) { continue; }
-                s.group = (Sec*)grow_to(s.group, s.ngroup + 1, &s.cgroup, sizeof(Sec));
-                s.group[s.ngroup] = make_section(e, u, p, 0);
-                s.group[s.ngroup + 1] = make_section(e, v, p, 0);
-                s.ngroup += 2;
+                for side in 0..2 {
+                    let seg = side == 0 ? u : v;
+                    if (n >= 16 && !new_contact(&s.contacts,p,2*seg.i + e.strs[seg.str].side + 1)) { continue; }
+                    s.group = (Sec*)grow_to(s.group, s.ngroup, &s.cgroup, sizeof(Sec));
+                    s.group[s.ngroup] = make_section(e,seg,p,0);
+                    s.ngroup += 1;
+                }
             }
         }
     }
@@ -623,6 +630,10 @@ fn edges_on_edges(s: Scratch*, in_order: bool) {
         x0: ba.x0 > bb.x0 ? ba.x0 : bb.x0, y0: ba.y0 > bb.y0 ? ba.y0 : bb.y0,
         x1: ba.x1 < bb.x1 ? ba.x1 : bb.x1, y1: ba.y1 < bb.y1 ? ba.y1 : bb.y1
     };
+    if (s.contacts.n > 0) {
+        free(s.contacts.slots);
+        memset(&s.contacts,0,sizeof(ContactSet));
+    }
     s.nsecs = 0;
     if (s.a.ix == NULL) { edges_add(s.ea, s.a, 0, s.box); }
     edges_add(s.eb, s.b, 1, s.box);

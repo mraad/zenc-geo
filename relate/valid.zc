@@ -48,12 +48,13 @@ struct Touch {
     str: int;
 }
 
-/// The touches, two for each contact.
+/// Extreme inputs retain paired touches for the GEOS error-order check.
 ///
 /// With `exact` the search has the steps of GEOS, because an error in a later step can replace the answer.
 /// A wrong contact, or two rings that touch in two points, makes GEOS done: from there it takes only the
 /// first pair of each chain.
 struct Touches {
+    seen: ContactSet;
     issue: ValidationIssue*;
     a: Touch*;
     n: usize;
@@ -92,7 +93,7 @@ fn rel_validation_issue(g: Geom*, issue: ValidationIssue*) -> int {
             }
         }
         if (kind == G_POINT || kind == G_LINE) { continue; }
-        let t = Touches { issue: issue, a: NULL, n: 0, cap: 0, exact: !g.tame, done: false, wrong: false };
+        let t = Touches { seen: ContactSet { slots: NULL, cap: 0, n: 0 }, issue: issue, a: NULL, n: 0, cap: 0, exact: !g.tame, done: false, wrong: false };
         let ok = rings_apart(g, i, &t);
         if (ok && kind != G_LINEARRING) {
             for k in i..e.end {
@@ -103,6 +104,7 @@ fn rel_validation_issue(g: Geom*, issue: ValidationIssue*) -> int {
             }
             ok = ok && !shells_nested(g, i, issue) && interior_whole(&t);
         }
+        free(t.seen.slots);
         free(t.a);
         if (g_rel_fail) { return REL_ERROR; }
         if (!ok) { return REL_FALSE; }
@@ -226,6 +228,7 @@ fn double_touch(t: Touches*, u: int, v: int, q: Pt) -> bool {
 }
 
 fn push_touch(t: Touches*, x: Touch) {
+    if (!t.exact && t.n >= 64 && !new_contact(&t.seen,x.p,(usize)x.str+1)) { return; }
     t.a = (Touch*)grow_to(t.a, t.n, &t.cap, sizeof(Touch));
     t.a[t.n] = x;
     t.n += 1;

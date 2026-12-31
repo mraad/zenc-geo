@@ -173,3 +173,15 @@ test "report source indexes" {
     assert(rel_validation_issue(g, &issue) == REL_FALSE && issue.kind == ISSUE_NESTED_HOLES && issue.first == 2 && issue.second == 1, "nested holes");
     geom_free(g);
 }
+
+test "shared validation contacts stay bounded and signed zeros are equal" {
+    let t: Touches;
+    memset(&t,0,sizeof(Touches));
+    for k in 0..128 {
+        for j in 0..128 {
+            push_touch(&t,Touch { id: 0, p: Pt { x: k % 2 == 0 ? 0.0 : -0.0, y: 2.0 }, str: j });
+        }
+    }
+    assert(t.n <= 192 && interior_whole(&t), "one point joins 128 rings without a cycle");
+    free(t.a); free(t.seen.slots);
+}

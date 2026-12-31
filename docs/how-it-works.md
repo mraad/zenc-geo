@@ -420,3 +420,13 @@ can contribute, so location no longer visits every element after the
 index lookup. A hole subtracts from its own shell. A multipolygon keeps
 the first member that covers the query. Separate polygons in a collection
 still use the shared-edge rule. Uncertain crossings use the full scan.
+
+### Shared contacts
+
+For large sets of finite contacts, keep a section once per side, segment
+and exact vertex. The small path can store a fixed prefix of duplicates.
+Proper crossings still keep their defining edges. The hash treats negative
+and positive zero alike. With 128 lines from each side at one endpoint,
+the regression test stores 256 sections. Testing the pairs can still take
+quadratic time. Validation also collapses repeated ring contacts on moderate
+inputs. Extreme validation keeps contact pairs to preserve error ordering.
