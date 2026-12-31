@@ -385,3 +385,6 @@ residual bound by 2.99 |W| and compare with half the smaller adjacent gap.
 Use the expansion and integer paths for any uncertain result. Both
 estimates stop at 16384 stored coordinates. Do not enable fast math or
 floating-point contraction.
+
+With only one query vertex, a direct scan checks each segment box once.
+It uses the same exact comparisons as the tree and skips the reverse scan.

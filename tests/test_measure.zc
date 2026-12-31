@@ -117,3 +117,17 @@ test "paired centroid and fallback agree with pure integers" {
         geom_free(g);
     }
 }
+
+test "indexed disjoint lines and empty threshold" {
+    let s = rel_scratch();
+    let g = measure_shape("LINESTRING(-2 0,2 0)");
+    let h = measure_shape("LINESTRING(0 1,0 4)");
+    let v = 0.0; let p: Pt; let q: Pt;
+    assert(rel_distance(g,h,&v,s) == REL_TRUE && v == 1.0, "indexed minimum");
+    assert(rel_nearest_points(g,h,&p,&q,s) == REL_TRUE && p.y == 0.0 && q.y == 1.0, "line order");
+    assert(rel_dwithin(g,h,1.0,s) == REL_TRUE && rel_dwithin(g,h,0.99,s) == REL_FALSE, "threshold");
+    assert(rel_dwithin(g,h,NAN,s) == REL_ERROR && rel_dwithin(g,h,-1.0,s) == REL_FALSE, "bad radius");
+    geom_free(h); h = measure_shape("POINT EMPTY");
+    assert(rel_dwithin(g,h,1.0,s) == REL_FALSE && rel_nearest_points(g,h,&p,&q,s) == REL_FALSE, "empty");
+    geom_free(g); geom_free(h); rel_scratch_free(s);
+}

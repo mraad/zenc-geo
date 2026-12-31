@@ -78,7 +78,7 @@ fn gap_tree(g: Geom*) -> Tree {
         if (ring.n == 1) { tree_push(&t, ring.box, 2 * ring.first, 0); }
         for j in ring.first + 1..ring.first + ring.n {
             let a = geom_pt(g, j - 1); let b = geom_pt(g, j);
-            let box = Rect { x0: min_of(a.x,b.x), y0: min_of(a.y,b.y), x1: max_of(a.x,b.x), y1: max_of(a.y,b.y) };
+            let box = gap_box(a,b);
             tree_push(&t, box, 2 * j - 1, 0);
         }
     }
@@ -86,11 +86,19 @@ fn gap_tree(g: Geom*) -> Tree {
     return t;
 }
 
+fn gap_box(a: Pt, b: Pt) -> Rect {
+    return Rect { x0: min_of(a.x,b.x), y0: min_of(a.y,b.y), x1: max_of(a.x,b.x), y1: max_of(a.y,b.y) };
+}
+
+fn gap_outside(p: Pt, b: Rect, bound: f64) -> bool {
+    return b.x0 - p.x > bound || p.x - b.x1 > bound || b.y0 - p.y > bound || p.y - b.y1 > bound;
+}
+
 fn gap_search(s: Gap*, p: Pt, g: Geom*, t: Tree*, k: usize, rev: bool) {
     if (s.found) { return; }
     let node = t.nodes[k];
     let b = node.box;
-    if (b.x0 - p.x > s.bound || p.x - b.x1 > s.bound || b.y0 - p.y > s.bound || p.y - b.y1 > s.bound) { return; }
+    if (gap_outside(p,b,s.bound)) { return; }
     if (node.end == 0) {
         let i = node.first / 2;
         gap_consider(s, p, geom_pt(g, i), geom_pt(g, i + node.first % 2), rev);
@@ -103,6 +111,24 @@ fn gap_scan(s: Gap*, a: Geom*, b: Geom*, rev: bool) {
     let t = gap_tree(b);
     for i in 0..a.npts { if (s.found) { break; } gap_search(s, geom_pt(a,i), b, &t, t.n - 1, rev); }
     tree_free(&t);
+}
+
+// One query cannot amortize a tree. Every candidate is on the other geometry.
+fn gap_one(s: Gap*, p: Pt, g: Geom*, rev: bool) {
+    for r in 0..g.nrings {
+        let ring = g.rings[r];
+        if (ring.n == 0 || gap_outside(p,ring.box,s.bound)) { continue; }
+        let a = geom_pt(g,ring.first);
+        let first = ring.n == 1 ? ring.first : ring.first + 1;
+        for j in first..ring.first + ring.n {
+            let b = geom_pt(g,j);
+            if (!gap_outside(p,gap_box(a,b),s.bound)) {
+                gap_consider(s,p,a,b,rev);
+                if (s.found) { return; }
+            }
+            a = b;
+        }
+    }
 }
 
 fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
@@ -120,6 +146,8 @@ fn gap_minimum(a: Geom*, b: Geom*, s: Gap*, radius: f64) {
         s.den.n = 1; s.den.d[0] = 1;
         s.bound = radius;
     }
+    if (a.npts == 1) { gap_one(s,geom_pt(a,0),b,false); return; }
+    if (b.npts == 1) { gap_one(s,geom_pt(b,0),a,true); return; }
     gap_scan(s, a, b, false);
     if (!s.found) { gap_scan(s, b, a, true); }
 }
@@ -218,7 +246,7 @@ fn gap_shared(a: Geom*, b: Geom*, out: Pt*) -> bool {
             if (i == ring.first && ring.n > 1) { continue; }
             let u = geom_pt(a, i == ring.first ? i : i - 1);
             let v = geom_pt(a, i);
-            let box = Rect { x0: min_of(u.x,v.x), y0: min_of(u.y,v.y), x1: max_of(u.x,v.x), y1: max_of(u.y,v.y) };
+            let box = gap_box(u,v);
             if (gap_contact(u,v,box,b,&t,t.n-1,out)) { found = true; break; }
         }
         if (found) { break; }
