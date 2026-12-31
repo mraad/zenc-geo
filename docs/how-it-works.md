@@ -302,6 +302,45 @@ never move coordinates or reject a valid geometry.
   first, `incomplete` is true and a false `near` is inconclusive. This
   diagnostic does not test other records or guarantee agreement with GEOS.
 
+#### Read the policy report
+
+Start in strict mode when a rejected record should stop a load. Use audit
+to count problems before importing a file. To keep loading the good rows,
+use quarantine and route each flagged row to a separate destination.
+
+The following check uses the same WKB bytes twice. Assume `bytes` holds
+the bow tie above and `policy` has the limits from the example. Both calls
+should report the same issue. Neither call changes the input.
+
+```zc
+policy.mode = INGEST_AUDIT;
+let audit: IngestReport;
+let checked = ingest_wkb(bytes, n, policy, &audit);
+assert(checked == NULL && audit.status == INGEST_AUDITED, "audit only");
+assert(audit.issue.kind == ISSUE_SELF_INTERSECTION, "crossing");
+
+policy.mode = INGEST_QUARANTINE;
+let flagged: IngestReport;
+let result = ingest_wkb(bytes, n, policy, &flagged);
+assert(result == NULL && flagged.status == INGEST_QUARANTINED, "set aside");
+assert(flagged.issue.kind == audit.issue.kind, "same issue");
+```
+
+| Input and mode | Expected report | What to do |
+|---|---|---|
+| Valid point, audit | `INGEST_AUDITED`, no error, no geometry | Count it as valid. |
+| Bow tie, quarantine | `INGEST_QUARANTINED` with a self-intersection | Save the ID, original WKB and issue together. |
+| Bow tie, repair | `INGEST_REPAIRED` with the original issue and a valid output | Check for a multipolygon before using it. |
+| Bow tie with a four-vertex budget, repair | `INGEST_REJECTED` during decoding | Count the closing vertex. This ring needs five. |
+| Valid line with a small gap, strict | `INGEST_ACCEPTED`, possibly `near` | Inspect the warning without changing the line. |
+
+Check the status first. An empty error field alone does not authorize use
+of a geometry. An invalid policy is a configuration error, even in
+quarantine mode. Correct the settings before processing more rows.
+
+The [CSV example](../examples/pip/pip.zc) stops on the first bad row. The
+[repair example](../examples/predicates.zc) shows how to use a repaired record.
+
 ### Check and repair
 
 For an existing geometry, call the individual checks directly.

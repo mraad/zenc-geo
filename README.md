@@ -161,6 +161,12 @@ See the [geometry backlog](tasks/features.md) for proposed additions.
 
 ## Use a module
 
+For WKB from a file or network, use the [ingestion policy checker](docs/how-it-works.md#geometry-ingestion)
+before a join. Strict mode rejects invalid records. Audit reports problems
+without returning geometry. Quarantine lets you set bad rows aside, and
+repair can return a different geometry type. See the
+[worked example and expected statuses](docs/how-it-works.md#read-the-policy-report).
+
 1. Put the import at the top of your file. Use the path from your file:
 
    ```zc
