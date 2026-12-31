@@ -132,6 +132,13 @@ fn geom_grow(p: void*, bytes: usize) -> void* {
 }
 
 fn geom_begin(g: Geom*, kind: int) {
+    if (g.err != NULL) { return; }
+    let depth = 1;
+    let parent = g.open;
+    while (parent >= 0) { depth += 1; parent = g.elems[parent].parent; }
+    if (depth > 64 && !(depth == 65 && kind == G_POLYGON && g.elems[g.open].kind == G_MULTIPOLYGON)) {
+        geom_fail(g, "too deeply nested"); return;
+    }
     if (g.open < 0 && g.nelems > 0) { geom_fail(g, "more than one top geometry"); }
     if (g.open >= 0) {
         let pk = g.elems[g.open].kind;
@@ -142,6 +149,7 @@ fn geom_begin(g: Geom*, kind: int) {
     }
     if (kind < G_POINT || kind > G_COLLECTION) { geom_fail(g, "unknown geometry type"); }
     if (g.nelems == g.celems) {
+        if (g.celems >= 1073741824) { geom_fail(g, "geometry too large"); return; }
         g.celems = g.celems == 0 ? 4 : 2 * g.celems;
         g.elems = (Elem*)geom_grow(g.elems, (usize)g.celems * sizeof(Elem));
     }
@@ -152,10 +160,12 @@ fn geom_begin(g: Geom*, kind: int) {
 
 /// Starts the coordinates of a point, a line, or the next ring of a polygon (shell first).
 fn geom_ring(g: Geom*) {
+    if (g.err != NULL) { return; }
     if (g.open < 0) { geom_fail(g, "a ring outside a geometry"); return; }
     let e = &g.elems[g.open];
     if (e.kind > G_POLYGON || (e.kind != G_POLYGON && e.nrings > 0)) { geom_fail(g, "a ring in the wrong place"); }
     if (g.nrings == g.crings) {
+        if (g.crings >= 1073741824) { geom_fail(g, "geometry too large"); return; }
         g.crings = g.crings == 0 ? 4 : 2 * g.crings;
         g.rings = (Ring*)geom_grow(g.rings, (usize)g.crings * sizeof(Ring));
     }
@@ -169,8 +179,10 @@ fn is_tame(v: f64) -> bool {
 }
 
 fn geom_xy(g: Geom*, x: f64, y: f64) {
+    if (g.err != NULL) { return; }
     if (g.open < 0 || g.elems[g.open].nrings == 0) { geom_fail(g, "a coordinate outside a ring"); return; }
     if (g.npts == g.cpts) {
+        if (g.cpts >= SIZE_MAX / 16) { geom_fail(g, "geometry too large"); return; }
         g.cpts = g.cpts == 0 ? 16 : 2 * g.cpts;
         g.xs = (f64*)geom_grow(g.xs, g.cpts * sizeof(f64));
         g.ys = (f64*)geom_grow(g.ys, g.cpts * sizeof(f64));
@@ -209,9 +221,10 @@ fn ring_box(g: Geom*, r: int, point: bool) -> Rect {
 
 /// Closes the open element and applies the same construction rules as GEOS.
 fn geom_end(g: Geom*) {
+    if (g.err != NULL) { return; }
     if (g.open < 0) { geom_fail(g, "nothing to close"); return; }
     let e = &g.elems[g.open];
-    if (e.kind <= G_POLYGON && e.nrings == 0) { geom_ring(g); }
+    if (e.kind <= G_POLYGON && e.nrings == 0) { geom_ring(g); if (g.err != NULL) { return; } }
     for r in e.ring0..e.ring0 + e.nrings {
         let first = g.rings[r].first;
         let n = g.rings[r].n;

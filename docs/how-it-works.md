@@ -292,3 +292,14 @@ The tiles divide the plane. Thus the total area of the intersections is equal to
 - X. Chen and S. McMains. Polygon offsetting by computing winding numbers. 2005.
 - T. Georgiadis and N. Mamoulis. Raster Intervals: an approximation technique for polygon intersection joins. SIGMOD 2023.
 - M. Davis. RelateNG, in the JTS Topology Suite. [`relate-design.md`](relate-design.md) has the sources of the predicates.
+
+### Bounded input and joins
+
+Use `geom_from_wkb_limited(bytes, n, limits)` for external input. A 2D point
+fits `WkbLimits { max_bytes: 21, max_elements: 1, max_rings: 1, max_vertices: 1, max_depth: 1 }`.
+Each field is inclusive. The root has depth one. Empty points use a ring slot but no vertices.
+All members share the budget. The builder stops at depth 64 except for polygon leaves
+of a multipolygon at depth 64. An explicit budget counts those leaves too.
+Check `geom_done` and call `geom_free` even after an error.
+Range checks include holes. Patterns must have nine valid symbols before any shortcut.
+Joins reuse the right tree across groups of 128 left inputs. Output space still grows with matches.

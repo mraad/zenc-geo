@@ -244,3 +244,16 @@ test "join_finds_the_pairs_that_a_test_of_every_pair_finds" {
     free(as); free(bs); free(want);
     rel_scratch_free(s);
 }
+
+test "dense join crosses two batch boundaries" {
+    let g = geom_new(); add_point(g, 1.0);
+    let a: Geom*[257];
+    for i in 0..257 { a[i] = g; }
+    for k in 1..4 {
+        let res = rel_join(REL_INTERSECTS, &a[0], 257, &a[0], 257, k);
+        assert(res.errors == 0 && res.n == 257 * 257, "dense");
+        for i in 0..res.n { assert(res.pairs[i].a == i / 257, "global index"); }
+        free(res.pairs);
+    }
+    geom_free(g);
+}

@@ -14,7 +14,11 @@ import "matrix.zc"
 /// True if all coordinates are finite and in `limits`, for example those of a spatial reference.
 /// An empty geometry fits.
 fn geom_fits(g: Geom*, limits: Rect) -> bool {
-    return g.finite && (g.elems[0].empty || box_covers(limits, g.elems[0].box));
+    if (!g.finite) { return false; }
+    for i in 0..g.nrings {
+        if (g.rings[i].n > 0 && !box_covers(limits, g.rings[i].box)) { return false; }
+    }
+    return true;
 }
 
 /// A ring that meets another ring of its polygon in a point.

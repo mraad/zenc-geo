@@ -76,6 +76,9 @@ test "patterns" {
     assert(rel_relate_pattern(p, p, "1********", s) == 0, "the dimension is 0, not 1");
     assert(rel_relate_pattern(p, p, "t********", s) == 0, "a lower-case symbol matches nothing");
     assert(rel_relate_pattern(p, p, "T*F", s) == 2, "too short is an error");
+    let other = shape(G_POINT, 0, NULL);
+    assert(rel_relate_pattern(p, other, "T********X", s) == REL_ERROR, "check length before shortcuts");
+    geom_free(other);
     assert(rel_relate_pattern(p, p, "X********", s) == 2, "an unknown symbol is an error");
     geom_free(p);
     rel_scratch_free(s);

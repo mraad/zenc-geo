@@ -137,3 +137,9 @@ test "extreme_numbers" {
     assert(rel_repair(g, &why) == NULL && why == REPAIR_OUT_OF_RANGE, "1e155 is refused");
     geom_free(g);
 }
+
+test "limits include invalid holes" {
+    let g = boxes(10.0, 11.0, 2.0, 12.0, 3.0);
+    assert(!geom_fits(g, g.elems[0].box), "outside hole");
+    geom_free(g);
+}

@@ -10,9 +10,16 @@ import "geom.zc"
 
 include <string.h>
 
-def WKB_DEPTH: int = 64;    // collections in collections; stops a stack overflow
+struct WkbLimits {
+    max_bytes: usize;
+    max_elements: usize;
+    max_rings: usize;
+    max_vertices: usize;
+    max_depth: usize;
+}
 
 struct Wkb {
+    limits: WkbLimits;
     b: const u8*;
     n: usize;
     i: usize;    // the next byte
@@ -27,6 +34,9 @@ fn wkb_u32(r: Wkb*, out: u32*) -> bool {
 
 fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
     if ((r.n - r.i) / 16 < (usize)n) { return false; }
+    if (r.limits.max_rings == 0 || n > r.limits.max_vertices) { geom_fail(g, "WKB limit exceeded"); return false; }
+    r.limits.max_rings -= 1;
+    r.limits.max_vertices -= n;
     geom_ring(g);
     for _k in 0..n {
         let p: f64[2] = [0.0, 0.0];
@@ -39,7 +49,7 @@ fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
 
 /// Adds one geometry and its members. False if the bytes are not valid.
 fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
-    if (depth == 0 || r.n - r.i < 5 || r.b[r.i] != 1) { return false; }
+    if (r.n - r.i < 5 || r.b[r.i] != 1) { return false; }
     r.i += 1;
     let kind: u32 = 0;
     let n: u32 = 1;
@@ -47,22 +57,28 @@ fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
     // 1 point, 2 line, 3 polygon, 4 to 7 the collections. Other numbers have Z, M or an SRID.
     if (kind < 1 || kind > 7) { return false; }
     if (kind != 1 && !wkb_u32(r, &n)) { return false; }
+    if ((usize)depth > r.limits.max_depth || r.limits.max_elements == 0) {
+        geom_fail(g, "WKB limit exceeded"); return false;
+    }
+    r.limits.max_elements -= 1;
     geom_begin(g, kind < 3 ? (int)kind - 1 : (int)kind);
+    if (g.err != NULL) { return false; }
     if (kind == 1) {
         if (r.n - r.i < 16) { return false; }
         let p: f64[2] = [0.0, 0.0];
         memcpy(&p[0], r.b + r.i, 16);
         // WKB has no empty point: two NaN values are the usual sign for it.
-        if (isnan(p[0]) && isnan(p[1])) { r.i += 16; }
-        else { wkb_points(r, g, 1); }
+        if (isnan(p[0]) && isnan(p[1])) { r.i += 16; if (!wkb_points(r, g, 0)) { return false; } }
+        else if (!wkb_points(r, g, 1)) { return false; }
     } else if (kind == 2) {
         if (!wkb_points(r, g, n)) { return false; }
     } else {
+        if (kind == 3 && n == 0 && !wkb_points(r, g, 0)) { return false; }
         for _k in 0..n {
             let m: u32 = 0;
             if (kind == 3) {
                 if (!wkb_u32(r, &m) || !wkb_points(r, g, m)) { return false; }
-            } else if (!wkb_add(r, g, depth - 1)) { return false; }
+            } else if (!wkb_add(r, g, depth + 1)) { return false; }
         }
     }
     geom_end(g);
@@ -70,9 +86,16 @@ fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
 }
 
 /// Always gives a Geom. Call geom_done before you use it, and geom_free after.
-fn geom_from_wkb(b: const u8*, n: usize) -> Geom* {
+fn geom_from_wkb_limited(b: const u8*, n: usize, limits: WkbLimits) -> Geom* {
     let g = geom_new();
-    let r = Wkb { b: b, n: n, i: 0 };
-    if (!wkb_add(&r, g, WKB_DEPTH) || r.i != n) { geom_fail(g, "invalid or unsupported WKB"); }
+    if (n > limits.max_bytes) { geom_fail(g, "WKB limit exceeded"); return g; }
+    let r = Wkb { limits: limits, b: b, n: n, i: 0 };
+    if (!wkb_add(&r, g, 1) || r.i != n) { geom_fail(g, "invalid or unsupported WKB"); }
     return g;
+}
+
+fn geom_from_wkb(b: const u8*, n: usize) -> Geom* {
+    return geom_from_wkb_limited(b, n, WkbLimits {
+        max_bytes: n, max_elements: n, max_rings: n, max_vertices: n, max_depth: 65
+    });
 }
