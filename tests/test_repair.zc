@@ -2,6 +2,7 @@
 // tests/parity/repair.sh compares random shapes with GEOS.
 
 import "../relate/repair.zc"
+import "../relate/wkb.zc"
 
 /// A point, line, ring or polygon. `n` has the number of points of each ring.
 fn make(kind: int, xy: f64*, n: int*, rings: int) -> Geom* {
@@ -48,6 +49,12 @@ fn fixed(g: Geom*) -> Geom* {
     let f = rel_repair(g, &why);
     assert(f != NULL && why == REPAIR_OK, "the repair gives a geometry");
     assert(rel_is_valid(f) == REL_TRUE, "the repair is valid");
+    let size: usize = 0;
+    let data = geom_to_wkb(f, &size);
+    assert(data != NULL, "write repaired geometry");
+    let restored = geom_from_wkb(data, size);
+    assert(geom_done(restored) && restored.nelems == f.nelems && rel_is_valid(restored) == REL_TRUE, "read repair");
+    geom_free(restored); free(data);
     geom_free(g);
     return f;
 }

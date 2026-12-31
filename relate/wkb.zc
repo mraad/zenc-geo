@@ -1,5 +1,5 @@
 // Reads WKB (Well-Known Binary), the format of ST_AsBinary in PostGIS and ST_AsWKB in DuckDB.
-// All 2D types, little-endian.
+// All 2D types, either byte order.
 //
 //     let g = geom_from_wkb(bytes, n);
 //     if (!geom_done(g)) { /* g.err says why */ }
@@ -18,7 +18,14 @@ struct WkbLimits {
     max_depth: usize;
 }
 
+fn wkb_copy(dest: u8*, src: const u8*, n: usize, order: u8) {
+    let one: u16 = 1;
+    if (*((u8*)&one) == order) { memcpy(dest, src, n); }
+    else { for i in 0..n { dest[i] = src[n - 1 - i]; } }
+}
+
 struct Wkb {
+    order: u8;
     limits: WkbLimits;
     b: const u8*;
     n: usize;
@@ -27,7 +34,7 @@ struct Wkb {
 
 fn wkb_u32(r: Wkb*, out: u32*) -> bool {
     if (r.n - r.i < 4) { return false; }
-    memcpy(out, r.b + r.i, 4);
+    wkb_copy((u8*)out, r.b + r.i, 4, r.order);
     r.i += 4;
     return true;
 }
@@ -40,7 +47,8 @@ fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
     geom_ring(g);
     for _k in 0..n {
         let p: f64[2] = [0.0, 0.0];
-        memcpy(&p[0], r.b + r.i, 16);
+        wkb_copy((u8*)&p[0], r.b + r.i, 8, r.order);
+        wkb_copy((u8*)&p[1], r.b + r.i + 8, 8, r.order);
         r.i += 16;
         geom_xy(g, p[0], p[1]);
     }
@@ -49,7 +57,8 @@ fn wkb_points(r: Wkb*, g: Geom*, n: u32) -> bool {
 
 /// Adds one geometry and its members. False if the bytes are not valid.
 fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
-    if (r.n - r.i < 5 || r.b[r.i] != 1) { return false; }
+    if (r.n - r.i < 5 || r.b[r.i] > 1) { return false; }
+    r.order = r.b[r.i];
     r.i += 1;
     let kind: u32 = 0;
     let n: u32 = 1;
@@ -66,7 +75,8 @@ fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
     if (kind == 1) {
         if (r.n - r.i < 16) { return false; }
         let p: f64[2] = [0.0, 0.0];
-        memcpy(&p[0], r.b + r.i, 16);
+        wkb_copy((u8*)&p[0], r.b + r.i, 8, r.order);
+        wkb_copy((u8*)&p[1], r.b + r.i + 8, 8, r.order);
         // WKB has no empty point: two NaN values are the usual sign for it.
         if (isnan(p[0]) && isnan(p[1])) { r.i += 16; if (!wkb_points(r, g, 0)) { return false; } }
         else if (!wkb_points(r, g, 1)) { return false; }
@@ -89,7 +99,7 @@ fn wkb_add(r: Wkb*, g: Geom*, depth: int) -> bool {
 fn geom_from_wkb_limited(b: const u8*, n: usize, limits: WkbLimits) -> Geom* {
     let g = geom_new();
     if (n > limits.max_bytes) { geom_fail(g, "WKB limit exceeded"); return g; }
-    let r = Wkb { limits: limits, b: b, n: n, i: 0 };
+    let r = Wkb { order: 1, limits: limits, b: b, n: n, i: 0 };
     if (!wkb_add(&r, g, 1) || r.i != n) { geom_fail(g, "invalid or unsupported WKB"); }
     return g;
 }
@@ -98,4 +108,71 @@ fn geom_from_wkb(b: const u8*, n: usize) -> Geom* {
     return geom_from_wkb_limited(b, n, WkbLimits {
         max_bytes: n, max_elements: n, max_rings: n, max_vertices: n, max_depth: 65
     });
+}
+
+struct WkbOutput {
+    data: u8*;
+    n: usize;
+    order: u8;
+}
+
+/// The first pass counts. The second writes into a buffer of exactly that size.
+fn wkb_emit(w: WkbOutput*, src: const u8*, n: usize) -> bool {
+    if (w.n > SIZE_MAX - n) { return false; }
+    if (w.data != NULL) { wkb_copy(w.data + w.n, src, n, w.order); }
+    w.n += n;
+    return true;
+}
+
+fn wkb_count(w: WkbOutput*, n: usize) -> bool {
+    if (n > 4294967295) { return false; }
+    let count = (u32)n;
+    return wkb_emit(w, (u8*)&count, 4);
+}
+
+fn wkb_encode(g: Geom*, w: WkbOutput*) -> bool {
+    for i in 0..g.nelems {
+        let e = g.elems[i];
+        let kind = e.kind == G_POINT ? 1 : (e.kind <= G_LINEARRING ? 2 : e.kind);
+        if (!wkb_emit(w, &w.order, 1) || !wkb_count(w, kind)) { return false; }
+        if (kind > 3) {
+            let j = i + 1;
+            let n: usize = 0;
+            while (j < e.end) { n += 1; j = g.elems[j].end; }
+            if (!wkb_count(w, n)) { return false; }
+            continue;
+        }
+        if (kind == 1 && e.empty) {
+            let v: f64 = NAN;
+            if (!wkb_emit(w, (u8*)&v, 8) || !wkb_emit(w, (u8*)&v, 8)) { return false; }
+            continue;
+        }
+        if (kind == 3) {
+            if (!wkb_count(w, e.empty && e.nrings == 1 ? 0 : e.nrings)) { return false; }
+            if (e.empty && e.nrings == 1) { continue; }
+        }
+        for r in e.ring0..e.ring0 + e.nrings {
+            let ring = g.rings[r];
+            if (kind != 1 && !wkb_count(w, ring.n)) { return false; }
+            for j in ring.first..ring.first + ring.n {
+                if (!wkb_emit(w, (u8*)&g.xs[j], 8) || !wkb_emit(w, (u8*)&g.ys[j], 8)) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+fn geom_to_wkb_ordered(g: Geom*, order: u8, n: usize*) -> u8* {
+    *n = 0;
+    let w = WkbOutput { data: NULL, n: 0, order: order };
+    if (order > 1 || !geom_done(g) || !wkb_encode(g, &w)) { return NULL; }
+    w.data = (u8*)malloc(w.n);
+    w.n = 0;
+    if (w.data == NULL || !wkb_encode(g, &w)) { free(w.data); return NULL; }
+    *n = w.n;
+    return w.data;
+}
+
+fn geom_to_wkb(g: Geom*, n: usize*) -> u8* {
+    return geom_to_wkb_ordered(g, 1, n);
 }

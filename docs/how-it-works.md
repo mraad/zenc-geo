@@ -314,3 +314,11 @@ ISSUE_NONFINITE gives the vertex. ISSUE_TOO_FEW and ISSUE_SELF_INTERSECTION
 give the ring. ISSUE_RING_INTERSECTION gives both rings. ISSUE_NESTED_HOLES
 gives the inner and outer rings. ISSUE_NESTED_SHELLS gives the inner and outer
 elements. ISSUE_DISCONNECTED gives the polygon element.
+
+### Write a geometry
+
+Use `let bytes = geom_to_wkb(g, &n);` for little-endian 2D WKB or
+`geom_to_wkb_ordered(g, 0, &n)` for big-endian. Check for NULL and
+call `free(bytes)` after use. Each member may have its own byte order on input.
+The writer preserves member order and writes standalone rings as lines.
+No Z, M or SRID fields are accepted. Writing does no repair.

@@ -40,6 +40,16 @@ test "wkb_gives_the_same_geometry_as_geos" {
         let want = geom_from_geos(ctx, a);
         let got = geom_from_wkb(w, n);
         assert(geom_done(got) && geom_same(got, want), "each type has the same parts and the same bits");
+        for order in 0..2 {
+            let size: usize = 0;
+            let data = geom_to_wkb_ordered(got, order, &size);
+            assert(data != NULL && data[0] == order, "byte order");
+            let back: GEOSGeometry* = GEOSGeomFromWKB_buf_r(ctx, data, size);
+            assert(back != NULL, "GEOS reads the record");
+            let copy = geom_from_wkb(data, size);
+            assert(geom_done(copy) && geom_same(got, copy), "round trip");
+            geom_free(copy); geos_destroy(ctx, back); free(data);
+        }
         // Cut at each byte, and with one more byte.
         for k in 0..n { assert(wkb_bad(w, (usize)k), "a part of the bytes is an error"); }
         let longer = (u8*)calloc(n + 1, 1);
@@ -61,7 +71,7 @@ test "wkb_rejects_what_it_cannot_read" {
     p[1] = 1;
     assert(!wkb_bad(&p[0], 21), "the point is valid before the changes");
     p[0] = 0;
-    assert(wkb_bad(&p[0], 21), "big-endian");
+    assert(wkb_bad(&p[0], 21), "marker disagrees with type bytes");
     p[0] = 1;
     p[4] = 0x20;
     assert(wkb_bad(&p[0], 21), "an SRID");
@@ -91,4 +101,11 @@ test "inclusive point budgets" {
         assert(geom_done(g) == (i == 0), "each budget is independent");
         geom_free(g);
     }
+}
+
+test "little collection with big-endian empty line" {
+    let data: u8[18] = [1,7,0,0,0,1,0,0,0, 0,0,0,0,2,0,0,0,0];
+    let g = geom_from_wkb(&data[0], 18);
+    assert(geom_done(g) && g.elems[1].kind == G_LINE, "mixed order");
+    geom_free(g);
 }
