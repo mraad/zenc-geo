@@ -7,6 +7,8 @@
 // and others, used under the Eclipse Distribution License 1.0; see relate/LICENSE-JTS.txt).
 
 import "exact.zc"
+import "std/simd.zc"
+include <string.h>
 
 include <math.h>
 include <float.h>
@@ -403,13 +405,18 @@ def RAY_BLOCK: usize = 16;
 fn ray_block(q: Pt, ax: const f64*, ay: const f64*, bx: const f64*, by: const f64*) -> i64 {
     // Skip blocks strictly above or below the ray. Equality can mean a boundary hit.
     if (by == ay + 1) {
-        let above: i64 = 0;
-        let below: i64 = 0;
-        for i in 0..RAY_BLOCK {
-            above |= (i64)(ay[i] >= q.y);
-            below |= (i64)(ay[i] <= q.y);
+        let height = f64x2 { v: q.y };
+        let above = i64x2 { v: 0 };
+        let below = i64x2 { v: 0 };
+        for i in 0..RAY_BLOCK / 2 {
+            let y: f64x2;
+            memcpy(&y, ay + 2 * i, 16);
+            above |= (i64x2)(y >= height);
+            below |= (i64x2)(y <= height);
         }
-        if ((above == 0 && by[RAY_BLOCK - 1] < q.y) || (below == 0 && by[RAY_BLOCK - 1] > q.y)) { return 0; }
+        let last = by[RAY_BLOCK - 1];
+        if (((above[0] | above[1]) == 0 && last < q.y) ||
+            ((below[0] | below[1]) == 0 && last > q.y)) { return 0; }
     }
     let count: i64 = 0;
     let unsure: i64 = 0;
