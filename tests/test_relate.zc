@@ -113,6 +113,8 @@ test "points_and_polygons" {
     assert(matrix_is(g, all, "0F20F10F2", s), "points inside, on and outside");
     assert(rel_contains(g, in, s) == 1 && rel_covers(g, edge, s) == 1, "contains and covers");
     assert(rel_contains(g, edge, s) == 0 && rel_touches(g, edge, s) == 1, "an edge point only touches");
+    assert(rel_disjoint(g, hole, s) == 1 && rel_intersects(g, hole, s) == 0, "a hole excludes its interior");
+    assert(matrix_is(g, edge, "FF20F1FF2", s), "full matrix for a point on the hole boundary");
     assert(rel_crosses(all, g, s) == 1 && rel_intersects(hole, g, s) == 0, "crosses and no contact");
     geom_free(g); geom_free(in); geom_free(hole); geom_free(edge); geom_free(all);
     rel_scratch_free(s);
