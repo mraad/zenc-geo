@@ -401,6 +401,16 @@ def RAY_BLOCK: usize = 16;
 /// edge needs ray_step: q is on it, or the filter of orient_sign is not sure.
 @inline
 fn ray_block(q: Pt, ax: const f64*, ay: const f64*, bx: const f64*, by: const f64*) -> i64 {
+    // Skip blocks strictly above or below the ray. Equality can mean a boundary hit.
+    if (by == ay + 1) {
+        let above: i64 = 0;
+        let below: i64 = 0;
+        for i in 0..RAY_BLOCK {
+            above |= (i64)(ay[i] >= q.y);
+            below |= (i64)(ay[i] <= q.y);
+        }
+        if ((above == 0 && by[RAY_BLOCK - 1] < q.y) || (below == 0 && by[RAY_BLOCK - 1] > q.y)) { return 0; }
+    }
     let count: i64 = 0;
     let unsure: i64 = 0;
     for i in 0..RAY_BLOCK {
