@@ -702,11 +702,10 @@ fn prepared_location(s: Side*, q: Pt) -> int {
     return inside >= 0 ? LOC_INTERIOR : LOC_EXTERIOR;
 }
 
-/// One point against a prepared polygon or multipolygon. -1 if the operation needs more.
-fn point_in_prepared(s: Scratch*, q: Pt) -> int {
-    let op = s.p.op;
+/// One point against a polygon (also a prepared multipolygon). -1 if the operation needs more.
+fn polygon_point_op(op: int, a: Geom*, q: Pt, prep: Prepared*) -> int {
     if (op != REL_INTERSECTS && op != REL_DISJOINT && op != REL_CONTAINS && op != REL_COVERS && op != REL_TOUCHES) { return -1; }
-    let loc = prepared_location(s.a,q);
+    let loc = prep == NULL ? locate_in_polygon(a, &a.elems[0], q, NULL) : prepared_location(&prep.side, q);
     if (op == REL_CONTAINS) { return loc == LOC_INTERIOR ? REL_TRUE : REL_FALSE; }
     if (op == REL_TOUCHES) { return loc == LOC_BOUNDARY ? REL_TRUE : REL_FALSE; }
     return (loc == LOC_EXTERIOR) == (op == REL_DISJOINT) ? REL_TRUE : REL_FALSE;
@@ -738,8 +737,10 @@ fn rel_run(s: Scratch*, a: Geom*, b: Geom*, prep: Prepared*) -> int {
         let hit = is_rectangle(a) ? rectangle_meets(a, b, NULL) : rectangle_meets(b, a, prep == NULL ? NULL : s.a);
         return g_rel_fail ? REL_ERROR : (hit ? REL_TRUE : REL_FALSE);
     }
-    if (prep != NULL && s.a.has_a && a.elems[0].kind != G_COLLECTION && b.elems[0].kind == G_POINT && !b.elems[0].empty) {
-        let r = point_in_prepared(s, geom_pt(b, 0));
+    if (b.elems[0].kind == G_POINT && !b.elems[0].empty &&
+        (prep != NULL ? s.a.has_a && a.elems[0].kind != G_COLLECTION :
+         a.elems[0].kind == G_POLYGON && !a.elems[0].empty && a.finite && b.finite)) {
+        let r = polygon_point_op(p.op, a, geom_pt(b, 0), prep);
         if (r >= 0) { return r; }
     }
     if (prep == NULL) { side_init(s.a, a, a.finite && b.finite); }
