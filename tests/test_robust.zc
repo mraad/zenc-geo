@@ -57,6 +57,12 @@ test "ray_count_is_the_sum_of_ray_step" {
     def N: int = 403;
     let xs: f64[404];
     let ys: f64[404];
+    // Only the last vertex reaches the ray.
+    for i in 0..RAY_BLOCK + 1 { xs[i] = 1.0; ys[i] = -1.0; }
+    ys[RAY_BLOCK] = 0.0;
+    assert(ray_count(p(1.0, 0.0), &xs[0], &ys[0], &xs[1], &ys[1], RAY_BLOCK) == -1, "last vertex is on the boundary");
+    ys[RAY_BLOCK] = 1.0;
+    assert(ray_count(p(0.0, 0.0), &xs[0], &ys[0], &xs[1], &ys[1], RAY_BLOCK) == 1, "last edge crosses");
     let seed: u64 = 7;
     let same = true;
     let finite = true;
