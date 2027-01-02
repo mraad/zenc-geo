@@ -51,6 +51,8 @@ Zen C is a systems programming language. Its compiler, `zc`, writes C code and t
 | Make a valid geometry from an invalid one | `relate/repair.zc` | All 2D types |
 | Call all other GEOS functions | `geos.zc` | All GEOS types |
 
+[What made my spatial join faster?](https://thunderheadxpler.blogspot.com/2026/12/is-zen-c-faster-than-geos-geometry-in.html) I measured the cost of calling GEOS separately from the cost of the join.
+
 ## Results
 
 All times are from 2026-12-21, with GEOS 3.15.1 and `geo` 0.33. For each operation, the programs give the same checksum. [`docs/benchmarks.md`](docs/benchmarks.md) has the method, all tables and the causes.
